@@ -1,3 +1,4 @@
+import { useDrawer } from "./useWorkspaceDrawers";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Box,
@@ -32,8 +33,6 @@ import {
   Link2,
   List,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   PlugZap,
   Plus,
@@ -163,7 +162,8 @@ function createEmptyForm(kind: InfraResourceKind): ResourceFormState {
 export default function DevicesDirectoryView() {
   const toast = useToast();
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const drawer = useDrawer();
+  const sidebarOpen = drawer.pinned;
   const [category, setCategory] = useState<ResourceCategory>("all");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [searchQuery, setSearchQuery] = useState("");
@@ -674,7 +674,7 @@ export default function DevicesDirectoryView() {
             borderRadius="8px"
             color="ink.secondary"
             isLoading={loadingCloud}
-            icon={<RefreshCw size={17} />}
+            icon={<RefreshCw size={20} />}
             onClick={() => void loadCloudHost(false)}
           />
         </Tooltip>
@@ -810,30 +810,20 @@ export default function DevicesDirectoryView() {
 
   const isLoading = loadingCloud && loadingDevices && loadingResources;
 
-  return (
-    <Flex flex="1" h="100%" minW={0} overflow="hidden" bg="surface.canvas">
-      {/* 左侧次级侧边栏：对齐资料空间 LibrarySidebar */}
-      {sidebarOpen && (
-        <WorkspaceSidebar
+  const sidebar = (
+    <WorkspaceSidebar view="devices"
           title="我的设备"
-          display={{ base: "none", lg: "flex" }}
           headerActions={
             <>
               <Tooltip label="刷新" placement="bottom">
                 <SidebarHeaderIconButton
                   aria-label="刷新"
-                  icon={<RefreshCw size={17} />}
+                  icon={<RefreshCw size={20} />}
                   onClick={() => refreshAll(false)}
                   isLoading={loadingDevices || loadingCloud || loadingResources}
                 />
               </Tooltip>
-              <Tooltip label="收起侧边栏" placement="bottom">
-                <SidebarHeaderIconButton
-                  aria-label="收起侧边栏"
-                  icon={<PanelLeftClose size={17} />}
-                  onClick={() => setSidebarOpen(false)}
-                />
-              </Tooltip>
+
             </>
           }
         >
@@ -848,7 +838,7 @@ export default function DevicesDirectoryView() {
                   bg={active ? "surface.active" : "transparent"}
                   fontWeight={active ? "500" : "400"}
                   color={active ? "ink.primary" : "ink.secondary"}
-                  onClick={() => setCategory(item.id)}
+                  onClick={() => { setCategory(item.id); if (!drawer.previewOnly("devices")) drawer.dismiss(); }}
                 >
                   <Flex align="center" justify="space-between" w="full" minW={0}>
                     <Text isTruncated>{item.label}</Text>
@@ -899,8 +889,12 @@ export default function DevicesDirectoryView() {
             </VStack>
           </Box>
         </WorkspaceSidebar>
-      )}
+  );
+  if (drawer.previewOnly("devices")) return sidebar;
 
+  return (
+    <Flex flex="1" h="100%" minW={0} overflow="hidden" bg="surface.canvas">
+      {sidebar}
       {/* 右侧主内容区：对齐资料空间 LibraryView */}
       <Box flex="1" h="100%" overflowY="auto" px={{ base: 4, md: 10 }} py={6}>
         <Box maxW="1040px" mx="auto">
@@ -913,23 +907,12 @@ export default function DevicesDirectoryView() {
             mb={4}
           >
             <HStack spacing={2}>
-              {!sidebarOpen && (
-                <Tooltip label="展开侧边栏" placement="bottom">
-                  <IconButton
-                    display={{ base: "none", lg: "inline-flex" }}
-                    aria-label="展开侧边栏"
-                    icon={<PanelLeftOpen size={18} />}
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setSidebarOpen(true)}
-                  />
-                </Tooltip>
-              )}
-              <Text fontSize="27px" fontWeight="600" color="ink.primary">
+
+              <Text fontSize="var(--ws-page-title)" fontWeight="600" color="ink.primary">
                 {category === "all" ? "全部设备" : CATEGORY_LABELS[category]}
               </Text>
               <IconButton
-                display={{ base: "inline-flex", lg: sidebarOpen ? "none" : "inline-flex" }}
+                display={{ base: "inline-flex", md: sidebarOpen ? "none" : "inline-flex" }}
                 aria-label="刷新" variant="ghost" size="sm"
                 icon={<RefreshCw size={18} />}
                 onClick={() => refreshAll(false)}
@@ -1003,7 +986,7 @@ export default function DevicesDirectoryView() {
             </HStack>
           </Flex>
 
-          <HStack display={{ base: "flex", lg: sidebarOpen ? "none" : "flex" }} spacing={1} flexWrap="wrap" mb={4}>
+          <HStack display={{ base: "flex", md: sidebarOpen ? "none" : "flex" }} spacing={1} flexWrap="wrap" mb={4}>
               {(Object.keys(CATEGORY_LABELS) as ResourceCategory[]).map((key) => {
                 const active = category === key;
                 return (

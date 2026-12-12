@@ -1,3 +1,6 @@
+import { PanelLeftClose, Pin, X } from "lucide-react";
+import type { WorkspaceView } from "@shared/workspaceRoute";
+import { useDrawer } from "./useWorkspaceDrawers";
 import { forwardRef, type ReactNode } from "react";
 import {
   Box,
@@ -14,7 +17,7 @@ import {
 export const SIDEBAR_DEFAULT_WIDTH = 264;
 export const SIDEBAR_MIN_WIDTH = 220;
 export const SIDEBAR_MAX_WIDTH = 420;
-export const SIDEBAR_ICON_SIZE = 19;
+export const SIDEBAR_ICON_SIZE = 20;
 
 export const sidebarHeaderIconButtonProps: Partial<IconButtonProps> = {
   size: "sm",
@@ -43,7 +46,7 @@ export const sidebarActionButtonProps: Partial<ButtonProps> = {
   borderRadius: "8px",
   justifyContent: "flex-start",
   fontWeight: "400",
-  fontSize: "15px",
+  fontSize: "var(--ws-row-size)",
   color: "ink.primary",
   iconSpacing: "8px",
   _hover: { bg: "surface.hover" },
@@ -65,7 +68,7 @@ export const sidebarNavItemProps: Partial<ButtonProps> = {
   borderRadius: "8px",
   justifyContent: "flex-start",
   fontWeight: "400",
-  fontSize: "15px",
+  fontSize: "var(--ws-row-size)",
   color: "ink.primary",
   iconSpacing: "8px",
   _hover: { bg: "surface.hover" },
@@ -129,6 +132,7 @@ export function SidebarSectionHeader({
 }
 
 type WorkspaceSidebarProps = Omit<FlexProps, "title"> & {
+  view: WorkspaceView;
   title: ReactNode;
   headerActions?: ReactNode;
   search?: ReactNode;
@@ -143,6 +147,7 @@ type WorkspaceSidebarProps = Omit<FlexProps, "title"> & {
 };
 
 export default function WorkspaceSidebar({
+  view,
   title,
   headerActions,
   search,
@@ -158,13 +163,30 @@ export default function WorkspaceSidebar({
   w,
   ...rest
 }: WorkspaceSidebarProps) {
+  const drawer = useDrawer();
+  const mobileList = !drawer.desktop && view === "schedules";
+  if (!mobileList && !drawer.shown(view)) return null;
+  const floating = !drawer.pinned && !mobileList;
+  const action = !drawer.desktop ? "关闭侧边栏" : drawer.pinned ? "收起侧边栏" : "固定侧边栏";
+  const ActionIcon = !drawer.desktop ? X : drawer.pinned ? PanelLeftClose : Pin;
   const effectiveWidth = widthPx ?? SIDEBAR_DEFAULT_WIDTH;
   const clampWidth = (value: number) =>
     Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, value));
 
   return (
     <Flex
-      position="relative"
+      data-workspace-drawer={view}
+      data-floating={floating || undefined}
+      onPointerEnter={drawer.cancel}
+      onPointerMove={floating ? drawer.cancel : undefined}
+      onPointerLeave={drawer.leave}
+      onClickCapture={event => {
+        if (!drawer.previewOnly(view) || view === "chat" || view === "projects") return;
+        const target = event.target as Element;
+        if (target.closest("a, [data-drawer-toggle], [data-mode-link], [role=separator]")) return;
+        if (target.closest("button, [role=button]")) drawer.navigate(view);
+      }}
+      position={floating ? "fixed" : "relative"}
       direction="column"
       flexShrink={0}
       minH={0}
@@ -188,7 +210,7 @@ export default function WorkspaceSidebar({
           align="center"
           minW={0}
           flex="1"
-          fontSize="19px"
+          fontSize="var(--ws-sidebar-title)"
           fontWeight="600"
           lineHeight="1.3"
           color="ink.primary"
@@ -196,11 +218,14 @@ export default function WorkspaceSidebar({
         >
           {title}
         </Flex>
-        {headerActions && (
-          <HStack spacing={0.5} flexShrink={0}>
-            {headerActions}
-          </HStack>
-        )}
+        <HStack spacing={0.5} flexShrink={0}>
+          {headerActions}
+          {!mobileList && <SidebarHeaderIconButton
+            data-drawer-toggle="" aria-label={action} title={action}
+            icon={<ActionIcon size={SIDEBAR_ICON_SIZE} />}
+            onClick={() => drawer.toggle(view)}
+          />}
+        </HStack>
       </Flex>
 
       {search && (

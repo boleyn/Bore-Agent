@@ -1,3 +1,4 @@
+import { useDrawer } from "./useWorkspaceDrawers";
 import {
   useCallback,
   useEffect,
@@ -47,8 +48,6 @@ import {
   ExternalLink,
   Pause,
   ListFilter,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Play,
   Plus,
@@ -118,7 +117,8 @@ export default function SchedulesView({
 }: Props) {
   const [tasks, setTasks] = useState<Schedule[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const drawer = useDrawer();
+  const previewOnly = drawer.previewOnly("schedules");
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
@@ -133,7 +133,7 @@ export default function SchedulesView({
   const selected =
     visibleTasks.find((task) => task._id === selectedId) ?? visibleTasks[0];
   const showMobileDetail = Boolean(selected && selected._id === selectedId);
-  const hideDesktopList = sidebarCollapsed && Boolean(selected);
+  const hideDesktopList = !drawer.pinned;
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
   }, [searchOpen]);
@@ -228,6 +228,7 @@ export default function SchedulesView({
   const selectedNextAt = selected?.nextAt;
   const selectedResult = selected?.lastResult;
   useEffect(() => {
+    if (previewOnly) return;
     onSelectConversation(
       selectedTaskId &&
         selectedToken &&
@@ -245,6 +246,7 @@ export default function SchedulesView({
         : null,
     );
   }, [
+    previewOnly,
     onSelectConversation,
     selectedTaskId,
     selectedToken,
@@ -254,26 +256,12 @@ export default function SchedulesView({
     selectedResult,
   ]);
 
-  return (
-    <Grid
-      as="section"
-      aria-label="定时任务"
-      flex="1"
-      minW={0}
-      minH={0}
-      templateColumns={{
-        base: "minmax(0, 1fr)",
-        md: hideDesktopList
-          ? "minmax(0, 1fr)"
-          : `${SIDEBAR_DEFAULT_WIDTH}px minmax(0, 1fr)`,
-      }}
-      templateRows="minmax(0, 1fr)"
-    >
-      <WorkspaceSidebar
-        w="full"
+  const sidebar = (
+    <WorkspaceSidebar view="schedules"
+        w={{base:"full",md: SIDEBAR_DEFAULT_WIDTH + "px"}}
         display={{
           base: showMobileDetail ? "none" : "flex",
-          md: hideDesktopList ? "none" : "flex",
+          md: "flex",
         }}
         borderRightWidth={{ base: 0, md: "1px" }}
         title={
@@ -320,15 +308,7 @@ export default function SchedulesView({
                 }}
               />
             </Tooltip>
-            <Tooltip label="收起侧边栏">
-              <SidebarHeaderIconButton
-                display={{ base: "none", md: "inline-flex" }}
-                aria-label="收起任务列表"
-                isDisabled={!selected}
-                icon={<PanelLeftClose size={SIDEBAR_ICON_SIZE} />}
-                onClick={() => setSidebarCollapsed(true)}
-              />
-            </Tooltip>
+
           </>
         }
         search={
@@ -451,9 +431,9 @@ export default function SchedulesView({
                           selected?._id === task._id ? true : undefined
                         }
                         _focusVisible={{ boxShadow: "outline" }}
-                        onClick={() => setSelectedId(task._id)}
+                        onClick={() => { setSelectedId(task._id); if (!previewOnly) drawer.dismiss(); }}
                       >
-                        <Text fontSize="sm" fontWeight="600" noOfLines={1}>
+                        <Text fontSize="var(--ws-row-size)" fontWeight="500" noOfLines={1}>
                           {task.title}
                         </Text>
                         <Text
@@ -545,6 +525,25 @@ export default function SchedulesView({
             );
           })}
       </WorkspaceSidebar>
+  );
+  if (drawer.previewOnly("schedules")) return sidebar;
+
+  return (
+    <Grid
+      as="section"
+      aria-label="定时任务"
+      flex="1"
+      minW={0}
+      minH={0}
+      templateColumns={{
+        base: "minmax(0, 1fr)",
+        md: hideDesktopList
+          ? "minmax(0, 1fr)"
+          : `${SIDEBAR_DEFAULT_WIDTH}px minmax(0, 1fr)`,
+      }}
+      templateRows="minmax(0, 1fr)"
+    >
+      {sidebar}
 
       <Flex
         as="article"
@@ -575,16 +574,7 @@ export default function SchedulesView({
                 icon={<ArrowLeft size={19} />}
                 onClick={() => setSelectedId(null)}
               />
-              {hideDesktopList && (
-                <IconButton
-                  display={{ base: "none", md: "inline-flex" }}
-                  variant="ghost"
-                  size="sm"
-                  aria-label="展开任务列表"
-                  icon={<PanelLeftOpen size={19} />}
-                  onClick={() => setSidebarCollapsed(false)}
-                />
-              )}
+
               <Heading
                 as="h2"
                 size="sm"
@@ -681,6 +671,8 @@ export default function SchedulesView({
               </Text>
             )}
           </>
+        ) : hideDesktopList && (loading || error) ? (
+          <Text role="status" p={4}>{error || "正在加载定时任务…"}</Text>
         ) : !loading && !error ? (
           <VStack justify="center" flex="1" spacing={3} color="ink.secondary">
             <CalendarClock size={28} strokeWidth={1.5} aria-hidden="true" />
@@ -689,6 +681,7 @@ export default function SchedulesView({
                 ? "没有符合条件的任务"
                 : "创建任务后，可在这里查看会话和运行结果。"}
             </Text>
+            {hideDesktopList && <Button onClick={() => edit()}>新建任务</Button>}
           </VStack>
         ) : null}
       </Flex>

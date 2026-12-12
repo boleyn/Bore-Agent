@@ -19,6 +19,7 @@ import {
 } from "@chakra-ui/react";
 import {
   ArrowDown,
+  Cloud,
   Folder,
   HardDrive,
   MoreHorizontal,
@@ -31,6 +32,8 @@ import {
 } from "lucide-react";
 import type { ProjectWithConversations } from "../AgentWorkspace";
 
+import WorkspaceSidebar, { sidebarNavItemProps, SidebarSectionHeader, SIDEBAR_ICON_SIZE } from "./WorkspaceSidebar";
+import { useDrawer } from "./useWorkspaceDrawers";
 import { formatRelativeTime } from "./relativeTime";
 
 type ProjectsDirectoryViewProps = {
@@ -55,15 +58,28 @@ export default function ProjectsDirectoryView({
   const [query, setQuery] = useState("");
   const [sortDesc, setSortDesc] = useState(true);
 
+  const drawer = useDrawer();
+  const [scope, setScope] = useState("全部项目");
+  const groups = useMemo(() => [
+    { label: "全部项目", icon: Folder, items: projects },
+    { label: "已置顶", icon: Pin, items: projects.filter(p => pinnedTokens.includes(p.token)) },
+    { label: "云端项目", icon: Cloud, items: projects.filter(p => p.workspace?.kind !== "connector") },
+    { label: "本地项目", icon: HardDrive, items: projects.filter(p => p.workspace?.kind === "connector") },
+  ], [projects, pinnedTokens]);
+  const scoped = groups.find(group => group.label === scope)?.items ?? projects;
+  const recent = useMemo(() => [...projects].sort((a, b) =>
+    new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()
+  ).slice(0, 8), [projects]);
+
   const visibleProjects = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = q
-      ? projects.filter(
+      ? scoped.filter(
           (p) =>
             p.name.toLowerCase().includes(q) ||
             (p.description || "").toLowerCase().includes(q),
         )
-      : projects;
+      : scoped;
 
     return [...filtered].sort((a, b) => {
       const aPinned = pinnedTokens.includes(a.token) ? 1 : 0;
@@ -73,15 +89,47 @@ export default function ProjectsDirectoryView({
       const tb = new Date(b.updatedAt || 0).getTime();
       return sortDesc ? tb - ta : ta - tb;
     });
-  }, [pinnedTokens, projects, query, sortDesc]);
+  }, [pinnedTokens, scoped, query, sortDesc]);
+
+  const sidebar = (
+    <WorkspaceSidebar view="projects" title="项目">
+      <VStack align="stretch" spacing={0.5}>
+        {groups.map(({ label, icon: Icon, items }) => (
+          <Button key={label} {...sidebarNavItemProps}
+            leftIcon={<Icon size={SIDEBAR_ICON_SIZE} />}
+            aria-pressed={scope === label}
+            bg={scope === label ? "surface.active" : "transparent"}
+            onClick={() => {
+              setScope(label);
+              if (drawer.previewOnly("projects")) drawer.navigate("projects");
+              else drawer.dismiss();
+            }}>
+            {label}
+            <Text ml="auto" color="ink.muted" fontSize="13px">{items.length}</Text>
+          </Button>
+        ))}
+        {recent.length > 0 && <SidebarSectionHeader label="最近更新" mt={5} />}
+        {recent.map(project => (
+          <Button key={project.token} {...sidebarNavItemProps}
+            leftIcon={<Folder size={SIDEBAR_ICON_SIZE} />}
+            onClick={() => onSelectProject(project.token)}>
+            <Text isTruncated>{project.name}</Text>
+          </Button>
+        ))}
+      </VStack>
+    </WorkspaceSidebar>
+  );
+  if (drawer.previewOnly("projects")) return sidebar;
 
   return (
-    <Box flex="1" h="100%" overflowY="auto" bg="surface.canvas" px={{ base: 4, md: 10 }} py={7}>
+    <>
+    {sidebar}
+    <Box minW={0} flex="1" h="100%" overflowY="auto" bg="surface.canvas" px={{ base: 4, md: 10 }} py={7}>
       <Box maxW="980px" mx="auto">
         {/* 顶部标题 + 搜索框 + 创建按钮（1:1 对齐 ChatGPT 项目列表页） */}
         <Flex align="center" justify="space-between" gap={4} mb={7} wrap="wrap">
-          <Text as="h1" fontSize="27px" fontWeight="600" color="ink.primary">
-            项目
+          <Text as="h1" fontSize="var(--ws-page-title)" fontWeight="600" color="ink.primary">
+            {scope}
           </Text>
 
           <HStack spacing={2.5}>
@@ -259,5 +307,6 @@ export default function ProjectsDirectoryView({
         )}
       </Box>
     </Box>
+    </>
   );
 }

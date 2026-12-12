@@ -2,7 +2,8 @@ import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { deviceDisplayName } from "@/shared/localDevice/displayName";
 import { useRouter } from "next/router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { UserAccountMenu } from "./UserAccountMenu";
+import { WorkspaceRail } from "./agent-workspace/WorkspaceRail";
+import { DrawerContext, useWorkspaceDrawers } from "./agent-workspace/useWorkspaceDrawers";
 import {
   Box,
   Button,
@@ -38,20 +39,14 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
-  Clock,
   Cloud,
   Folder,
   FolderOpen,
   FolderPlus,
   HardDrive,
-  Home,
-  MonitorSmartphone,
-  Library,
   Laptop,
   MessageSquare,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Plus,
   Search,
@@ -73,9 +68,7 @@ import type { Schedule } from "@/shared/schedules/types";
 import SchedulesView from "./agent-workspace/SchedulesView";
 import CustomizeView from "./agent-workspace/CustomizeView";
 import DevicesDirectoryView from "./agent-workspace/DevicesDirectoryView";
-import { ChatGptPluginsRailIcon } from "./customize/CustomizeIcons";
 import WorkspaceSidebar, {
-  SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_ICON_SIZE,
   SidebarActionButton,
   SidebarHeaderIconButton,
@@ -89,7 +82,6 @@ import {
   type WorkspaceView,
 } from "@shared/workspaceRoute";
 import ChatPanel, { type ConversationResources } from "@features/chat/components/ChatPanel";
-import { useAuth } from "../contexts/AuthContext";
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${url}`, {
@@ -132,22 +124,12 @@ export default function AgentWorkspace({
   initialFiles = {},
 }: AgentWorkspaceProps) {
   const toast = useToast();
-  const { user } = useAuth();
 
   const [projects, setProjects] = useState<ProjectWithConversations[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [showAllProjects, setShowAllProjects] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => { setSidebarOpen(window.matchMedia("(min-width: 768px)").matches); });
-    return () => cancelAnimationFrame(frame);
-  }, []);
-  const closeMobileSidebar = () => {
-    if (window.matchMedia("(max-width: 767px)").matches) setSidebarOpen(false);
-  };
-
   const [selectedProjectToken, setActiveToken] = useState<string>(initialProjectToken || "");
   const [embeddedChatId, setEmbeddedChatId] = useState<string | undefined>(undefined);
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>(() => initialProjectToken ? { [initialProjectToken]: true } : {});
@@ -155,6 +137,7 @@ export default function AgentWorkspace({
   const { query } = router;
   const parsedRoute = parseWorkspaceRoute(router.asPath, query);
   const activeNav: WorkspaceView = parsedRoute.view;
+  const drawer = useWorkspaceDrawers(activeNav, setActiveNav, router.asPath);
   const routeChatId = activeNav === "chat" ? parsedRoute.conversationId : undefined;
   const routeProjectToken = activeNav === "chat" && typeof query.workspaceProject === "string"
     ? query.workspaceProject
@@ -243,15 +226,8 @@ export default function AgentWorkspace({
   const [chatWasOpened, setChatWasOpened] = useState(false);
   if (!chatWasOpened && router.isReady && (activeNav === "chat" || fileChatOpen)) setChatWasOpened(true);
   const [librarySearch,setLibrarySearch] = useState("");
-  const [librarySidebarOpen,setLibrarySidebarOpen] = useState(true);
-  const libraryNavButton = useRef<HTMLButtonElement>(null);
   function openLibraryHome() {
-    if (activeNav === "library" && !librarySidebarOpen) {
-      setLibrarySidebarOpen(true);
-      return;
-    }
     setLibrarySearch("");
-    setLibrarySidebarOpen(true);
     const loc = buildWorkspaceLocation(router.pathname, {
       view: "library",
       extraQuery: router.pathname === "/project/[di]" ? { di: router.query.di } : undefined,
@@ -453,13 +429,13 @@ export default function AgentWorkspace({
   }
 
   const handleSelectProject = (token: string) => {
-    closeMobileSidebar();
+    drawer.dismiss();
     setExpandedProjects((prev) => ({ ...prev, [token]: true }));
     void navigateToChat(token);
   };
 
   const handleSelectConversation = (token: string, chatId: string) => {
-    closeMobileSidebar();
+    drawer.dismiss();
     return navigateToChat(token, chatId);
   };
 
@@ -704,15 +680,6 @@ export default function AgentWorkspace({
           flexShrink={0}
         >
           <HStack spacing={2} minW={0}>
-            {!sidebarOpen ? (
-              <IconButton
-                aria-label="展开侧边栏"
-                icon={<PanelLeftOpen size={20} />}
-                size="sm"
-                variant="ghost"
-                onClick={() => setSidebarOpen(true)}
-              />
-            ) : null}
             {activeProject ? (
               <Menu placement="bottom-start" isLazy>
                 <MenuButton
@@ -768,7 +735,7 @@ export default function AgentWorkspace({
                 {loadingProjects ? "聊天" : "请选择或创建项目"}
               </Text>
             )}
-            {activeProject && !sidebarOpen && (
+            {activeProject && !drawer.pinned && (
               <Tooltip label="新建对话">
                 <IconButton
                   aria-label="新建对话"
@@ -911,120 +878,15 @@ export default function AgentWorkspace({
   );
 
   return (
-    <Flex h="100dvh" w="100%" overflow="hidden" bg="surface.canvas" color="ink.primary">
-      {/* 最左侧主导航 */}
-      <Flex
-        display={{ base: "none", md: "flex" }}
-        w="62px"
-        className="workspace-rail"
-        flexShrink={0}
-        direction="column"
-        align="center"
-        justify="space-between"
-        py={3}
-        bg="surface.rail"
-        borderRight="1px solid"
-        borderColor="stroke.light"
-      >
-        <VStack spacing={2.5}>
-          <Tooltip label="主页" placement="right">
-            <IconButton
-              aria-label="主页"
-              icon={<Home size={24} />}
-              size="md"
-              variant="ghost"
-              aria-current={activeNav === "chat" ? "page" : undefined}
-              color={activeNav === "chat" ? "ink.primary" : "ink.secondary"}
-              bg={activeNav === "chat" ? "surface.active" : "transparent"}
-              onClick={() => {
-                if (activeNav !== "chat") setActiveNav("chat");
-                if (!sidebarOpen) setSidebarOpen(true);
-              }}
-            />
-          </Tooltip>
-          <Tooltip label="新聊天" placement="right">
-            <IconButton
-              aria-label="新聊天"
-              icon={<SquarePen size={24} />}
-              size="md"
-              variant="ghost"
-              color="ink.secondary"
-              onClick={() => {
-                if (activeProject) handleNewConversationInProject(activeProject.token);
-                else createModal.onOpen();
-              }}
-            />
-          </Tooltip>
-          <Tooltip label="资料空间" placement="right">
-            <IconButton
-              ref={libraryNavButton}
-              aria-label="资料空间"
-              icon={<Library size={24} />}
-              size="md"
-              variant="ghost"
-              aria-current={activeNav === "library" ? "page" : undefined}
-              color={activeNav === "library" ? "ink.primary" : "ink.secondary"}
-              bg={activeNav === "library" ? "surface.active" : "transparent"}
-              onClick={openLibraryHome}
-            />
-          </Tooltip>
-          <Tooltip label="项目" placement="right">
-            <IconButton
-              aria-label="项目列表"
-              icon={<Folder size={24} />}
-              size="md"
-              variant="ghost"
-              aria-current={activeNav === "projects" ? "page" : undefined}
-              color={activeNav === "projects" ? "ink.primary" : "ink.secondary"}
-              bg={activeNav === "projects" ? "surface.active" : "transparent"}
-              onClick={() => setActiveNav("projects")}
-            />
-          </Tooltip>
-          <Tooltip label="定时任务" placement="right">
-            <IconButton
-              aria-label="定时任务"
-              icon={<Clock size={24} />}
-              size="md"
-              variant="ghost"
-              aria-current={activeNav === "schedules" ? "page" : undefined}
-              color={activeNav === "schedules" ? "ink.primary" : "ink.secondary"}
-              bg={activeNav === "schedules" ? "surface.active" : "transparent"}
-              onClick={() => setActiveNav("schedules")}
-            />
-          </Tooltip>
-          <Tooltip label="插件" placement="right">
-            <IconButton
-              aria-label="插件"
-              icon={<ChatGptPluginsRailIcon size={25} />}
-              size="md"
-              variant="ghost"
-              aria-current={activeNav === "plugins" || activeNav === "skills" ? "page" : undefined}
-              color={activeNav === "plugins" || activeNav === "skills" ? "ink.primary" : "ink.secondary"}
-              bg={activeNav === "plugins" || activeNav === "skills" ? "surface.active" : "transparent"}
-              onClick={() => setActiveNav("plugins")}
-            />
-          </Tooltip>
-          <Tooltip label="我的设备" placement="right">
-            <IconButton
-              aria-label="我的设备"
-              icon={<MonitorSmartphone size={24} />}
-              size="md"
-              variant="ghost"
-              aria-current={activeNav === "devices" ? "page" : undefined}
-              color={activeNav === "devices" ? "ink.primary" : "ink.secondary"}
-              bg={activeNav === "devices" ? "surface.active" : "transparent"}
-              onClick={() => setActiveNav("devices")}
-            />
-          </Tooltip>
-        </VStack>
-
-        <VStack spacing={2.5}>
-          <UserAccountMenu user={user} loadingUser={false} compact />
-        </VStack>
-      </Flex>
-
+    <DrawerContext.Provider value={drawer}>
+    <Flex className="workspace-shell" h="100dvh" w="100%" overflow="hidden" bg="surface.canvas" color="ink.primary">
+      <WorkspaceRail libraryHome={openLibraryHome} newChat={() => {
+        if (activeProject) handleNewConversationInProject(activeProject.token);
+        else createModal.onOpen();
+      }} />
+      {!drawer.desktop && drawer.peek && <Box position="fixed" inset={0} bg="blackAlpha.300" zIndex={19} />}
       {/* 根据最左 Icon Rail 选择渲染对应主视图（对话区始终保活不卸载，避免切换视图中断生成） */}
-      {activeNav === "library" && <LibraryView query={librarySearch} setQuery={setLibrarySearch} sidebar={librarySidebarOpen} onCollapseSidebar={()=>{setLibrarySidebarOpen(false);libraryNavButton.current?.focus();}} fileChatWidth={fileChatWidth} setFileChatWidth={setFileChatWidth} fileChatOpen={fileChatOpen} resumeFileChat={currentFileChat?.minimized ? ()=>setFileChat({...currentFileChat,minimized:false}) : undefined} projects={projects} onProject={handleSelectProject} onChat={async (files,text,itemId,imageMode,projectToken) => {
+      {(activeNav === "library" || drawer.shown("library")) && <LibraryView query={librarySearch} setQuery={setLibrarySearch} fileChatWidth={fileChatWidth} setFileChatWidth={setFileChatWidth} fileChatOpen={fileChatOpen} resumeFileChat={currentFileChat?.minimized ? ()=>setFileChat({...currentFileChat,minimized:false}) : undefined} projects={projects} onProject={handleSelectProject} onChat={async (files,text,itemId,imageMode,projectToken) => {
         const existingChat = itemId && fileChat?.itemId === itemId && fileChat.chatId === embeddedChatId ? fileChat : undefined;
         // Library chats already carry their files and should work without a paired device.
         const cloudProject = (project: ProjectWithConversations) => project.workspace?.kind !== "connector";
@@ -1057,7 +919,7 @@ export default function AgentWorkspace({
         }
         if (!existingChat && projectLoaded) await fetchProjects();
       }} onBack={() => setActiveNav("chat")} onOpen={handleSelectConversation} />}
-      {activeNav === "projects" && (
+      {(activeNav === "projects" || drawer.shown("projects")) && (
         <ProjectsDirectoryView
           projects={projects}
           pinnedTokens={pinnedProjectTokens}
@@ -1074,7 +936,7 @@ export default function AgentWorkspace({
           }}
         />
       )}
-      {activeNav === "schedules" && (
+      {(activeNav === "schedules" || drawer.shown("schedules")) && (
         <SchedulesView
           currentChatId={visibleChatId}
           chats={projects.flatMap(project => project.conversations.map(chat => ({
@@ -1096,12 +958,12 @@ export default function AgentWorkspace({
           }}
         />
       )}
-      {activeNav === "devices" && <DevicesDirectoryView />}
+      {(activeNav === "devices" || drawer.shown("devices")) && <DevicesDirectoryView />}
 
-      {(activeNav === "plugins" || activeNav === "skills") && (
+      {(activeNav === "plugins" || activeNav === "skills" || drawer.shown("plugins")) && (
         <CustomizeView
-          mode={activeNav}
-          initialPluginId={composerPluginId}
+          mode={activeNav === "skills" ? "skills" : "plugins"}
+          initialPluginId={drawer.previewOnly("plugins") ? undefined : composerPluginId}
           onInitialPluginOpened={() => setComposerPluginId(undefined)}
           onChangeMode={(mode) => setActiveNav(mode)}
           onSkillAvailabilityChanged={() => setManagedSkillsRevision((revision) => revision + 1)}
@@ -1116,24 +978,8 @@ export default function AgentWorkspace({
           )}
         />
       )}
-      <Flex
-        flex={fileChatOpen ? {base:"1",md:`0 0 ${fileChatWidth}%`} : "1"}
-        minW={0}
-        minH={0}
-        position={fileChatOpen ? {base:"absolute",md:"relative"} : "relative"}
-        display={activeNav === "chat" || fileChatOpen ? "flex" : "none"}
-        {...(fileChatOpen ? {role:"region", "aria-label":"聊天", inset:{base:0,md:"auto"},zIndex:4,bg:"white",borderLeftWidth:"1px"} : {})}
-      >
-        {fileChatOpen && <FileChatDivider fileChatWidth={fileChatWidth} setFileChatWidth={setFileChatWidth}/>}
-        {/* 次级侧边栏（使用共享 WorkspaceSidebar 组件） */}
-          {sidebarOpen && !fileChatOpen ? (
-        <WorkspaceSidebar
-          position={{ base: "absolute", md: "relative" }}
-          insetY={0}
-          left={0}
-          zIndex={3}
-          boxShadow={{ base: "xl", md: "none" }}
-          w={{ base: "min(280px, 85vw)", md: `${SIDEBAR_DEFAULT_WIDTH}px` }}
+      {drawer.shown("chat") && (
+        <WorkspaceSidebar view="chat"
           title={
             <HStack spacing={2} minW={0}>
               <Box as="img" src="/icon/logo.svg" w="36px" h="36px" borderRadius="10px" alt="伯仁" flexShrink={0} />
@@ -1155,26 +1001,19 @@ export default function AgentWorkspace({
                   }}
                 />
               </Tooltip>
-              <Tooltip label="收起侧边栏">
-                <SidebarHeaderIconButton
-                  aria-label="收起侧边栏"
-                  icon={<PanelLeftClose size={SIDEBAR_ICON_SIZE} />}
-                  onClick={() => setSidebarOpen(false)}
-                />
-              </Tooltip>
             </>
           }
           search={
             searchOpen ? (
               <InputGroup size="sm">
                 <InputLeftElement pointerEvents="none" color="ink.muted">
-                  <Search size={14} />
+                  <Search size={18} />
                 </InputLeftElement>
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索项目或会话..."
-                  fontSize="14px"
+                  fontSize="var(--ws-row-size)"
                   borderRadius="8px"
                   autoFocus
                 />
@@ -1192,17 +1031,6 @@ export default function AgentWorkspace({
               新聊天
             </SidebarActionButton>
           }
-          footer={
-            <>
-              <Button variant="ghost" size="sm" leftIcon={<Library size={16} />} onClick={() => { closeMobileSidebar(); setActiveNav("library"); }}>资料空间</Button>
-              <UserAccountMenu user={user} loadingUser={false} />
-            </>
-          }
-          footerProps={{
-            display: { base: "block", md: "none" },
-            borderTop: "1px solid",
-            borderColor: "stroke.light",
-          }}
         >
             {loadingProjects ? (
               <Flex justify="center" py={8}>
@@ -1210,7 +1038,7 @@ export default function AgentWorkspace({
               </Flex>
             ) : filteredProjects.length === 0 ? (
               <VStack py={8} spacing={2.5} px={3} textAlign="center">
-                <Text fontSize="14px" color="ink.muted">
+                <Text fontSize="var(--ws-row-size)" color="ink.muted">
                   {searchQuery.trim() ? "没有找到匹配结果" : "暂无项目"}
                 </Text>
                 <Button size="xs" variant="outline" leftIcon={<Plus size={13} />} onClick={createModal.onOpen}>
@@ -1312,7 +1140,7 @@ export default function AgentWorkspace({
                                 <MenuButton
                                   as={IconButton}
                                   aria-label="项目更多操作"
-                                  icon={<MoreHorizontal size={14} />}
+                                  icon={<MoreHorizontal size={18} />}
                                   size="xs"
                                   variant="ghost"
                                 />
@@ -1393,10 +1221,10 @@ export default function AgentWorkspace({
                                     >
                                       <HStack spacing={2} minW={0} flex="1">
                                         <Box color="ink.muted" flexShrink={0}>
-                                          <MessageSquare size={16} color={selected ? "var(--chakra-colors-brand-action)" : undefined} />
+                                          <MessageSquare size={SIDEBAR_ICON_SIZE} color={selected ? "var(--chakra-colors-brand-action)" : undefined} />
                                         </Box>
                                         <Text
-                                          fontSize="14px"
+                                          fontSize="var(--ws-row-size)"
                                           color="ink.primary"
                                           fontWeight={selected ? "600" : "400"}
                                           noOfLines={1}
@@ -1445,8 +1273,16 @@ export default function AgentWorkspace({
               </VStack>
             )}
         </WorkspaceSidebar>
-      ) : null}
-
+      )}
+      <Flex
+        flex={fileChatOpen ? {base:"1",md:`0 0 ${fileChatWidth}%`} : "1"}
+        minW={0}
+        minH={0}
+        position={fileChatOpen ? {base:"absolute",md:"relative"} : "relative"}
+        display={activeNav === "chat" || fileChatOpen ? "flex" : "none"}
+        {...(fileChatOpen ? {role:"region", "aria-label":"聊天", inset:{base:0,md:"auto"},zIndex:4,bg:"white",borderLeftWidth:"1px"} : {})}
+      >
+        {fileChatOpen && <FileChatDivider fileChatWidth={fileChatWidth} setFileChatWidth={setFileChatWidth}/>}
       {activeNav !== "schedules" && router.isReady && (chatWasOpened || activeNav === "chat" || fileChatOpen) && conversationPane}
       </Flex>
 
@@ -1668,5 +1504,6 @@ export default function AgentWorkspace({
         onSave={handleSaveProjectSettings}
       />
     </Flex>
+    </DrawerContext.Provider>
   );
 }

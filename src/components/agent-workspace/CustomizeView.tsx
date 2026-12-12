@@ -1,3 +1,5 @@
+import WorkspaceSidebar from "./WorkspaceSidebar";
+import { useDrawer } from "./useWorkspaceDrawers";
 import NextImage from "next/image";
 import { Button, Menu, MenuButton, MenuItem, MenuList, Modal, ModalContent, ModalHeader, ModalOverlay } from "@chakra-ui/react";
 import { useRouter } from "next/router";
@@ -11,8 +13,6 @@ import {
   FilePlus2,
   FileText,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plug,
   Plus,
   Search,
@@ -70,14 +70,14 @@ export default function CustomizeView({
   onInitialPluginOpened,
 }: CustomizeViewProps) {
   const router = useRouter();
-  const callbackProvider = typeof router.query.connector === "string" ? router.query.connector : undefined;
+  const drawer = useDrawer();
+  const callbackProvider = !drawer.previewOnly("plugins") && typeof router.query.connector === "string" ? router.query.connector : undefined;
   const callbackResult = typeof router.query.connection === "string" ? router.query.connection : undefined;
   const handledConnectorReturn = useRef<string>(undefined);
   const [connectionNotice, setConnectionNotice] = useState("");
   const [checkingPluginId, setCheckingPluginId] = useState<string>();
   const [pluginCheck, setPluginCheck] = useState<{ id: string; text: string; error: boolean }>();
   const [connecting, setConnecting] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Plugins state
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
@@ -725,73 +725,47 @@ export default function CustomizeView({
   ) : null;
 
   if (pluginDialog) return addPluginDialog;
-
-  return (
-    <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-white text-[#0d0d0d]">
-      {/* 次级左侧栏：自定义（插件 / 技能 / 已安装） */}
-      {sidebarOpen && (
-        <aside className="flex w-60 shrink-0 flex-col border-r border-neutral-200/80 bg-[#f9f9f9] px-3 py-3">
-          <div className="mb-3 flex items-center justify-between px-2">
-            <span className="text-sm font-semibold text-neutral-900">自定义</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => searchInputRef.current?.focus()}
-                title="搜索"
-                className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition hover:bg-neutral-200/70 hover:text-neutral-800"
-              >
-                <Search className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                title="收起侧边栏"
-                className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition hover:bg-neutral-200/70 hover:text-neutral-800"
-              >
-                <PanelLeftClose className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
+  const sidebar = (
+    <WorkspaceSidebar view="plugins" title="自定义">
           <nav className="space-y-0.5">
             <button
               type="button"
-              onClick={() => onChangeMode("plugins")}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition ${
+              data-mode-link="" onClick={() => { drawer.dismiss(); onChangeMode("plugins"); }}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[length:var(--ws-row-size)] min-h-10 transition ${
                 mode === "plugins"
                   ? "bg-[#ececec] font-medium text-neutral-950"
                   : "text-neutral-700 hover:bg-neutral-200/60"
               }`}
             >
-              <ChatGptPluginsNavIcon size={16} />
+              <ChatGptPluginsNavIcon size={20} />
               <span>插件</span>
             </button>
             <button
               type="button"
-              onClick={() => onChangeMode("skills")}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition ${
+              data-mode-link="" onClick={() => { drawer.dismiss(); onChangeMode("skills"); }}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[length:var(--ws-row-size)] min-h-10 transition ${
                 mode === "skills"
                   ? "bg-[#ececec] font-medium text-neutral-950"
                   : "text-neutral-700 hover:bg-neutral-200/60"
               }`}
             >
-              <ChatGptSkillsNavIcon size={16} />
+              <ChatGptSkillsNavIcon size={20} />
               <span>技能</span>
             </button>
           </nav>
 
           <div className="mt-6 flex min-h-0 flex-1 flex-col">
-            <div className="mb-2 px-2.5 text-xs font-medium text-neutral-500">已安装</div>
+            <div className="mb-2 px-2.5 text-[13px] font-medium text-neutral-500">已安装</div>
             <div className="flex-1 space-y-0.5 overflow-y-auto pr-1">
               {installedPlugins.length === 0 ? (
-                <div className="px-2.5 py-2 text-xs text-neutral-400">暂无已安装插件</div>
+                <div className="px-2.5 py-2 text-[13px] text-neutral-400">暂无已安装插件</div>
               ) : (
                 installedPlugins.map((plugin) => (
                   <button
                     key={plugin.id}
                     type="button"
                     onClick={() => openPluginModal(plugin)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm text-neutral-700 transition hover:bg-neutral-200/60"
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ws-row-size)] min-h-10 text-neutral-700 transition hover:bg-neutral-200/60"
                   >
                     <PluginIcon plugin={plugin} size="sm" />
                     <span className="truncate">{plugin.name}</span>
@@ -803,29 +777,21 @@ export default function CustomizeView({
               )}
             </div>
           </div>
-        </aside>
-      )}
+    </WorkspaceSidebar>
+  );
+  if (drawer.previewOnly("plugins")) return sidebar;
 
-      {/* 右侧主内容区 */}
-      <main className="relative flex-1 overflow-y-auto bg-white">
-        {!sidebarOpen && (
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(true)}
-            title="展开自定义侧边栏"
-            className="absolute left-4 top-4 flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 shadow-xs hover:bg-neutral-100"
-          >
-            <PanelLeftOpen className="h-4 w-4" />
-          </button>
-        )}
-
+  return (
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-white text-[#0d0d0d]">
+      {sidebar}
+      <main className="relative min-w-0 flex-1 overflow-y-auto bg-white">
         <div className="mx-auto max-w-4xl px-8 py-8">
           {mode === "plugins" ? (
             <>
               {/* 插件 Header */}
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h1 className="text-2xl font-semibold tracking-tight text-neutral-950">插件</h1>
+                  <h1 className="workspace-page-title font-semibold tracking-tight text-neutral-950">插件</h1>
                   <p className="mt-1 text-sm text-neutral-500">
                     连接插件，让伯仁在你的各类工具中协同工作
                   </p>
@@ -1030,7 +996,7 @@ export default function CustomizeView({
               {/* 技能 Header */}
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h1 className="text-2xl font-semibold tracking-tight text-neutral-950">技能</h1>
+                  <h1 className="workspace-page-title font-semibold tracking-tight text-neutral-950">技能</h1>
                   <p className="mt-1 text-sm text-neutral-500">
                     用于扩展伯仁功能的说明
                   </p>

@@ -12,7 +12,7 @@ import {
   Text,
   Tooltip,
 } from "@chakra-ui/react";
-import { Bell, Plus, Files, Users, Library, PanelLeftClose, Search, Trash2 } from "lucide-react";
+import { Bell, Plus, Files, Users, Library, Search, Trash2 } from "lucide-react";
 import { libraryActivityTime, type LibraryFile } from "@/types/library";
 import type { WorkspaceLocation } from "@shared/workspaceRoute";
 import { formatRelativeTime } from "./relativeTime";
@@ -49,7 +49,6 @@ type Props = {
   onSection: (section: string) => void;
   onFile: (file: LibraryFile) => void;
   onSearch: () => void;
-  onCollapse: () => void;
 };
 
 export default function LibrarySidebar({
@@ -68,7 +67,6 @@ export default function LibrarySidebar({
   onSection,
   onFile,
   onSearch,
-  onCollapse,
 }: Props) {
   const [recentLimit, setRecentLimit] = useState(5);
   const focusNewRecent = useRef<number>(undefined);
@@ -84,7 +82,7 @@ export default function LibrarySidebar({
   const [activityOpen, setActivityOpen] = useState(false);
 
   return (
-    <WorkspaceSidebar
+    <WorkspaceSidebar view="library"
       as="nav"
       aria-label="资料空间导航"
       widthPx={width ?? SIDEBAR_DEFAULT_WIDTH}
@@ -201,14 +199,6 @@ export default function LibrarySidebar({
               aria-haspopup="dialog"
               icon={<Search size={SIDEBAR_ICON_SIZE} />}
               onClick={onSearch}
-            />
-          </Tooltip>
-          <Tooltip label="收起侧边栏">
-            <SidebarHeaderIconButton
-              aria-expanded={true}
-              aria-label="显示/隐藏侧边栏"
-              icon={<PanelLeftClose size={SIDEBAR_ICON_SIZE} />}
-              onClick={onCollapse}
             />
           </Tooltip>
         </>

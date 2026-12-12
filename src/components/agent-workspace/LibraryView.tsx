@@ -1,3 +1,4 @@
+import { useDrawer } from "./useWorkspaceDrawers";
 import { useInputsChanged } from "@/hooks/useInputsChanged";
 import AttachmentFilename from "@features/chat/components/AttachmentFilename";
 import LibraryMarkdown from "./LibraryMarkdown";
@@ -13,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Button, Flex, Heading, Input, InputGroup, InputLeftElement, InputRightElement, Text, IconButton, Menu, MenuButton, MenuDivider, FormLabel, Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalCloseButton, MenuItem, MenuList, MenuItemOption, MenuOptionGroup, Portal, SkipNavContent, SkipNavLink, useToast } from "@chakra-ui/react";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 import { sitePreviewPath, referenceTypes, type ImageReference, type LibraryFile } from "@/types/library";
-import { BarChart3, ExternalLink, Settings, CircleAlert, ArrowUp, Plus, Search, Pin, PinOff, Copy, FolderInput, Pencil, Share2, Download, MessageSquare, RotateCcw, Trash2, X, Bookmark, ChevronDown, ChevronRight, Folder, Users, LayoutGrid, List, ListFilter, MoreHorizontal, PanelLeftOpen, FileText, Presentation, Sheet, PanelsTopLeft, Image as ImageIcon, Layers, Upload, Plug } from "lucide-react";
+import { BarChart3, ExternalLink, Settings, CircleAlert, ArrowUp, Plus, Search, Pin, PinOff, Copy, FolderInput, Pencil, Share2, Download, MessageSquare, RotateCcw, Trash2, X, Bookmark, ChevronDown, ChevronRight, Folder, Users, LayoutGrid, List, ListFilter, MoreHorizontal, FileText, Presentation, Sheet, PanelsTopLeft, Image as ImageIcon, Layers, Upload, Plug } from "lucide-react";
 import { fileType, matchesLibraryType } from "./libraryFileType";
 
 import { redirectedToLogin } from "@features/chat/services/files";
@@ -59,7 +60,8 @@ const collectionTabs = ["收藏", "你的条目", "与你共享"];
 const fileTypes = ["页面", "图像", "文档", "电子表格", "演示文稿", "PDF 文件"];
 
 
-export default function LibraryView({ query, setQuery, sidebar, onCollapseSidebar, fileChatWidth, setFileChatWidth, fileChatOpen, resumeFileChat, projects, onProject, onOpen, onBack, onChat }: FileChatSizing & { query:string; setQuery:(value:string)=>void; sidebar:boolean; onCollapseSidebar:()=>void; fileChatOpen:boolean; resumeFileChat?:()=>void; projects: ProjectWithConversations[]; onProject:(token:string)=>void; onChat:(files:File[],text?:string,itemId?:string,imageMode?:boolean,projectToken?:string)=>Promise<void>; onBack: () => void; onOpen: (token: string, chatId: string) => void }) {
+export default function LibraryView({ query, setQuery, fileChatWidth, setFileChatWidth, fileChatOpen, resumeFileChat, projects, onProject, onOpen, onBack, onChat }: FileChatSizing & { query:string; setQuery:(value:string)=>void; fileChatOpen:boolean; resumeFileChat?:()=>void; projects: ProjectWithConversations[]; onProject:(token:string)=>void; onChat:(files:File[],text?:string,itemId?:string,imageMode?:boolean,projectToken?:string)=>Promise<void>; onBack: () => void; onOpen: (token: string, chatId: string) => void }) {
+  const drawer = useDrawer();
   const [files, setFiles] = useState<LibraryFile[]>();
   const [selected,setSelected] = useState<string[]>([]);
   const rowDrag = useRef<{start:number; original:string[]; additive:boolean}>(undefined);
@@ -291,12 +293,12 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
   }
   const detail = editor ? undefined : opened;
   function navigateList(nextSection: string, nextTab: string, folderId?:string, itemId?:string, clearTypes = false) {
-    if (nextSection === section && nextTab === tab && router.query.libraryFolder === folderId && router.query.libraryItem === itemId && router.query.librarySearch === undefined && !router.query.librarySiteSettings && !router.query.siteDetail && !(clearTypes && (router.query.libraryType || router.query.librarySource))) return;
+    if (!drawer.previewOnly("library") && nextSection === section && nextTab === tab && router.query.libraryFolder === folderId && router.query.libraryItem === itemId && router.query.librarySearch === undefined && !router.query.librarySiteSettings && !router.query.siteDetail && !(clearTypes && (router.query.libraryType || router.query.librarySource))) return;
     const loc = listUrl(nextSection, nextTab, folderId, itemId, clearTypes);
     void router.push(loc.href, loc.as, {shallow:true, scroll:false});
   }
   function listUrl(nextSection: string, nextTab: string, folderId?:string, itemId?:string, clearTypes = false) {
-    const routeQuery = {...router.query};
+    const routeQuery: typeof router.query = drawer.previewOnly("library") ? {di:router.query.di} : {...router.query};
     const keepSearch = !clearTypes && nextSection === section && nextTab === tab &&
       folderId === router.query.libraryFolder && Boolean(itemId || router.query.libraryItem);
     if (keepSearch && query.trim()) routeQuery.librarySearch = query;
@@ -391,7 +393,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     };
   }, [showRelativeTimes]);
   function updateListOptions(nextTypes: string[], nextGrid: boolean, nextSources = sources) {
-    const routeQuery = {...router.query};
+    const routeQuery: typeof router.query = drawer.previewOnly("library") ? {di:router.query.di} : {...router.query};
     if (query.trim()) routeQuery.librarySearch = query;
     else delete routeQuery.librarySearch;
     if (nextTypes.length) routeQuery.libraryType = nextTypes;
@@ -858,14 +860,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
               boxSize={allHome ? "16px" : undefined} minW={allHome ? "16px" : undefined}
               icon={<X size={allHome ? 16 : 14}/>} onClick={()=>{editLibrarySearch(""); search.current?.focus();}}/></InputRightElement>}
           </InputGroup>;
-  return <Flex flex="1" minW={0} minH={0}>
-    <SkipNavLink id="library-content" zIndex="skipLink">跳转到内容</SkipNavLink>
-    <input ref={fileInput} type="file" multiple hidden aria-label="上传文件" onChange={event => {
-      const selected = Array.from(event.target.files || []);
-      event.target.value = "";
-      void uploadFiles(selected);
-    }}/>
-    {sidebar && <Box display={{base:"none",md:"flex"}}><LibrarySidebar recentPageActions={page=><>{actions(page,true)}{!page.shareId && <IconButton size="xs" variant="ghost"
+  const sidebarPanel = <LibrarySidebar recentPageActions={page=><>{actions(page,true)}{!page.shareId && <IconButton size="xs" variant="ghost"
       aria-label={`在 ${page.name} 下添加子页面`} icon={<Plus size={16}/>} isDisabled={creating}
       onClick={()=>createPage("无标题页","","页面",undefined,page.id)}/>}</>} driveConnected={driveConnected} width={sidebarWidth} setWidth={setSidebarWidth} spaceActions={space=>space.shareId ? actions(space) : <Menu placement="bottom-end" onClose={()=>setCopyMenuId(undefined)}>
         <MenuButton as={IconButton} size="xs" variant="ghost" aria-label={space.name+" 资料空间的操作"} icon={<MoreHorizontal size={16}/>}/>
@@ -893,7 +888,16 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
           <MenuItem color="red.600" onClick={()=>update(space,{deleted:true})}>删除</MenuItem></>}
         </MenuList>
       </Menu>} createMenu={createMenu(true)} onNewSpace={openSpaceDialog} section={folder || opened ? undefined : allHome && (tab === "你的条目" || tab === "与你共享") ? tab : section} activeSpaceId={folder && folderPath(folder.id).find(item=>item.kind === "资料空间")?.id} files={files || []} sectionHref={name=>listUrl(name,sectionTab(name),undefined,undefined,true)} onSectionNavigate={()=>{setQuery("");setSelected([]);}} onSection={changeSection}
-      onFile={openFileInContainingFolder} onSearch={() => setGlobalSearch(true)} onCollapse={onCollapseSidebar} /></Box>}
+      onFile={openFileInContainingFolder} onSearch={() => setGlobalSearch(true)} />;
+  if (drawer.previewOnly("library")) return sidebarPanel;
+  return <Flex flex="1" minW={0} minH={0}>
+    <SkipNavLink id="library-content" zIndex="skipLink">跳转到内容</SkipNavLink>
+    <input ref={fileInput} type="file" multiple hidden aria-label="上传文件" onChange={event => {
+      const selected = Array.from(event.target.files || []);
+      event.target.value = "";
+      void uploadFiles(selected);
+    }}/>
+    {sidebarPanel}
     <SkipNavContent id="library-content" w={0} flexShrink={0}/>
     {detail ? <LibraryFileViewer key={detail.kind === "生成" ? JSON.stringify([detail.token,detail.chatId,detail.path]) : detail.id} item={files?.find(item=>item.id===detail.id) || detail}
       versions={detail.kind === "生成" ? (files || [detail]).filter(file =>
@@ -951,16 +955,9 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     <Box maxW={personalSection ? "1060px" : "1440px"} px={{base:4,md:8,xl:"48px"}} mx="auto">
       {!siteDetails && <Box position="sticky" top={0} bg="white" zIndex={2}><Flex align="center" py={sharedItems ? {md:"12px"} : undefined} minH="36px" justify="space-between" gap={4} wrap="wrap">
         <Flex display={{base:"flex", md:"none"}} align="center" gap={1}>
-          <Menu placement="bottom-start">
-            <MenuButton as={IconButton} variant="ghost" size="sm" aria-label="资料空间导航" icon={<PanelLeftOpen size={18}/>}/>
-            <Portal><MenuList>
-              {sections.filter(name => name !== "Google Drive" || driveConnected).map(name =>
-                <MenuItem key={name} aria-current={!folder && section === name ? "page" : undefined} onClick={() => changeSection(name)}>{name}</MenuItem>)}
-            </MenuList></Portal>
-          </Menu>
           <Button variant="ghost" onClick={onBack}>返回聊天</Button>
         </Flex>
-        <Flex align="center" gap={2} minW={0} maxW="full"><Heading as="h1" display="flex" alignItems="center" flexWrap={folder ? "wrap" : undefined} minH={sharedItems ? {md:"36px"} : undefined} minW={0} gap={2} fontSize="24px" lineHeight={allHome ? "1.2" : "36px"} fontWeight="500">
+        <Flex align="center" gap={2} minW={0} maxW="full"><Heading as="h1" display="flex" alignItems="center" flexWrap={folder ? "wrap" : undefined} minH={sharedItems ? {md:"36px"} : undefined} minW={0} gap={2} fontSize="var(--ws-page-title)" lineHeight={allHome ? "1.2" : "36px"} fontWeight="600">
           {folder ? <><Button variant="link" fontSize="inherit" onClick={()=>navigateList("你的条目","全部",undefined,undefined,true)}>全部</Button>
             {folderPath(folder.id).map(item=><Flex as="span" key={item.id} gap={2} align="center" maxW="full" minW={0}><ChevronRight size={16} style={{flexShrink:0}}/>
               {item.id===folder.id ? <Text as="span" isTruncated title={item.name}>{item.name}</Text> : <Button variant="link" minW={0} fontSize="inherit" title={item.name} onClick={()=>navigateList("全部","推荐",item.id,undefined,true)}><Text as="span" isTruncated>{item.name}</Text></Button>}</Flex>)}</> : section}</Heading></Flex>
