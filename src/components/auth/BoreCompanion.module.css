@@ -1,450 +1,217 @@
 .stage {
   position: absolute;
   inset: 0;
-  z-index: 0;
   overflow: hidden;
-  color: #373357;
-  --robot-size: clamp(230px, 28vw, 380px);
-  --robot-x: 30%;
-  --robot-y: 50%;
-  --lift: min(28svh, 220px);
-  --orbit-color: rgba(124, 110, 230, 0.45);
-  --glow-color: rgba(124, 110, 230, 0.22);
-  --spring-easing: linear(
-    0, 0.016 0.5%, 0.06 1%, 0.226 2%, 1.116 5.4%, 1.375 6.6%, 1.527 7.7%,
-    1.565 8.2%, 1.585 8.8%, 1.581 9.3%, 1.559 9.8%, 1.458 10.9%, 0.937 14.3%,
-    0.784 15.5%, 0.693 16.6%, 0.67 17.1%, 0.657 17.7%, 0.671 18.7%, 0.729 19.8%,
-    1.042 23.3%, 1.13 24.5%, 1.182 25.6%, 1.201 26.7%, 1.192 27.7%, 1.156 28.8%,
-    0.977 32.2%, 0.925 33.4%, 0.894 34.5%, 0.882 35.6%, 0.887 36.6%, 0.907 37.7%,
-    1.045 42.4%, 1.069 44.5%, 1.059 46.3%, 0.979 50.9%, 0.96 53.4%, 0.966 55.3%,
-    1.013 59.9%, 1.024 62.3%, 0.986 71.2%, 1.008 79.9%, 0.995 88.9%, 1
-  );
-  --bounce-easing: linear(
-    0, 0.214 14.7%, 0.386 23.7%, 0.598 31.9%, 0.999 44.7%, 0.807 52.6%,
-    0.762 56%, 0.747 59.4%, 0.758 62.4%, 0.793 65.6%, 0.999 77.4%,
-    0.961 81.2%, 0.949 84.8%, 0.956 88%, 0.993 95.5%, 1
-  );
+  color: white;
+  background: #101b39;
+  user-select: none;
 }
-
-.stage[data-charge="1"] {
-  --orbit-color: rgba(56, 189, 248, 0.65);
-  --glow-color: rgba(56, 189, 248, 0.3);
-}
-
-.stage[data-charge="2"] {
-  --orbit-color: rgba(245, 158, 11, 0.75);
-  --glow-color: rgba(245, 158, 11, 0.36);
-}
-
-.stage[data-charge="3"] {
-  --orbit-color: rgba(236, 72, 153, 0.85);
-  --glow-color: rgba(236, 72, 153, 0.42);
-}
-
-.sky,
-.fxCanvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.fxCanvas {
-  z-index: 2;
-}
-
-.sky {
-  background:
-    radial-gradient(ellipse 72% 72% at 80% 42%, #ffffff 0%, #f8f7fc 50%, transparent 82%),
-    radial-gradient(ellipse 68% 72% at 24% 58%, #e4e0fa 0%, #efecfb 48%, transparent 82%),
-    linear-gradient(145deg, #f8f7fd 0%, #efecf9 55%, #e7e2f7 100%);
-}
-
-.auroraOne,
-.auroraTwo,
-.auroraThree {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(80px);
-  will-change: transform;
-}
-
-.auroraOne {
-  width: 48vw;
-  height: 48vw;
-  left: -10%;
-  top: -16%;
-  background: radial-gradient(circle, rgba(124, 110, 230, 0.3) 0%, rgba(124, 110, 230, 0) 70%);
-}
-
-.auroraTwo {
-  width: 44vw;
-  height: 44vw;
-  left: 6%;
-  bottom: -20%;
-  background: radial-gradient(circle, rgba(245, 158, 11, 0.22) 0%, rgba(245, 158, 11, 0) 70%);
-}
-
-.auroraThree {
-  width: 36vw;
-  height: 36vw;
-  left: 22%;
-  top: 18%;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.2) 0%, rgba(56, 189, 248, 0) 72%);
-}
-
-.pod {
-  position: absolute;
-  z-index: 1;
-  left: var(--robot-x);
-  top: var(--robot-y);
-  width: var(--robot-size);
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%);
-}
-
-.coreGlow {
-  position: absolute;
-  inset: 12%;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--glow-color) 0%, transparent 70%);
-  filter: blur(18px);
-  pointer-events: none;
-  transition: background 0.4s ease;
-}
-
-.orbitOuter,
-.orbitInner {
-  position: absolute;
-  inset: -12%;
-  border-radius: 50%;
-  pointer-events: none;
-  border: 1.5px dashed var(--orbit-color);
-  transition: border-color 0.4s ease;
-}
-
-.orbitOuter::before,
-.orbitInner::before {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: 50%;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 0 12px 3px var(--orbit-color);
-}
-
-.orbitInner {
-  inset: -3%;
-  border-style: solid;
-  border-width: 1.5px;
-  border-color: var(--orbit-color) transparent var(--orbit-color) transparent;
-}
-
-.pad {
-  position: absolute;
-  left: 14%;
-  right: 14%;
-  bottom: 4%;
-  height: 11%;
-  border-radius: 50%;
-  background: radial-gradient(ellipse, rgba(124, 110, 230, 0.4) 0%, rgba(212, 205, 231, 0.9) 50%, rgba(244, 241, 252, 0.95) 75%);
-  border: 2px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 6px 0 #b1aad1, 0 16px 32px rgba(98, 84, 156, 0.25);
-}
-
-.floater {
-  position: absolute;
-  left: 50%;
-  top: 8%;
-  z-index: 5;
-  transform: translateX(-50%);
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.95);
-  box-shadow: 0 8px 24px rgba(65, 57, 96, 0.18);
-  font-size: 13px;
-  font-weight: 700;
-  color: #463f73;
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-}
-
-.robot {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  border-radius: 50%;
-  touch-action: manipulation;
-  cursor: pointer;
-  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
-  transition: transform 0.65s var(--spring-easing);
-}
-
-.robot:hover {
-  transform: scale(1.03);
-}
-
-.robot:active {
-  transform: scale(0.96);
-  transition-duration: 0.08s;
-}
-
-.exhaust {
-  position: absolute;
-  left: 40%;
-  top: 70%;
-  width: 20%;
-  height: 48%;
-  opacity: 0;
-  background: radial-gradient(ellipse at 50% 0, #fffbe3 0 22%, #ffda68 34%, #ff9248 62%, #ed6255 86%);
-  clip-path: polygon(0 0, 100% 0, 87% 48%, 72% 39%, 49% 100%, 25% 46%, 13% 60%);
-  transform-origin: center top;
-  pointer-events: none;
-}
-
-.launch {
-  position: relative;
-}
-.launch .figure {
-  position: relative;
-}
-
-.robot:focus-visible {
-  outline: 3px solid #62549c;
-  outline-offset: 2px;
-}
-
-.robot span,
-.figure {
+.stage canvas {
   width: 100%;
   height: 100%;
   display: block;
+  outline: none;
 }
-
-.status {
-  position: absolute;
-  top: calc(var(--robot-y) + var(--robot-size) / 2 + 16px);
-  left: var(--robot-x);
-  transform: translateX(-50%);
-  white-space: nowrap;
+.stage[data-playing] {
+  position: fixed;
+  z-index: 5;
+  touch-action: none;
+}
+.stage[data-playing] ~ * {
+  visibility: hidden;
+}
+.stage button {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 16px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 8px 24px rgba(65, 57, 96, 0.1);
-  font-size: 13px;
-  font-weight: 550;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  transition:
+    background 0.16s,
+    transform 0.16s;
 }
-
-.meter {
+.stage button:focus-visible {
+  outline: 3px solid #99dcff;
+  outline-offset: 5px;
+}
+.stage button:active {
+  transform: scale(0.96);
+}
+.intro {
+  position: absolute;
+  left: 29.5%;
+  top: 70%;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+}
+.robot {
+  position: absolute;
+  bottom: calc(100% + 5vh);
+  height: min(40vh, 30vw);
+  width: min(34vw, 50vh);
+  left: 50%;
+  translate: -50% 0;
+  border-radius: 50%;
+}
+.launch {
+  border-radius: 40px;
+  background: #fbfcff;
+  color: #142142;
+  min-height: 50px;
+  padding: 0 26px;
+  font-size: 16px;
+  font-weight: 600;
+  box-shadow: 0 6px 28px #07163844;
+}
+.launch:hover {
+  background: #e4edff;
+  transform: translateY(-2px);
+}
+.intro p,
+.tip {
+  color: #eef5ff;
+  font-size: 14px;
+  margin-top: 14px;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 5px #10234a;
+}
+.hud {
   display: flex;
-  gap: 4px;
+  gap: 10px;
+  padding: 18px 22px;
+  position: absolute;
+  inset: 0 0 auto;
+  align-items: center;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
-
-.meter i {
-  width: 8px;
-  height: 12px;
-  border: 1px solid #827998;
-  border-radius: 3px;
-  transition: background-color 0.25s ease, border-color 0.25s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+.hud button,
+.stats,
+.timer,
+.tip {
+  border: 1px solid #ffffff30;
+  background: #0c163d99;
+  backdrop-filter: blur(15px);
+  border-radius: 30px;
 }
-
-.meter i[data-lit="true"] {
-  background: linear-gradient(180deg, #ffd07b 0%, #f59449 100%);
-  border-color: #a95f28;
-  transform: scaleY(1.15);
+.stats,
+.timer {
+  height: 42px;
+  padding: 0 17px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
 }
-
-@media (prefers-reduced-motion: no-preference) {
-  .auroraOne,
-  .auroraTwo,
-  .auroraThree {
-    transform: translate3d(var(--parallax-x, 0px), var(--parallax-y, 0px), 0);
-    transition: transform 0.35s ease-out;
+.stats span {
+  color: #ff9a9a;
+  letter-spacing: 3px;
+  margin: 0 10px;
+}
+.timer {
+  margin-left: auto;
+}
+.hud button {
+  pointer-events: auto;
+  width: 42px;
+  height: 42px;
+}
+.hud button:hover {
+  background: #ffffff30;
+}
+.tip {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 10px 18px;
+  pointer-events: none;
+}
+.veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #040d264d;
+  backdrop-filter: blur(7px);
+  overflow: auto;
+}
+.dialog {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 32px 44px 20px;
+  background: #0f1d3be8;
+  border: 1px solid #ffffff38;
+  border-radius: 28px;
+  box-shadow: 0 12px 64px #0003;
+}
+.dialog h2 {
+  font-size: 24px;
+  font-weight: 600;
+}
+.dialog strong {
+  font-size: 32px;
+  color: #ffe29a;
+}
+.dialog p {
+  font-size: 14px;
+  color: #d8e3ff;
+  margin-bottom: 10px;
+}
+.back {
+  padding: 9px 18px;
+  font-size: 15px;
+}
+@media (max-width: 760px) {
+  .intro {
+    left: 50%;
+    top: 245px;
   }
-
-  .orbitOuter {
-    animation: orbitSpinA 16s linear infinite;
+  .intro p {
+    font-size: 12px;
+    margin-top: 9px;
   }
-
-  .orbitInner {
-    animation: orbitSpinB 10s linear infinite;
+  .robot {
+    height: 159px;
+    width: 180px;
+    bottom: 100%;
   }
-
-  .stage[data-charge="1"] .orbitOuter { animation-duration: 9s; }
-  .stage[data-charge="1"] .orbitInner { animation-duration: 6s; }
-  .stage[data-charge="2"] .orbitOuter { animation-duration: 5s; }
-  .stage[data-charge="2"] .orbitInner { animation-duration: 3.5s; }
-  .stage[data-charge="3"] .orbitOuter { animation-duration: 2.2s; }
-  .stage[data-charge="3"] .orbitInner { animation-duration: 1.5s; }
-
-  .coreGlow {
-    animation: glowPulse 3s ease-in-out infinite;
-  }
-
-  .figure {
-    animation: hoverBot 3.4s ease-in-out infinite;
-  }
-
-  .figure > g:nth-last-child(-n+2) {
-    transform: translate(var(--gaze-x, 0px), var(--gaze-y, 0px));
-    transition: transform 0.14s ease-out;
-  }
-
-  .hop {
-    animation: hop 0.56s var(--bounce-easing);
-  }
-
-  .landed {
-    animation: settle 0.65s var(--spring-easing);
-  }
-
   .launch {
-    animation: launch var(--flight-duration) ease-in-out;
+    min-height: 43px;
+    font-size: 15px;
   }
-
-  .launch .figure {
-    animation: none;
+  .hud {
+    padding: 10px 8px;
+    gap: 5px;
+    font-size: 13px;
   }
-
-  .exhaust {
-    animation: ignite var(--flight-duration) linear;
+  .stats,
+  .timer {
+    padding: 0 9px;
+    gap: 4px;
+    height: 36px;
   }
-
-  .floater {
-    animation: floatUp 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  .stats span {
+    letter-spacing: 1px;
+    margin: 0 3px;
   }
-}
-
-@supports not (animation-timing-function: linear(0, 1)) {
-  @media (prefers-reduced-motion: no-preference) {
-    .hop {
-      animation: hop 0.48s cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-    .landed {
-      animation: settle 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-    .robot {
-      transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
+  .hud button {
+    width: 36px;
+    height: 36px;
   }
-}
-
-@keyframes orbitSpinA {
-  from { transform: rotateX(68deg) rotateY(-18deg) rotateZ(0deg); }
-  to { transform: rotateX(68deg) rotateY(-18deg) rotateZ(360deg); }
-}
-
-@keyframes orbitSpinB {
-  from { transform: rotateX(64deg) rotateY(22deg) rotateZ(360deg); }
-  to { transform: rotateX(64deg) rotateY(22deg) rotateZ(0deg); }
-}
-
-@keyframes glowPulse {
-  50% { transform: scale(1.16); opacity: 0.9; }
-}
-
-@keyframes hoverBot {
-  50% {
-    transform: translateY(-4.5%) rotate(2.5deg);
+  .tip {
+    font-size: 12px;
+    padding: 9px;
+  }
+  .dialog {
+    padding: 22px;
   }
 }
-
-@keyframes hop {
-  0% {
-    transform: scale(1.12, 0.86) translateY(4%);
-  }
-  42% {
-    transform: translateY(-15%) rotate(-10deg) scale(0.95, 1.07);
-  }
-  75% {
-    transform: translateY(2%) rotate(3deg) scale(1.04, 0.96);
-  }
-  100% {
-    transform: translateY(0) rotate(0deg) scale(1);
-  }
-}
-
-@keyframes settle {
-  0% {
-    transform: translateY(-7%) scale(0.94, 1.07);
-  }
-  45% {
-    transform: translateY(3%) scale(1.07, 0.92);
-  }
-  100% {
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes launch {
-  8% {
-    transform: translateY(4%) scale(1.08, 0.9);
-  }
-  33%,
-  44% {
-    transform: translateY(calc(-1 * var(--lift))) rotate(8deg) scale(0.84);
-  }
-  66% {
-    transform: translate(3%, calc(-0.65 * var(--lift))) rotate(-8deg) scale(0.92);
-  }
-  90% {
-    transform: translateY(-3%) rotate(2deg);
-  }
-  95% {
-    transform: translateY(2%) scale(1.04, 0.95);
-  }
-}
-
-@keyframes ignite {
-  0%,
-  4%,
-  40%,
-  100% {
-    opacity: 0;
-    transform: scale(0.45, 0.1);
-  }
-  10%,
-  25% {
-    opacity: 1;
-    transform: scale(1, 1);
-  }
-  18%,
-  32% {
-    opacity: 0.95;
-    transform: scale(0.84, 0.77);
-  }
-}
-
-@keyframes floatUp {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, 10px) scale(0.75);
-  }
-  25% {
-    opacity: 1;
-    transform: translate(-50%, -14px) scale(1.1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-50%, -48px) scale(0.95);
-  }
-}
-
-@media (max-width: 720px) {
-  .stage {
-    --robot-x: 50%;
-    --robot-y: 148px;
-    --robot-size: 132px;
-    --lift: 68px;
+@media (prefers-reduced-motion: reduce) {
+  .stage button {
+    transition: none;
   }
 }

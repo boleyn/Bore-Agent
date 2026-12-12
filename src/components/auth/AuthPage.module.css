@@ -4,7 +4,7 @@
   grid-template-rows: auto 1fr;
   position: relative;
   isolation: isolate;
-  background: #f7f6fb;
+  background: #0a1227;
   color: var(--ws-text-main);
 }
 .brand {
@@ -13,37 +13,55 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  color: white;
   padding: 24px clamp(20px, 4vw, 64px);
 }
-.brand strong { font-size: 21px; }
-.brand span { color: var(--ws-text-subtle); font-size: 15px; }
+.brand strong {
+  font-size: 21px;
+}
+.brand span {
+  color: #c3cde3;
+  font-size: 15px;
+}
 .panel {
   position: relative;
   z-index: 1;
-  width: min(360px, 35vw);
+  width: min(438px, 40vw);
   align-self: center;
-  margin-left: 58%;
-  padding-block: 32px clamp(40px, 12vh, 120px);
+  margin: 12px 0 clamp(52px, 11vh, 124px) min(56%, calc(77% - 219px));
+  padding: clamp(26px, 3vw, 42px);
+  background: rgba(251, 252, 255, 0.96);
+  border: 1px solid #ffffffc9;
+  border-radius: 30px;
+  box-shadow: 0 22px 80px #030c2933;
+  backdrop-filter: blur(24px);
 }
 .panel h1 {
   margin: 0 0 30px;
   font-size: clamp(28px, 4vw, 34px);
   line-height: 1.25;
   font-weight: 650;
-  letter-spacing: -.04em;
+  letter-spacing: -0.04em;
 }
 .panel button:focus-visible {
   outline: 2px solid var(--ws-accent);
   outline-offset: 3px;
 }
-.panel form button[type="button"] { min-height: 40px; }
-.panel form button[type="button"]:hover { text-decoration: underline; }
+.panel form button[type="button"] {
+  min-height: 40px;
+}
+.panel form button[type="button"]:hover {
+  text-decoration: underline;
+}
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
+  .brand {
+    padding: 12px 20px;
+  }
   .panel {
     align-self: start;
-    width: min(360px, calc(100% - 48px));
-    margin: 0 auto;
-    padding-block: 170px 32px;
+    width: min(400px, calc(100% - 32px));
+    margin: 278px auto 28px;
+    padding: 24px;
   }
 }
