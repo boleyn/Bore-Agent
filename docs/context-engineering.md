@@ -1,48 +1,60 @@
-# 上下文工程实现与验收
+[伯仁](../README.md) / [架构](agent-architecture.md) / 上下文管理
 
-## 设计依据
+# 长对话如何继续工作
 
-- [Codex agent loop](https://openai.com/index/unrolling-the-codex-agent-loop/)：固定前缀、追加环境变化、完整工具协议与边界压缩。
-- [Hermes context compression and caching](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/context-compression-and-caching.md)：保护工具调用轮次、归档与技能恢复。
-- [DeepSeek context caching](https://api-docs.deepseek.com/guides/kv_cache/)：以服务返回的缓存 token 衡量效果，而非承诺固定命中率。
-- [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/)：工具调用历史中的 reasoning_content 原样保留。
+以复盘报告为例，命令可以产生几万行明细，但下一步通常只需要统计结果和几条样本。Bore 保留原始输出的读取路径，让当前请求只携带必要的内容。
 
-不将 30%–40% 窗口占用或 95% 缓存命中视为跨模型保证。当前预算按配置的模型窗口扣除输出预算与安全空间；tokenizer 是保守估计，需要继续用服务端 usage 校准。
+## 预算如何计算
 
-## 当前行为
+[预算函数](../src/agent/context/budget.ts)先为模型输出和估算误差留出空间，再计算输入预算。以 **32,768 tokens** 的模型窗口为例：
 
-1. 默认 wire tools 为可用的 Read、Bash、Skill、search_tools、call_dynamic_tool。其他工具完整 schema 以检索结果追加；底层 registry 使用相同权限策略并做 AJV 参数校验。
-2. 检索采用精确名称、BM25、领域关键词扩展；尚无 embedding 服务或大规模召回率基准。
-3. Skill 先暴露有限目录，正文与参考文件分别按需读取。插件 registerPrompt 转为命名空间 instruction skill，工具发现返回关联名称，不再将全部插件 SOP 注入系统提示词。
-4. 超长工具输出落入私有 .aistudio/context 文件，再返回有界预览与恢复路径。命令输出流式写入，达到硬限额会停止生产者并明确说明部分输出。归档失败不把已执行的变更伪装成未执行，也不建议自动重试。
-5. 普通轮次原样续接协议历史。只有达到预算边界才归档、生成有限摘要并移除完整工具轮次；最新请求与未消费结果受保护。归档是历史数据，不构成新授权。
-6. 稳定系统指令与逐轮附件、记忆、目录分离。Mongo 检查点按会话保存完整 wire history；环境或模型改变时失效。会话指纹兼容网页把 assistant 工具轨迹转换成可见文本的保存方式，用户文本和附件改变仍会失效。
-7. 后台子任务有独立模型历史与资源生命周期，状态原子落盘，主会话下轮注入未确认状态。取消和进程丢失有明确终态，丢失任务不会自动重跑。它是本进程 worker，不是分布式持久队列。
-8. 两种连接器共享运行时资源安装和本轮文件差异导出。原生 POSIX 文件传输分块读取/写入，避免 stdout 上限损坏文件；遍历跳过符号链接。Bash command 使用工作目录相对路径，只有 cwd 与文件工具参数使用虚拟绝对路径。
+| 分区 | 计算方式 | 示例值 |
+| --- | --- | ---: |
+| 输出预留 | 窗口的 15% 向下取整，上限 8,192 | 4,915 |
+| 安全余量 | 窗口的 5% 向下取整，下限 256 | 1,638 |
+| 可用输入 | 窗口减去前两项 | 26,215 |
+| 压缩目标 | 可用输入的 70% 向下取整 | 18,350 |
 
-## 验收证据（2026-11-18，本地工作区）
+```mermaid
+pie showData
+    title 示例模型窗口的分配
+    "可用输入" : 26215
+    "输出预留" : 4915
+    "安全余量" : 1638
+```
 
-- Sol 和 Terra 均通过真实 API 的插件指令、Skill 参考文件、长报告中间标记恢复、Write 与跨轮回读测试。每个模型 11 次推理请求，报告只导出一次，wire tools 固定且续接前缀一致。
-- 该合成用例聚合 cached/input：Sol 30592/41947（约 73%），Terra 19968/42631（约 47%）。这些数字仅说明本次调用，不是生产保证。
-- 新编译的 HTTP 连接器通过真实进程测试：认证、版本校验、Skill 挂载、读写、只导出变化文件、500000+ 字节输出完整恢复、命令取消、目录边界。
-- 原生 POSIX 适配器用真实 Bash 验证了 220000 字节二进制往返、特殊文件名、Skill 引用、符号链接跳过和差异导出。该测试不等同于桌面授权/网络链路验收。
-- 网页 Terra 已完成 Skill → 参考文件 → 长输出归档 → 中间标记恢复 → 文件回传。执行计数文件只有一行。
-- 网页后台子任务真实完成并创建 background-result.txt，下轮通知后由 Read 复核；完成事件只注入一次。
-- 修复网页保存表示差异后，数据库证据确认相同 identity 的 10 条协议消息在下一轮 12 条历史中保持完整原样前缀。
+压缩目标属于可用输入的一部分。估算包括系统指令、工具参数和消息结构。不同服务的分词和计费方式可能不同，实际用量以服务返回的数据为准。
 
-可复查的本地证据位于忽略目录 .aistudio/verification：model-probes/*/verification.json、browser-replay-proof.json、context-browser-terra.jpg、context-browser-background.jpg。脚本仅使用合成数据，不包含模型 API key。
+## 每轮加载什么
 
-## 验收补充与限制
+1. **历史**　检查项目、环境、模型与会话内容是否匹配。匹配时重用检查点中的完整消息，校验失败时从可用历史重新构造。用户附件也参与匹配。见[会话重放](../src/agent/context/transcript.ts)。
+2. **工具**　先过滤权限，再按名称、描述、分组、参数与技能检索。常用工具可以直接调用，其他工具按需发现。检索与执行都要通过权限校验。
+3. **技能**　先提供目录与摘要，显式选择的技能正文共享 12,000 字符预算。需要补充细节时再读取技能正文或参考文件。当前项目中的同名技能优先于内置技能。
+4. **外部服务**　按来源检索或调用已知 MCP 工具时才建立对应连接。本轮结束后释放连接。
 
-- 原生 macOS 测试 App 0.2.3 已编译安装，钥匙串、平台配对、本机目录确认和网页执行已通过。真实 Skill → 参考文件 → Read → 检索 Write → 写入 → 回读链路成功；sleep 65 后返回 NATIVE_LEASE_OK，连接器 SQLite 记录 completed / exitCode 0，跨越单次 50 秒租约。
-- Windows PowerShell 文件适配未在本机验证；当前抽出的原生文件适配器明确为 POSIX。
-- 尚无独立的按任务完成卸载状态机；已加载指令随历史保留直到预算压缩。
-- 本轮新增：网页 Sol 的 Skill → 参考文件 → Read → search_tools → Write → Read 通过，未调用 Bash；本机报告执行次数仍为 1。
-- Sol 和 Terra 都通过真实压缩恢复测试：约 54825 个估算输入 token 的历史，在 8192 窗口中归档压缩一次后找回原始标记。
-- 全量指定回归 74 项通过，typecheck、lint、Go 全包测试通过；原生包 codesign 验证通过。桌面配对、目录授权与执行链路已通过。
+可选的[语义检索](../src/agent/tools/semanticSearch.ts)读取 `BORE_TOOL_EMBEDDINGS_URL`、`BORE_TOOL_EMBEDDINGS_MODEL` 与可选的 `BORE_TOOL_EMBEDDINGS_API_KEY`。启用前应确认服务可以接收查询和候选工具元数据。超时或服务不可用时回退到关键词检索。
 
-原生执行租约按 50 秒签发，每 20 秒串行续期；执行结束或取消后停止续期，续期拒绝会取消当前执行，不重试命令。网页目录授权提供初始目录输入，本机仍做最终确认。
+## 找回长输出
 
-目录确认的网页响应等待为 130 秒，覆盖连接器的 120 秒本机确认期限，避免后半段确认结果丢失。
+```mermaid
+flowchart LR
+    A["工具返回"] --> B{"超出预览限制？"}
+    B -->|否| C["保留完整结果"]
+    B -->|是| D["按内容摘要归档"]
+    D -->|成功| E["首尾预览和读取路径"]
+    D -->|失败| F["标明缺失范围"]
+    E --> G["按偏移读取或搜索"]
+    F --> H["检查实际文件状态"]
+```
 
-普通新项目不再隐式创建 React 模板或复制内置 Skills。显式模板仍可创建源码；输出 API 排除内部资源与未修改的模板文件，保留实际文件及修改后的源码。用户既有项目刷新后输出为空，新建项目 UI 与不传 files/template 的 API 均验证 fileCount/outputCount 为 0；切回验收项目仍保留真实成果。证据：outputs-clean-proof.jpg、new-project-empty-proof.jpg、new-project-api-proof.json、native-browser-proof.jpg、native-execution-proof.json。
+[归档器](../src/agent/context/artifacts.ts)默认按 12,000 **字符**限制单份工具预览，归档写入工作区内部的 `/.aistudio/context/<摘要>.txt`。这个限制与上表的 token 预算单位不同。
+
+当历史接近预算边界时，压缩器按完整工具轮次处理，保持工具调用与结果的对应关系。归档只记录历史，不授予执行权限。若命令已经写入文件但输出归档失败，应先检查文件是否存在，避免重复执行有副作用的操作。
+
+## 验证边界
+
+```sh
+bun test src/agent/context src/agent/tools src/agent/app
+```
+
+检查三个场景：大输出可以从归档读取，缺少对应调用的工具结果会被拒绝，切换模型或更改附件后不会错误复用旧历史。后台任务有独立上下文，进程中断后需要核对任务终态。桌面目录授权和网络中断必须用实际客户端另行验证。

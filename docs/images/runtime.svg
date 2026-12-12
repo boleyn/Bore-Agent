@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 548" width="1200" height="548" role="img" aria-labelledby="t d">
+  <title id="t">Bore Agent · 请求分流与数据边界</title>
+  <desc id="d">Web and Bore API requests use the Bore agent loop. The optional native gateway connects v1 clients to a separate Hermes instance.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#63656a"/>
+    </marker>
+    <style>
+      text {font: 22px -apple-system,Arial,sans-serif;fill:#1f2023}
+      .tag {font:bold 16px Arial,sans-serif;letter-spacing:2.3px;fill:#62646a}
+      .sub {font:18px ui-monospace,Menlo,monospace;fill:#575a60}
+      .label {font:bold 23px Arial,sans-serif}
+      .box {fill:white;stroke:#d7d9dd;stroke-width:1.5}
+      .edge {stroke:#63656a;stroke-width:2;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1200" height="548" rx="24" fill="#f6f6f7"/>
+  <text class="tag" x="46" y="50">01   ENTRY</text>
+  <text class="tag" x="439" y="50">02   RUNTIME</text>
+  <text class="tag" x="877" y="50">03   RESOURCES</text>
+  <rect class="box" x="44" y="90" width="270" height="102" rx="17"/>
+  <rect class="box" x="44" y="245" width="270" height="102" rx="17"/>
+  <rect x="436" y="90" width="318" height="257" rx="20" fill="#25262a"/>
+  <rect class="box" x="876" y="78" width="280" height="80" rx="16"/>
+  <rect class="box" x="876" y="178" width="280" height="80" rx="16"/>
+  <rect class="box" x="876" y="278" width="280" height="80" rx="16"/>
+  <path d="M44 387H1156" stroke="#c2c3c7" stroke-dasharray="5 6"/>
+  <rect class="box" x="436" y="414" width="318" height="98" rx="17"/>
+  <rect class="box" x="876" y="414" width="280" height="98" rx="17"/>
+  <g class="edge">
+    <path d="M314 141H434"/>
+    <path d="M314 296H434"/>
+    <path d="M754 218h58V118h62"/>
+    <path d="M754 218H874"/>
+    <path d="M754 218h58V318h62"/>
+    <path d="M314 296h56v167h64" stroke-dasharray="6 5"/>
+    <path d="M754 463H874"/>
+  </g>
+  <text x="67" y="131" class="label">Workspace</text>
+  <text x="67" y="164" class="sub">/api/v2/chat/…</text>
+  <text x="67" y="286" class="label">API client</text>
+  <text x="67" y="319" class="sub">/v1/…</text>
+  <text x="374" y="281" text-anchor="middle" class="sub">default</text>
+  <g text-anchor="middle">
+    <text x="595" y="143" style="fill:white;font:bold 29px Arial,sans-serif">Bore Agent</text>
+    <path d="M468 168H722" stroke="#55575a"/>
+    <text x="595" y="212" style="fill:white">Project access</text>
+    <text x="595" y="257" style="fill:white">Agent loop</text>
+    <text x="595" y="302" style="fill:white">Tools &amp; skills</text>
+    <text x="1016" y="125" class="label">Model provider</text>
+    <text x="1016" y="225" class="label">Sandbox / device</text>
+    <text x="1016" y="325" class="label">MongoDB + S3</text>
+    <text x="595" y="455" class="label">Hermes gateway</text>
+    <text x="595" y="486" class="sub">HERMES_API_ORIGIN</text>
+    <text x="1016" y="455" class="label">Hermes Agent</text>
+    <text x="1016" y="486" class="sub">Python runtime</text>
+  </g>
+  <text x="46" y="454" class="tag">OPTIONAL</text>
+  <text x="46" y="486" class="sub">Separate sessions</text>
+</svg>

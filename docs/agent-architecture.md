@@ -1,35 +1,85 @@
-# Bore Agent（伯仁）核心架构
+[伯仁](../README.md) / 架构与 API
 
-本项目采用 Hermes 的工具注册、插件贡献、技能渐进加载和 gateway 编排思路，以 TypeScript 实现，运行于 Next.js Node 服务端。不是 Python Hermes 插件的二进制兼容层。
+# 请求如何变成项目文件
 
-参考：
-- [Hermes 工具注册中心](https://github.com/NousResearch/hermes-agent/blob/main/tools/registry.py)
-- [Hermes 插件系统](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/plugins.md)
+![Bore 与可选 Hermes 的运行边界](images/runtime.svg)
+
+Bore 用 TypeScript 实现请求编排、工具注册、技能发现与沙盒执行。网页工作台使用项目权限，模型负责选择工具，服务端负责校验权限和执行。需要运行 Python 插件时，把对外 API 接到独立的 Hermes 实例。
+
+## 一次文件交付
+
+```mermaid
+sequenceDiagram
+    participant U as 工作台
+    participant G as Bore 网关
+    participant A as Agent 循环
+    participant S as 沙盒
+    participant F as 对象存储
+    U->>G: 项目、会话、消息
+    G->>G: 检查身份和项目权限
+    G->>A: 建立本轮工具集与上下文
+    loop 直到完成或中断
+        A->>A: 请求模型，检查工具参数与权限
+        opt 需要用户确认
+            A-->>U: 澄清问题或执行方案
+            U->>G: 回答或审批
+            G->>A: 继续或取消
+        end
+        opt 允许执行的文件操作
+            A->>S: 写入项目文件
+            S-->>A: 返回工具结果
+        end
+    end
+    A-->>G: 回复与本轮文件变化
+    G->>F: 保存可导出的文件
+    G-->>U: 返回成果事件和文件卡片
+```
+
+图中展示开启对象存储的网页执行流程。消息正文、工具事件与文件内容分别处理。排查“回复正常但没有文件”时，先核对工具实际返回的路径，再检查导出过滤、对象存储与读取权限。
 
 ## 模块边界
 
-```text
-Next.js API → gateway/session → app/agentLoop
-                    │               │
-                    ├─ plugins ── tools/registry ← tools/builtin
-                    ├─ prompts      │
-                    ├─ skills       └─ sandbox
-                    ├─ memory
-                    └─ mcp
-```
+| 目录 | 排查入口 | 负责的行为 |
+| --- | --- | --- |
+| [前端](../src/features/chat/components/) | ChatPanelView、ChatItem | 输入、交互卡片、文件预览和历史渲染 |
+| [HTTP 接口](../src/server/chat/completions/) | handleChat、listModels | 身份、模型、请求格式与流式输出 |
+| [网关](../src/agent/gateway/) | session、modelConnection | 加载模型、沙盒与插件，处理交互和资源清理 |
+| [主循环](../src/agent/app/) | agentLoop、history | 组织消息、调用模型、继续或停止执行 |
+| [工具](../src/agent/tools/) | registry、builtins | 能力过滤、参数校验与实际调用 |
+| [技能](../src/agent/skills/)与[插件](../src/agent/plugins/) | catalog、runtime | 发现技能，注册和释放按请求启用的插件 |
+| [上下文](../src/agent/context/) | budget、artifacts、transcript | 预算估算、归档与重放 |
+| [执行环境](../src/agent/sandbox/) | environments | 在云电脑与本机目录间统一文件和命令操作 |
 
-- `app/`：ReAct、上下文预算、压缩、历史转换、模型适配。主循环接收 registry、sandbox、skills、事件回调和交互 transport，不访问 Next.js request/response 或 Web activeRuns。
-- `gateway/`：解析模型连接、建立沙盒与插件、冻结提示词上下文、执行主循环、导出成果、最终释放资源；Web 审批与取消在这里适配。
-- `tools/`：定义、注册、能力过滤与 dispatch。`builtin/` 显式导出工具，`builtins.ts` 为静态清单。导入模块不注册到全局单例。
-- `plugins/`：manifest、配置、逐请求激活和逆序清理。内置 toolset 与 MCP 都通过插件贡献能力。
-- `skills/`：统一 YAML frontmatter、内置目录/项目快照/沙盒目录发现、按需正文加载。插件技能使用 `plugin-id:skill-name` 命名空间。
-- `prompts/`：稳定系统指令与逐轮上下文分离。插件指令通过 Skill 按需披露；目录、记忆和附件追加到当前轮。
-- `sandbox/`：local、remote-vm、connector 文件与执行抽象。共享文件导出保留二进制，过滤运行时目录，限制单文件/总字节/文件数量。
-- `mcp/`：SDK 连接、分页工具发现、schema、取消信号和连接回收。
+## Hermes API
+
+[接入指南](hermes-migration.md)给出了默认模式与原生模式的路由对照、请求示例及回退步骤。以下为接口约束。
+
+### 默认 Bore 模式
+
+保持 `HERMES_API_ORIGIN` 和 `HERMES_API_KEY` 为空。Bore 使用自己的账号和项目权限。请求会运行项目工具并可能保存文件变更。客户端负责传入对话历史，项目文件和跨轮记忆仍按工作区配置处理。
+
+- `GET /v1/models` 列出当前账号的模型 ID。请使用返回的实际 ID。
+- `POST /v1/chat/completions` 需要 Bore 登录凭证和有权访问的项目或技能 token。请求体包含 `model`、`messages` 和可选的 `stream`。消息支持 system、user、assistant，内容为字符串，最后一条必须为非空用户消息。
+- 默认返回 JSON。流式请求返回 `chat.completion.chunk` 和结束标记 `[DONE]`。内部思考、文件快照和工具结果不会作为独立事件发给客户端。需要交互审批的操作不会自动批准。
+- 默认模式仅支持文本聊天。Responses、Runs 和原生会话需要启用官方网关。额外请求字段、X-Hermes-Session-Id 和 X-Hermes-Session-Key 会被拒绝。网页的计划审批、会话续接及成果事件继续使用 `/api/v2/chat/completions`。
+
+### 原生转发模式
+
+| 接口 | 能力 |
+| --- | --- |
+| `/v1/models`、`/v1/capabilities`、`/v1/skills`、`/v1/toolsets` | 查询模型、能力、技能和工具组 |
+| `/v1/chat/completions`、`/v1/responses` | 文本流、会话头、响应查询与删除、previous_response_id 续接 |
+| `/v1/runs` | 创建、查询、订阅事件、停止、审批、澄清与处理未知结果 |
+| `/api/sessions`、`/api/jobs` | 原生会话、历史、分支和定时任务 |
+| `/health`、`/health/detailed`、`/api/model/options` | 运行状态与模型选项 |
+
+`src/agent/gateway/hermes.ts` 按路径和方法转发 JSON 请求，限制请求体为 16 MB。保留流式事件、会话头和幂等键，客户端断开时取消上游请求。不转发 Bore 的 Cookie 和项目凭证。网关不可用时返回错误，避免意外切换运行环境。原生请求使用 Hermes 的工作目录和会话存储，不会自动同步 Bore 项目文件。选择的模型及 Hermes 版本决定具体功能支持。
+
+Python 插件由官方进程加载。将可信插件放入该实例 HERMES_HOME 下的 plugins 目录，按[插件文档](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/plugins.md)在 config.yaml 的 plugins.enabled 中显式启用并重启 Hermes。
 
 ## 扩展一个能力
 
-在受信任的服务端模块声明 `AgentPlugin`，加入 `plugins/builtins.ts` 的静态清单：
+在受信任的服务端模块声明 `AgentPlugin`，加入[静态清单](../src/agent/plugins/builtins.ts)。以下示意省略了工具定义与资源初始化。
 
 ```ts
 const plugin: AgentPlugin = {
@@ -74,11 +124,11 @@ MCP 服务使用公开 HTTPS 上的 Streamable HTTP。连接层校验并固定�
 ```sh
 bun run connector:build
 AISTUDIO_CONNECTOR_ROOT=/absolute/path/to/workspace \
-AISTUDIO_CONNECTOR_TOKEN=your-token \
+AISTUDIO_CONNECTOR_TOKEN="${AISTUDIO_CONNECTOR_TOKEN:?Set a connector token first}" \
 .aistudio/bin/aistudio-connector
 ```
 
-默认监听 `127.0.0.1:8787`；可通过 `AISTUDIO_CONNECTOR_HOST`、`AISTUDIO_CONNECTOR_PORT` 配置地址。网页工作台选择“本机目录连接器”，填写服务端可达的地址和 token，点击“测试连通性”。
+默认监听 `127.0.0.1:8787`；可通过 `AISTUDIO_CONNECTOR_HOST`、`AISTUDIO_CONNECTOR_PORT` 配置地址。调用方需要使用服务端可达的地址和匹配的令牌。桌面配对走另一条路径，见[连接器手册](../projects/local-device/HANDBOOK.md)。
 
 连接器目录是实际本机目录。内置技能只补充不存在的资源，不覆盖已有文件。每轮记录挂载目录基线，回传本轮修改的可导出文件；既有文件不会因挂载而全部同步到项目。Write/Edit 的变更实时推送，Bash 生成的文件在回合结束时导出。协议版本、token 与路径边界在连接器验证。停止通过带请求 ID 的取消 RPC 终止命令进程组，不依赖 HTTP 断连推断。
 
@@ -86,21 +136,9 @@ AISTUDIO_CONNECTOR_TOKEN=your-token \
 
 ```sh
 bun run typecheck
-bun test src/agent src/server/skills src/features/chat/utils src/shared/network/streamFetch.test.ts
+bun run lint
+bun test src projects
 bun run build
-bun run connector:build
 ```
 
-测试覆盖：插件隔离/启停/失败清理、能力过滤、技能 YAML、真实 MCP HTTP 分页调用、审批恢复/取消、连接器读写/命令成果/认证/路径边界、二进制资源、SSE 错误传播及原有聊天与沙盒行为。
-
-Next.js 构建配置仍跳过内置类型检查，必须独立执行 typecheck。服务使用 Node 运行；Bun 用于包管理、测试与连接器编译。
-
-早期重构验收见 [迁移验收记录](./hermes-migration.md)。当前上下文改造及尚未完成的原生桌面验收见 [上下文工程记录](./context-engineering.md)，不能用旧截图替代当前版本验收。
-
-### 每轮能力发现和上下文预算
-
-Bore 在本轮上下文附上可用工具组、外部插件名称与 ID，以及技能摘要。显式选中的技能正文共享 12,000 字符预算，超出的部分可以通过 Skill 加载。外部 MCP 在按来源搜索或调用已知工具时连接。同一轮并发发现复用一次连接，结束时关闭。
-
-工具检索先按权限过滤，再匹配名称、描述、分组、参数名和关联技能。部署配置了 `BORE_TOOL_EMBEDDINGS_URL` 和 `BORE_TOOL_EMBEDDINGS_MODEL` 时，检索器还会把查询和候选工具元数据发给指定的 OpenAI 兼容 embeddings 接口，并通过倒数排名融合合并语义与关键词结果。可用 `BORE_TOOL_EMBEDDINGS_API_KEY` 设置该端点的凭据。服务超时或不可用时采用关键词结果。
-
-上下文达到目标预算后，运行时优先归档已结束轮次中的大型工具定义和技能结果，保留调用记录与原文读取指针。当前轮次保留完整，常规预算内的历史继续复用原前缀。
+测试覆盖插件生命周期、权限过滤、MCP 工具发现、会话审批、连接器、文件归档及协议转换。Next.js 的生产构建也会检查类型。涉及模型或存储的改动，请再执行[文件回读测试](../README.md#快速启动)。涉及桌面授权时，另行验证真实设备上的授权、目录选择和取消。
