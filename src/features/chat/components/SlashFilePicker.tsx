@@ -17,14 +17,14 @@ const slashPickerEnter = keyframes`
 type SlashFilePickerProps = {
   options: string[];
   activeIndex: number;
-  pickerRef: RefObject<HTMLDivElement>;
+  pickerRef: RefObject<HTMLDivElement | null>;
   onPick: (filePath: string) => void;
 };
 
 type PickerPanelProps = {
   title: string;
   icon: ReactNode;
-  pickerRef: RefObject<HTMLDivElement>;
+  pickerRef: RefObject<HTMLDivElement | null>;
   children: ReactNode;
   zIndex?: number;
 };

@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { Box, Button, Flex, Heading, IconButton, Input, Link, Menu, MenuButton, MenuItem, MenuList, Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter, Text } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { CircleAlert, MoreHorizontal } from "lucide-react";
@@ -14,13 +15,13 @@ export default function LibraryDrive({connect,onAttach,onBusyChange,onBackToLibr
   const [sort,setSort] = useState({key:"name",descending:false});
   const [search,setSearch] = useState("");
   const [query,setQuery] = useState("");
+  const [path,setPath] = useState([{id:"root",name:"Google Drive"}]);
+  const folder = path[path.length-1].id;
+  const [pages,setPages] = useState([""]);
   useEffect(()=>{
     const timer = window.setTimeout(()=>{setQuery(search.trim());setPages([""]);},250);
     return ()=>window.clearTimeout(timer);
   },[search]);
-  const [path,setPath] = useState([{id:"root",name:"Google Drive"}]);
-  const folder = path[path.length-1].id;
-  const [pages,setPages] = useState([""]);
   const page = pages[pages.length-1];
   const [result,setResult] = useState<{files:DriveFile[];nextPageToken?:string}>();
   const [error,setError] = useState("");
@@ -68,9 +69,12 @@ export default function LibraryDrive({connect,onAttach,onBusyChange,onBackToLibr
     finally {setAttaching("");onBusyChange?.(false);}
   }
   const [attempt,setAttempt] = useState(0);
+  if (useInputsChanged(folder,page,scope,query,sort,attempt)) {
+    setResult(undefined);
+    setError("");
+  }
   useEffect(()=>{
     const controller = new AbortController();
-    setResult(undefined); setError("");
     fetch("/api/library/connectors/drive-files?" + new URLSearchParams({folder,page,scope,query,sort:sort.key,direction:sort.descending ? "desc" : "asc"}),{headers:withAuthHeaders(),signal:controller.signal})
       .then(async response=>{
         const data = await response.json();

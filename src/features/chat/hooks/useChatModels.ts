@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { getChatModels } from "../services/models";
 import type { ChatModelCatalog } from "../services/models";
 
@@ -25,8 +25,8 @@ const persistPreferredChatModel = (model: string) => {
 };
 
 export const useChatModels = (primaryModel?: string) => {
-  const [modelLoading, setModelLoading] = useState(false);
-  const [channel, setChannel] = useState("aiproxy");
+  const [modelLoading, setModelLoading] = useState(true);
+
   const [model, setModel] = useState("agent");
   const [modelOptions, setModelOptions] = useState<
     Array<{ value: string; label: string; channel: string; scope?: "user" | "system"; icon?: string; reasoning?: boolean }>
@@ -35,11 +35,10 @@ export const useChatModels = (primaryModel?: string) => {
     Array<{ id: "user" | "system"; label: string; options: Array<{ value: string; label: string; channel: string; scope?: "user" | "system"; icon?: string; reasoning?: boolean }> }>
   >([]);
   const [modelCatalog, setModelCatalog] = useState<ChatModelCatalog | null>(null);
-  const appliedPrimaryModelRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setModelLoading(true);
+
     getChatModels()
       .then((catalog) => {
         if (!active) return;
@@ -105,14 +104,12 @@ export const useChatModels = (primaryModel?: string) => {
         })();
 
         setModel(nextModel);
-        persistPreferredChatModel(nextModel);
-        const selectedModel = options.find((item) => item.value === nextModel);
-        setChannel(selectedModel?.channel || catalog.defaultChannel || "aiproxy");
+
       })
       .catch(() => {
         if (!active) return;
         setModelCatalog(null);
-        setChannel("aiproxy");
+
         setModelOptions([{ value: "agent", label: "agent", channel: "aiproxy", scope: "system" }]);
         setModelGroups([{ id: "system", label: "系统模型", options: [{ value: "agent", label: "agent", channel: "aiproxy", scope: "system" }] }]);
       })
@@ -125,30 +122,12 @@ export const useChatModels = (primaryModel?: string) => {
     };
   }, [primaryModel]);
 
-  useEffect(() => {
-    if (!modelCatalog) return;
-    const selected = modelCatalog.models.find((item) => item.id === model);
-    if (!selected) return;
-    if (selected.channel !== channel) {
-      setChannel(selected.channel);
-    }
-  }, [channel, model, modelCatalog]);
+  const channel = modelOptions.find(item => item.value === model)?.channel
+    || modelCatalog?.defaultChannel || "aiproxy";
 
   useEffect(() => {
-    if (!modelCatalog || !primaryModel) return;
-    if (appliedPrimaryModelRef.current === primaryModel) return;
-    const selected = modelCatalog.models.find((item) => item.id === primaryModel);
-    if (!selected) return;
-
-    appliedPrimaryModelRef.current = primaryModel;
-    setModel(primaryModel);
-    persistPreferredChatModel(primaryModel);
-    setChannel(selected.channel);
-  }, [modelCatalog, primaryModel]);
-
-  useEffect(() => {
-    persistPreferredChatModel(model);
-  }, [model]);
+    if (!modelLoading) persistPreferredChatModel(model);
+  }, [model, modelLoading]);
 
   return {
     model,

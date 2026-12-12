@@ -59,7 +59,7 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const listButtons = useRef(new Map<string, HTMLButtonElement>());
-  const listFocusPath = useRef<string>();
+  const listFocusPath = useRef<string>(undefined);
   useEffect(() => {
     if (selectedPath) {
       if (listFocusPath.current === selectedPath) backButtonRef.current?.focus();
@@ -185,10 +185,10 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
       )}
       <Flex px={{ base: 2, md: 4 }} py={3} align="center" gap={{ base: 1, md: 2 }} borderBottom="1px solid" borderColor="gray.100">
         {selected ? <>
-          <IconButton ref={backButtonRef} aria-label="返回工作成果列表" icon={<ArrowLeft size={16} />} size="sm" variant="ghost"
+          <IconButton ref={backButtonRef} aria-label="返回工作成果列表" icon={<ArrowLeft size={20} />} size="sm" variant="ghost"
             onClick={() => { listFocusPath.current = selectedPath; setExpanded(false); onShowList(); }} />
           <Menu>
-          <MenuButton as={Button} variant="ghost" size="sm" rightIcon={<ChevronDown size={15} />}
+          <MenuButton as={Button} variant="ghost" size="sm" rightIcon={<ChevronDown size={19} />}
             leftIcon={<ArtifactFileIcon name={selectedPath} compact />}
             minW={0} flex="1 1 auto" aria-label="选择工作成果" title={selectedPath}>
             <Text as="span" isTruncated>{selectedPath.split("/").pop() || "工作成果"}</Text>
@@ -207,7 +207,7 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
         {selected && (
           <Menu placement="bottom-end" onOpen={() => void loadVersions()}>
             <MenuButton as={IconButton} aria-label="版本历史" title={version ? `正在查看${selectedVersionLabel}` : "版本历史"}
-              icon={<History size={17} />} size="sm" variant={version ? "solid" : "ghost"} />
+              icon={<History size={21} />} size="sm" variant={version ? "solid" : "ghost"} />
             <MenuList maxH="min(50vh, 360px)" overflowY="auto" maxW="calc(100vw - 24px)">
               {files[selectedPath] && (
                 <MenuItem onClick={() => onSelectVersion()} aria-current={version ? undefined : "true"} fontWeight={version ? "normal" : "semibold"}>
@@ -243,23 +243,23 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
             }} />
         )}
         {selected && (
-          <IconButton aria-label="分享文件" title="分享文件" icon={<Share2 size={15} />}
+          <IconButton aria-label="分享文件" title="分享文件" icon={<Share2 size={19} />}
             size="sm" variant="ghost" onClick={() => setSharingFile(fileUrl)} />
         )}
         {selected && (
-          <IconButton aria-label="下载文件" title="下载文件" icon={<Download size={15} />}
+          <IconButton aria-label="下载文件" title="下载文件" icon={<Download size={19} />}
             size="sm" variant="ghost" isLoading={downloading} onClick={() => void download()} />
         )}
         {selected && <IconButton
           display={{ base: "none", lg: "inline-flex" }}
           aria-label={expanded ? "退出完整视图" : "进入完整视图"}
           aria-pressed={expanded}
-          icon={expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          icon={expanded ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
           size="sm"
           variant="ghost"
           onClick={() => setExpanded((value) => !value)}
         />}
-        <IconButton ref={closeButtonRef} aria-label="关闭工作成果" icon={<X size={16} />} size="sm" variant="ghost" onClick={onClose} />
+        <IconButton ref={closeButtonRef} aria-label="关闭工作成果" icon={<X size={20} />} size="sm" variant="ghost" onClick={onClose} />
       </Flex>
       <Box flex={1} minH={0} overflow="auto" p={showMarkdown ? 4 : 0}>
         {version && showMarkdown && historicalStatus !== "ready" ? (
@@ -306,7 +306,7 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
                       {dir ? `${artifactFileType(name).label} · ${dir}` : artifactFileType(name).label}
                     </Text>
                   </Box>
-                  <ChevronRight size={16} aria-hidden="true" />
+                  <ChevronRight size={20} aria-hidden="true" />
                 </Flex>
               );
             }) : <Text px={2} py={3} fontSize="sm" color="gray.500">暂无工作成果</Text>}
@@ -319,7 +319,7 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
                     aria-label={`下载来源 ${file.name}`}>
                     <ArtifactFileIcon name={file.name} />
                     <Text flex={1} minW={0} fontSize="sm" isTruncated>{file.name}</Text>
-                    <Download size={16} aria-hidden="true" />
+                    <Download size={20} aria-hidden="true" />
                   </Flex>
                 ))}
               </ArtifactSection>

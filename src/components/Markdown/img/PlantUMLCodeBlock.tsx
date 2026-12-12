@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { Box, Button, useDisclosure, ModalBody, ModalFooter, Input } from '@chakra-ui/react';
 import { deflateRaw } from 'pako';
@@ -102,10 +103,10 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
   };
 
   const initialSvg = getInitialSvg();
-  const lastStableSvgRef = useRef<string>(initialSvg); // 持有上一次非空 SVG
+  const [stableSvg, setStableSvg] = useState(initialSvg); // 持有上一次非空 SVG
   const [svg, setSvg] = useState(initialSvg);
   const [editingText, setEditingText] = useState('');
-  const [editingElement, setEditingElement] = useState<SVGElement | null>(null);
+  const targetElement = useRef<SVGElement | null>(null);
   const [currentCode, setCurrentCode] = useState(code); // 新增：内部状态管理当前代码
   const [lastRenderedCode, setLastRenderedCode] = useState(
     initialSvg ? extractCompleteCodeHelper(code) || '' : ''
@@ -150,7 +151,7 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
           const cachedSvg = renderCache.get(cacheKey)!;
           setSvg(cachedSvg);
           if (cachedSvg) {
-            lastStableSvgRef.current = cachedSvg; // 更新稳定 SVG 引用
+            setStableSvg(cachedSvg); // 更新稳定 SVG 引用
           }
           setLastRenderedCode(completeCode);
           return;
@@ -162,7 +163,7 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
             const svgContent = await inflightRenderCache.get(cacheKey)!;
             setSvg(svgContent);
             if (svgContent) {
-              lastStableSvgRef.current = svgContent; // 更新稳定 SVG 引用
+              setStableSvg(svgContent); // 更新稳定 SVG 引用
             }
             setLastRenderedCode(completeCode);
             return;
@@ -214,7 +215,7 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
         const svgContent = await inflight;
         setSvg(svgContent);
         if (svgContent) {
-          lastStableSvgRef.current = svgContent; // 更新稳定 SVG 引用
+          setStableSvg(svgContent); // 更新稳定 SVG 引用
         }
         setLastRenderedCode(completeCode); // 记录已渲染的代码
       } catch (e: any) {
@@ -233,13 +234,12 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
   // 当代码变化时进行渲染
   useEffect(() => {
     if (!currentCode) return;
-    renderPlantUML(currentCode);
+    const frame = requestAnimationFrame(() => void renderPlantUML(currentCode));
+    return () => cancelAnimationFrame(frame);
   }, [currentCode, renderPlantUML]);
 
   // 当外部 code 改变时，更新内部状态
-  useEffect(() => {
-    setCurrentCode(code);
-  }, [code]);
+  if (useInputsChanged(code)) setCurrentCode(code);
 
   // 添加点击事件监听器，使文本可编辑
   useEffect(() => {
@@ -265,7 +265,7 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
         event.stopPropagation();
         const currentText = textElement.textContent || '';
         setEditingText(currentText);
-        setEditingElement(textElement);
+        targetElement.current = textElement;
         onTextEditOpen();
       }
     };
@@ -297,15 +297,15 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
   };
 
   const handleTextSave = () => {
+    const editingElement = targetElement.current;
     if (!editingElement) return;
 
     // 更新 SVG 中的文本
     if (editingElement.textContent !== editingText) {
-      editingElement.textContent = editingText;
 
       // 尝试更新原始代码
       const oldText = editingElement.textContent || '';
-      const newCode = currentCode.replace(oldText, editingText);
+      const newCode = oldText ? currentCode.replace(oldText, () => editingText) : currentCode;
 
       // 更新内部状态
       setCurrentCode(newCode);
@@ -317,17 +317,17 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
     }
 
     onTextEditClose();
-    setEditingElement(null);
+    targetElement.current = null;
   };
 
   const handleTextCancel = () => {
     onTextEditClose();
-    setEditingElement(null);
+    targetElement.current = null;
   };
 
   return (
     <>
-      <MyPhotoView src={svg || lastStableSvgRef.current}>
+      <MyPhotoView src={svg || stableSvg}>
         <Box
           position={'relative'}
           cursor={'zoom-in'}
@@ -350,7 +350,7 @@ const PlantUMLBlock: React.FC<PlantUMLBlockProps> = ({ code, onCodeChange, dataI
                 display: 'block'
               }
             }}
-            dangerouslySetInnerHTML={{ __html: svg || lastStableSvgRef.current }}
+            dangerouslySetInnerHTML={{ __html: svg || stableSvg }}
           />
           {/* 统一右上角工具栏：编辑 + 导出SVG/PNG */}
           <Box

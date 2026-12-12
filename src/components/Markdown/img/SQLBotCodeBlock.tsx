@@ -10,7 +10,7 @@
  * 此组件会将 SQLBot JSON 转换为 Codechart 格式，然后渲染图表
  */
 
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { Box, Skeleton } from '@chakra-ui/react';
 import dynamic from 'next/dynamic';
 import { MarkdownCtx } from '../context';
@@ -255,14 +255,10 @@ const SQLBotCodeBlock: React.FC<SQLBotCodeBlockProps> = ({ code }) => {
   const { showAnimation } = useContext(MarkdownCtx);
 
   // 解析并转换 SQLBot JSON
-  const [chartResult, setChartResult] = useState<{ codechart: Codechart; sql: string } | null>(
-    null
-  );
-
-  useEffect(() => {
+  const parsedChart = React.useMemo(() => {
     if (!code || typeof code !== 'string') {
       if (!showAnimation) {
-        setChartResult(null);
+        return null;
       }
       return;
     }
@@ -292,7 +288,7 @@ const SQLBotCodeBlock: React.FC<SQLBotCodeBlockProps> = ({ code }) => {
       if (!isSQLBotFormat(parsed)) {
         if (!showAnimation) {
           console.warn('[SQLBotCodeBlock] Not a valid SQLBot format');
-          setChartResult(null);
+          return null;
         }
         return;
       }
@@ -301,20 +297,24 @@ const SQLBotCodeBlock: React.FC<SQLBotCodeBlockProps> = ({ code }) => {
       if (!result) {
         if (!showAnimation) {
           console.warn('[SQLBotCodeBlock] Failed to convert SQLBot to Codechart');
-          setChartResult(null);
+          return null;
         }
         return;
       }
 
-      setChartResult(result);
+      return result;
     } catch (err) {
       // 流式输出时保留上一次成功结果，避免闪烁
       if (!showAnimation) {
         console.warn('[SQLBotCodeBlock] JSON parse error:', err);
-        setChartResult(null);
+        return null;
       }
     }
   }, [code, showAnimation]);
+  const [lastChart, setLastChart] = useState(parsedChart);
+  if (parsedChart !== undefined && lastChart !== parsedChart) setLastChart(parsedChart);
+  const chartResult = parsedChart === undefined ? lastChart : parsedChart;
+
 
   // 如果正在流式输出且没有有效数据，显示加载骨架
   if (showAnimation && !chartResult) {

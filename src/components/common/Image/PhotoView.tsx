@@ -1,4 +1,3 @@
-import React from "react";
 import { Image } from "@chakra-ui/react";
 
 const PhotoView = ({ src, alt, ...props }: any) => {

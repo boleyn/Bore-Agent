@@ -1,4 +1,3 @@
-import React from "react";
 import { Avatar as ChakraAvatar } from "@chakra-ui/react";
 
 const MyAvatar = ({ src, ...props }: any) => {

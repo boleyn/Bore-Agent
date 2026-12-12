@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap");
-
 @tailwind components;
 @tailwind utilities;
 
@@ -11,11 +9,8 @@ body,
 
 body {
   margin: 0;
-  font-family: "Manrope", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
-  background:
-    radial-gradient(circle at 8% 10%, rgba(148, 186, 255, 0.28) 0%, rgba(148, 186, 255, 0) 34%),
-    radial-gradient(circle at 92% 12%, rgba(133, 209, 173, 0.2) 0%, rgba(133, 209, 173, 0) 30%),
-    linear-gradient(126deg, #f5f7ff 0%, #f7f8ff 44%, #f4f7fb 100%);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  background: white;
   color: #1f2937;
   background-attachment: fixed;
 }
@@ -25,6 +20,7 @@ body {
 }
 
 :root {
+  --dialog-shadow: 0 18px 60px rgba(0,0,0,.14), 0 2px 8px rgba(0,0,0,.05);
   --ws-surface: rgba(255, 255, 255, 0.78);
   --ws-surface-strong: rgba(255, 255, 255, 0.9);
   --ws-surface-muted: rgba(246, 249, 255, 0.74);
@@ -32,10 +28,10 @@ body {
   --ws-border-strong: rgba(100, 116, 139, 0.44);
   --ws-text-main: #0f172a;
   --ws-text-subtle: #475569;
-  --ws-accent: #28823b;
-  --ws-accent-soft: rgba(100, 218, 122, 0.14);
-  --ws-accent-border: rgba(100, 218, 122, 0.52);
-  --ws-tab-active-bg: linear-gradient(132deg, rgba(186, 238, 205, 0.86) 0%, rgba(221, 247, 229, 0.95) 100%);
+  --ws-accent: #006fe6;
+  --ws-accent-soft: rgba(0, 122, 255, 0.14);
+  --ws-accent-border: rgba(0, 122, 255, 0.52);
+  --ws-tab-active-bg: #eeeef0;
   --ws-glow-soft: 0 20px 42px -26px rgba(15, 23, 42, 0.35);
 }
 
@@ -168,11 +164,11 @@ dialog.app-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 20px;
-  background: #ffffff;
+  border-radius: 24px;
+  background: #fff;
   color: #0d0d0d;
   outline: none;
-  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.18), 0 4px 16px -4px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--dialog-shadow);
   max-height: 86dvh;
   width: calc(100vw - 32px);
   overflow: visible;
@@ -234,7 +230,8 @@ dialog.app-dialog::backdrop {
 }
 
 dialog.app-dialog[open]:where(:not([data-closing]))::backdrop {
-  background-color: rgba(0, 0, 0, 0.36);
+  background-color: rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(6px);
 }
 
 @starting-style {
@@ -280,3 +277,85 @@ dialog.app-dialog[open]:where(:not([data-closing]))::backdrop {
     background: var(--scrollbar-track);
   }
 }
+
+/* Shared workspace controls */
+.workspace-rail {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.workspace-rail .chakra-button[aria-label] {
+  width: 46px;
+  min-width: 46px;
+  height: 46px;
+  border-radius: 15px;
+}
+.workspace-rail .chakra-button[aria-current="page"] {
+  background: #e3e3e5;
+  color: #111;
+}
+.workspace-rail .chakra-button:not([aria-current]):hover {
+  background: #ebebed;
+  color: #1d1d1f;
+}
+body .chakra-menu__menu-list, body .chakra-popover__content {
+  background-color: rgba(255,255,255,.96);
+  backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid rgba(44,66,93,.12);
+  border-radius: 18px;
+  box-shadow: 0 14px 42px rgba(24,45,76,.15), 0 2px 6px rgba(24,45,76,.06);
+}
+.chakra-menu__menuitem .chakra-menu__icon-wrapper > svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Native dialogs and the Chakra portal share the same control geometry. */
+.app-dialog > :is(form, div) {
+  border-radius: inherit;
+  overflow: hidden;
+}
+body .chakra-modal__content {
+  border-radius: 24px;
+  box-shadow: var(--dialog-shadow);
+}
+.chakra-modal__content .chakra-modal__close-btn {
+  top: 16px;
+  right: 16px;
+  border-radius: 50%;
+  color: #525255;
+  background: #f0f0f1;
+  width: 32px;
+  height: 32px;
+}
+.chakra-modal__content .chakra-modal__close-btn:hover { background: #e5e5e7; }
+:is(.app-dialog, .chakra-modal__content) .chakra-form__label {
+  font-size: 14px;
+  font-weight: 550;
+}
+:is(.app-dialog, .chakra-modal__content) :is(.chakra-input, .chakra-textarea, .chakra-select) {
+  border-radius: 12px;
+  border-color: #dddde0;
+  font-size: 16px;
+  min-height: 42px;
+}
+:is(.app-dialog, .chakra-modal__content) :is(.chakra-input, .chakra-textarea, .chakra-select):focus-visible {
+  border-color: #007aff;
+  box-shadow: 0 0 0 4px rgba(0,122,255,.12);
+}
+:is(.dialog-actions, .chakra-modal__footer) .chakra-button {
+  min-height: 40px;
+  border-radius: 12px;
+  padding-inline: 18px;
+  font-size: 15px;
+}
+.dialog-actions .chakra-button:not(:disabled):active { transform: scale(.98); }
+@media (max-width: 480px) {
+  :is(.dialog-actions, .chakra-modal__footer) .chakra-button { padding-inline: 12px; }
+}
+.illustrated-dialog .dialog-actions button {
+  flex: 1;
+  border-radius: 12px;
+  min-height: 42px;
+}
+.illustrated-dialog .dialog-actions button:first-child { background-color: #f0f0f1; }
+.illustrated-dialog .dialog-actions button:hover { filter: brightness(.96); }

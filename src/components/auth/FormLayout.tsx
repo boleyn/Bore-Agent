@@ -1,3 +1,4 @@
+import NextImage from "next/image";
 import { Button } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { LoginPageTypeEnum } from "./constants";
@@ -30,7 +31,7 @@ const FormLayout = ({
       {children}
       {feishuEnabled && pageType !== LoginPageTypeEnum.feishu && (
         <Button mt={5} variant="outline" w="full" minH="46px" borderRadius="12px"
-          leftIcon={<img src="/icons/feishuFill.svg" alt="" width="20" height="20" />}
+          leftIcon={<NextImage unoptimized src="/icons/feishuFill.svg" alt="" width="20" height="20" />}
           onClick={() => setPageType(LoginPageTypeEnum.feishu)}>
           使用飞书登录
         </Button>

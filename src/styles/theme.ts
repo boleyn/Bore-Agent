@@ -12,11 +12,11 @@ export const theme = extendTheme({
       },
       body: {
         bg: "#ffffff",
-        color: "#0d0d0d",
+        color: "#1d1d1f",
         letterSpacing: "-0.01em",
       },
       "::selection": {
-        background: "rgba(13, 13, 13, 0.14)",
+        background: "rgba(0, 122, 255, 0.2)",
       },
     },
   },
@@ -27,19 +27,19 @@ export const theme = extendTheme({
           bg: "#ffffff",
           borderColor: "rgba(0, 0, 0, 0.14)",
           borderRadius: "10px",
-          color: "#0d0d0d",
+          color: "#1d1d1f",
           transitionProperty: "common",
           transitionDuration: "fast",
           _placeholder: {
             fontSize: "sm",
-            color: "#8f8f8f",
+            color: "#707075",
           },
           _hover: {
             borderColor: "rgba(0, 0, 0, 0.26)",
           },
           _focusVisible: {
-            borderColor: "#0d0d0d",
-            boxShadow: "0 0 0 2px rgba(13, 13, 13, 0.08)",
+            borderColor: "#007aff",
+            boxShadow: "0 0 0 4px rgba(0,122,255,.12)",
           },
         },
       },
@@ -49,17 +49,17 @@ export const theme = extendTheme({
         bg: "#ffffff",
         borderColor: "rgba(0, 0, 0, 0.14)",
         borderRadius: "10px",
-        color: "#0d0d0d",
+        color: "#1d1d1f",
         _placeholder: {
           fontSize: "sm",
-          color: "#8f8f8f",
+          color: "#707075",
         },
         _hover: {
           borderColor: "rgba(0, 0, 0, 0.26)",
         },
         _focusVisible: {
-          borderColor: "#0d0d0d",
-          boxShadow: "0 0 0 2px rgba(13, 13, 13, 0.08)",
+          borderColor: "#007aff",
+          boxShadow: "0 0 0 4px rgba(0,122,255,.12)",
         },
       },
     },
@@ -76,14 +76,14 @@ export const theme = extendTheme({
     Modal: {
       baseStyle: {
         overlay: {
-          bg: "rgba(0, 0, 0, 0.35)",
-          backdropFilter: "blur(2px)",
+          bg: "rgba(0, 0, 0, 0.18)",
+          backdropFilter: "blur(6px)",
         },
         dialog: {
-          borderRadius: "20px",
+          borderRadius: "24px",
           border: "1px solid rgba(0, 0, 0, 0.06)",
           bg: "#ffffff",
-          boxShadow: "0 24px 48px -12px rgba(0, 0, 0, 0.18)",
+          boxShadow: "var(--dialog-shadow)",
         },
       },
     },
@@ -101,15 +101,16 @@ export const theme = extendTheme({
           borderRadius: "10px",
           px: "10px",
           py: "8px",
-          fontSize: "14px",
+          fontSize: "15px",
+          minH: "38px",
           fontWeight: "400",
-          color: "#0d0d0d",
+          color: "#1d1d1f",
           bg: "transparent",
           _hover: {
-            bg: "#f3f3f3",
+            bg: "#f0f0f1",
           },
           _focus: {
-            bg: "#f3f3f3",
+            bg: "#f0f0f1",
           },
         },
         divider: {
@@ -135,7 +136,7 @@ export const theme = extendTheme({
     Tooltip: {
       baseStyle: {
         borderRadius: "8px",
-        bg: "#0d0d0d",
+        bg: "#1d1d1f",
         color: "#ffffff",
         fontSize: "12px",
         fontWeight: "500",
@@ -150,7 +151,7 @@ export const theme = extendTheme({
         transitionProperty: "common",
         transitionDuration: "fast",
         _hover: {
-          bg: "#f3f3f3",
+          bg: "#f0f0f1",
         },
       },
     },
@@ -176,7 +177,7 @@ export const theme = extendTheme({
           }
           return {
             container: {
-              bg: "#0d0d0d",
+              bg: "#1d1d1f",
               color: "#ffffff",
               borderRadius: "12px",
               boxShadow: "0 10px 25px -5px rgba(0,0,0,0.2)",
@@ -196,17 +197,18 @@ export const theme = extendTheme({
       },
       variants: {
         primary: {
-          bg: "#0d0d0d",
+          bg: "brand.action",
+          fontWeight: "600",
           color: "#ffffff",
           border: "none",
           _hover: {
-            bg: "#262626",
-            _disabled: { bg: "#0d0d0d" },
+            bg: "brand.pressed",
+            _disabled: { bg: "brand.action" },
           },
           _disabled: { opacity: 0.45 },
         },
         whitePrimary: {
-          color: "#0d0d0d",
+          color: "#1d1d1f",
           border: "1px solid rgba(0, 0, 0, 0.1)",
           bg: "#ffffff",
           _hover: {
@@ -217,9 +219,9 @@ export const theme = extendTheme({
           _disabled: { opacity: 0.5 },
         },
         ghost: {
-          color: "#0d0d0d",
+          color: "#1d1d1f",
           _hover: {
-            bg: "#f3f3f3",
+            bg: "#f0f0f1",
           },
           _active: {
             bg: "#eaeaea",
@@ -227,7 +229,7 @@ export const theme = extendTheme({
         },
         outline: {
           borderColor: "rgba(0, 0, 0, 0.12)",
-          color: "#0d0d0d",
+          color: "#1d1d1f",
           bg: "#ffffff",
           _hover: {
             bg: "#f5f5f5",
@@ -247,19 +249,20 @@ export const theme = extendTheme({
     },
   },
   colors: {
+    brand: { action: "#202022", pressed: "#080808" },
     surface: {
       canvas: "#ffffff",
-      rail: "#f4f4f5",
-      sidebar: "#f9f9f9",
-      hover: "#f3f3f3",
-      active: "#ececec",
+      rail: "#f5f5f6",
+      sidebar: "#fafafa",
+      hover: "#f0f0f1",
+      active: "#e9e9eb",
       popover: "#ffffff",
-      userBubble: "#e8f1ff",
+      userBubble: "#f4f4f5",
     },
     ink: {
-      primary: "#0d0d0d",
-      secondary: "#5d5d5d",
-      muted: "#8f8f8f",
+      primary: "#1d1d1f",
+      secondary: "#545458",
+      muted: "#707075",
     },
     stroke: {
       subtle: "rgba(0, 0, 0, 0.08)",
@@ -398,8 +401,8 @@ export const theme = extendTheme({
   },
   fonts: {
     heading:
-      '"Manrope","PingFang SC","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif',
-    body: '"Manrope","PingFang SC","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif',
+      '-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",system-ui,sans-serif',
+    body: '-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",system-ui,sans-serif',
     mono: '"IBM Plex Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace',
   },
   fontSizes: {
@@ -516,6 +519,7 @@ export const theme = extendTheme({
         rowWeight: "500",
       },
       colors: {
+    brand: { action: "#202022", pressed: "#080808" },
         rowText: "myGray.700",
         rowSelectedBg: "myGray.150",
         rowHoverBg: "myGray.50",

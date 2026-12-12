@@ -1,4 +1,3 @@
-import React from "react";
 import { Tooltip, type TooltipProps } from "@chakra-ui/react";
 
 interface Props extends TooltipProps {}

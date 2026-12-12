@@ -24,8 +24,9 @@ const normalizeRelayUrl = (raw: string | null) => {
 const FeishuCallbackPage = () => {
   const router = useRouter();
   const toast = useToast();
-  const [status, setStatus] = useState("正在校验飞书授权...");
-  const [error, setError] = useState<string | null>(null);
+  const status = router.isReady ? "正在创建/登录账号..." : "正在校验飞书授权...";
+  const [loginError, setError] = useState<string | null>(null);
+  const error = router.isReady && (typeof router.query.code !== "string" || !router.query.code) ? "缺少授权码" : loginError;
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -41,13 +42,11 @@ const FeishuCallbackPage = () => {
     const ccRelay = normalizeRelayUrl(typeof router.query.ccRelay === "string" ? router.query.ccRelay : null);
 
     if (!code) {
-      setError("缺少授权码");
       return;
     }
 
     const run = async () => {
       try {
-        setStatus("正在创建/登录账号...");
         const response = await fetch("/api/auth/feishu/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },

@@ -1,4 +1,4 @@
-import { Box, Flex, Icon, Menu, MenuButton, MenuItem, MenuList, Text } from "@chakra-ui/react";
+import { Box, Flex, Icon, Menu, MenuButton, MenuItem, MenuList } from "@chakra-ui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckIcon, ChevronDownIcon, CopyIcon } from "@/components/common/Icon";
 import MyTooltip from "@/components/ui/MyTooltip";
@@ -42,13 +42,11 @@ const MessageCopyControl = ({
   const { copyData } = useCopyData();
   const canSelectCopyFormat = messageType === "assistant";
   const defaultFormat: CopyFormat = canSelectCopyFormat ? "markdown" : "text";
-  const [selectedFormat, setSelectedFormat] = useState<CopyFormat>(defaultFormat);
+  const [preferredFormat, setSelectedFormat] = useState<CopyFormat>(defaultFormat);
+  const selectedFormat = canSelectCopyFormat ? preferredFormat : "text";
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    setSelectedFormat(defaultFormat);
-  }, [defaultFormat]);
 
   useEffect(() => {
     return () => {
@@ -92,13 +90,13 @@ const MessageCopyControl = ({
           borderRadius="8px"
           color={copied ? "#16a34a" : toneColor}
           cursor="pointer"
-          h="28px"
-          w="28px"
+          h="34px"
+          w="34px"
           onClick={() => void handleCopy()}
           aria-label={copied ? "已复制" : `复制（${formatTag}）`}
           _hover={{ color: hoverColor, bg: "#f4f4f5" }}
         >
-          {copied ? <Box as={CheckIcon} boxSize="14px" /> : <Box as={CopyIcon} boxSize="14px" />}
+          {copied ? <Box as={CheckIcon} boxSize="19px" /> : <Box as={CopyIcon} boxSize="19px" />}
         </Flex>
       </MyTooltip>
 
@@ -111,7 +109,7 @@ const MessageCopyControl = ({
               borderRadius="8px"
               color={toneColor}
               cursor="pointer"
-              h="28px"
+              h="34px"
               justify="center"
               minW="22px"
               px={1}

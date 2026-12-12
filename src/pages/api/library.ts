@@ -48,7 +48,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       $set: {...changes,...(changes.deleted === undefined ? {} : {deletedAt:changes.deleted ? new Date().toISOString() : null})} }, { upsert: true });
     return res.status(204).end();
   }
-  const {listed,names,preferences,chats,restores} = await listLibraryContents(owner,auth.user.displayName || auth.user.username);
+  const {listed,names,preferences,restores} = await listLibraryContents(owner,auth.user.displayName || auth.user.username);
   if (!restoring) return res.json(listed);
   const request = z.object({id:z.string().regex(/^[a-f0-9]{64}$/),head:z.string().regex(/^[a-f0-9]{64}$/)}).safeParse(req.body);
   if (!request.success) return res.status(400).end();

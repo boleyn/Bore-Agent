@@ -14,7 +14,6 @@ export default [
   "no-async-promise-executor": "off",
   "jsx-a11y/iframe-has-title": "off",
   "react-hooks/exhaustive-deps": "off",
-  "react-hooks/rules-of-hooks": "off",
   "@typescript-eslint/no-explicit-any": "off",
   "@typescript-eslint/ban-ts-comment": "off",
   "@typescript-eslint/ban-types": "off",

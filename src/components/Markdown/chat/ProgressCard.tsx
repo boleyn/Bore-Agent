@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useSyncExternalStore, useId } from 'react';
 import { Box, Flex, Progress } from '@chakra-ui/react';
 import { useTranslation } from 'next-i18next';
 import MyIcon from '@/components/common/MyIcon';
@@ -16,15 +16,8 @@ interface ProgressData {
 }
 
 // 进度条状态管理（按 chatDataId+progressId 做隔离，避免跨消息串进度）
-const progressMap = new Map<string, ProgressData>();
-const firstInstanceMap = new Map<string, ProgressCardInstance>();
-const progressCardInstances = new Map<string, Set<ProgressCardInstance>>();
-
-interface ProgressCardInstance {
-  scopeKey: string;
-  isFirst: boolean;
-  updateData: (data: ProgressData) => void;
-}
+type Entry = { data: ProgressData; listeners: Map<string, () => void> };
+const progressEntries = new Map<string, Entry>();
 
 const mergeProgressData = (prev: ProgressData | undefined, next: ProgressData): ProgressData => {
   if (!prev) return next;
@@ -95,80 +88,27 @@ const parseProgressData = (text: string): ProgressData | null => {
 
 const ProgressCard: React.FC<ProgressCardProps> = ({ text, dataId }) => {
   const { t } = useTranslation();
-  const [progressData, setProgressData] = useState<ProgressData | null>(null);
-  const cardRef = useRef<ProgressCardInstance | null>(null);
-
   const parsed = useMemo(() => parseProgressData(text), [text]);
-
-  useEffect(() => {
-    if (!parsed) return;
-
-    const idKey = String(parsed.id);
-    const scopeKey = `${dataId || 'unknown'}:${idKey}`;
-    const mergedData = mergeProgressData(progressMap.get(scopeKey), parsed);
-
-    // 初始化组件引用（如果还没有）
-    if (!cardRef.current) {
-      cardRef.current = {
-        scopeKey,
-        isFirst: false,
-        updateData: (newData: ProgressData) => {
-          setProgressData(newData);
-        }
-      };
-      const instances = progressCardInstances.get(scopeKey) || new Set();
-      instances.add(cardRef.current);
-      progressCardInstances.set(scopeKey, instances);
-    } else if (cardRef.current.scopeKey !== scopeKey) {
-      // 极端情况：同一个组件实例 scopeKey 发生变化，更新引用（通常不应该发生）
-      cardRef.current.scopeKey = scopeKey;
-    }
-
-    const firstInstance = firstInstanceMap.get(scopeKey);
-
-    if (firstInstance) {
-      if (cardRef.current === firstInstance) {
-        progressMap.set(scopeKey, mergedData);
-        setProgressData(mergedData);
-      } else {
-        firstInstance.updateData(mergedData);
-        progressMap.set(scopeKey, mergedData);
-      }
-    } else {
-      cardRef.current.isFirst = true;
-      firstInstanceMap.set(scopeKey, cardRef.current);
-      progressMap.set(scopeKey, mergedData);
-      setProgressData(mergedData);
-    }
-  }, [dataId, parsed]);
-
-  // 清理：组件卸载时移除引用
-  useEffect(() => {
+  const scope = parsed ? `${dataId || "unknown"}:${parsed.id}` : "";
+  const instance = useId();
+  const subscribe = useCallback((notify: () => void) => {
+    if (!parsed) return () => {};
+    const entry = progressEntries.get(scope) ?? { data: parsed, listeners: new Map<string, () => void>() };
+    entry.data = mergeProgressData(entry.data, parsed);
+    entry.listeners.set(instance, notify);
+    progressEntries.set(scope, entry);
+    entry.listeners.forEach(listener => listener());
     return () => {
-      if (!cardRef.current) return;
-      const scopeKey = cardRef.current.scopeKey;
-      const firstInstance = firstInstanceMap.get(scopeKey);
-
-      if (firstInstance === cardRef.current) {
-        firstInstanceMap.delete(scopeKey);
-      }
-
-      const instances = progressCardInstances.get(scopeKey);
-      if (instances) {
-        instances.delete(cardRef.current);
-        if (instances.size === 0) {
-          progressCardInstances.delete(scopeKey);
-          progressMap.delete(scopeKey);
-        }
-      }
+      entry.listeners.delete(instance);
+      if (!entry.listeners.size) progressEntries.delete(scope);
+      else entry.listeners.forEach(listener => listener());
     };
-  }, []);
-
+  }, [parsed, scope, instance]);
+  const progressData = useSyncExternalStore(subscribe, () => {
+    const entry = progressEntries.get(scope);
+    return entry?.listeners.keys().next().value === instance ? entry.data : null;
+  }, () => null);
   if (!progressData) return null;
-
-  // 如果当前组件不是该 scope 的第一个实例，则不渲染，避免重复占位撑高消息框
-  if (!cardRef.current || !cardRef.current.isFirst) return null;
-
   const { progress, total, title } = progressData;
   const percentage = total > 0 ? Math.min(Math.round((progress / total) * 100), 100) : 0;
   const isComplete = progress >= total;

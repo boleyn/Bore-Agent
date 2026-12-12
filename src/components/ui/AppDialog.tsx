@@ -14,8 +14,8 @@ import { X } from "lucide-react";
 export type AppDialogSize = "sm" | "md" | "lg" | "xl";
 
 const SIZE_MAX_WIDTH: Record<AppDialogSize, string> = {
-  sm: "400px",
-  md: "480px",
+  sm: "448px",
+  md: "520px",
   lg: "640px",
   xl: "900px",
 };
@@ -46,13 +46,13 @@ export type AppDialogProps = {
   onClose: () => void;
   title?: ReactNode;
   subtitle?: ReactNode;
+  emblem?: ReactNode;
   ariaLabel?: string;
   size?: AppDialogSize | string;
   maxW?: string;
-  initialFocusRef?: RefObject<HTMLElement>;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   onSubmit?: (e: FormEvent) => void;
   footer?: ReactNode;
-  cornerRadius?: string;
   bodyPadding?: number | string;
   children: ReactNode;
 };
@@ -66,13 +66,13 @@ export function AppDialog({
   onClose,
   title,
   subtitle,
+  emblem,
   ariaLabel = "对话框",
   size = "md",
   maxW,
   initialFocusRef,
   onSubmit,
   footer,
-  cornerRadius,
   bodyPadding,
   children,
 }: AppDialogProps) {
@@ -81,7 +81,7 @@ export function AppDialog({
   const [rendered, setRendered] = useState(isOpen);
   const closingRef = useRef(false);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   const resolvedMaxW =
     maxW || SIZE_MAX_WIDTH[(size as AppDialogSize) in SIZE_MAX_WIDTH ? (size as AppDialogSize) : "md"];
@@ -107,11 +107,7 @@ export function AppDialog({
     setRendered(false);
   }, []);
 
-  useEffect(() => {
-    if (isOpen) {
-      setRendered(true);
-    }
-  }, [isOpen]);
+  if (isOpen && !rendered) setRendered(true);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -193,46 +189,49 @@ export function AppDialog({
       <IconButton
         type="button"
         aria-label="关闭窗口"
-        icon={<X size={17} />}
+        icon={<X size={18} strokeWidth={2.3} />}
+        borderRadius="full"
+        bg="surface.rail"
         size="sm"
         variant="ghost"
         position="absolute"
-        top={3.5}
-        right={3.5}
+        top={4}
+        right={4}
         color="ink.secondary"
         _hover={{ bg: "surface.hover", color: "ink.primary" }}
         _focus={{ boxShadow: "none" }}
-        _focusVisible={{ boxShadow: "0 0 0 2px #0d0d0d" }}
+        _focusVisible={{ boxShadow: "0 0 0 3px rgba(0,122,255,.35)" }}
         onClick={onClose}
         zIndex={10}
       />
 
       {title ? (
-        <Box pt={5} pb={subtitle ? 1.5 : 3} px={6} pr={12} flexShrink={0}>
-          <Text id={titleId} as="h2" fontSize="16px" fontWeight="600" color="ink.primary" lineHeight="1.35">
+        <Box pt={6} pb={3} px={6} pr={emblem ? 6 : 16} flexShrink={0} textAlign={emblem ? "center" : "left"}>
+          {emblem}
+          <Text id={titleId} as="h2" fontSize="21px" letterSpacing="-0.025em" fontWeight="650" color="ink.primary" lineHeight="1.35">
             {title}
           </Text>
           {subtitle ? (
-            <Text fontSize="13px" fontWeight="400" color="ink.secondary" mt={1} lineHeight="1.5">
+            <Text fontSize="14px" fontWeight="400" color="ink.secondary" mt={1} lineHeight="1.5">
               {subtitle}
             </Text>
           ) : null}
         </Box>
       ) : null}
 
-      <Box p={bodyPadding ?? (title ? "8px 24px 20px" : "24px")} flex={1} minH={0} overflowY="auto">
+      <Box p={bodyPadding ?? (title ? "10px 24px 24px" : "24px")} flex={1} minH={0} overflowY="auto">
         {children}
       </Box>
 
       {footer ? (
         <Flex
           px={6}
-          py={3.5}
-          borderTop="1px solid"
-          borderColor="stroke.light"
+          className="dialog-actions"
+          pt={1} pb={6}
           justify="flex-end"
           align="center"
-          gap={2}
+          gap={3}
+          flexWrap="wrap"
           flexShrink={0}
         >
           {footer}
@@ -245,68 +244,14 @@ export function AppDialog({
     <dialog
       ref={dialogRef}
       tabIndex={-1}
-      className="app-dialog"
-      style={{ maxWidth: resolvedMaxW, borderRadius: cornerRadius }}
+      className={emblem ? "app-dialog illustrated-dialog" : "app-dialog"}
+      style={{ maxWidth: resolvedMaxW }}
       aria-labelledby={title ? titleId : undefined}
       aria-label={!title ? ariaLabel : undefined}
       {...({ closedby: "any" } as Record<string, string>)}
     >
       {content}
     </dialog>
-  );
-}
-
-export function AppPanelHeader({
-  title,
-  description,
-  right,
-}: {
-  title: string;
-  description?: string;
-  right?: ReactNode;
-}) {
-  return (
-    <Flex align="flex-start" justify="space-between" gap={4} mb={5} pr={8}>
-      <Box>
-        <Text fontSize="16px" fontWeight="600" color="ink.primary">
-          {title}
-        </Text>
-        {description ? (
-          <Text fontSize="13px" color="ink.secondary" mt={1}>
-            {description}
-          </Text>
-        ) : null}
-      </Box>
-      {right}
-    </Flex>
-  );
-}
-
-export function AppPanelFooter({
-  hint,
-  children,
-}: {
-  hint?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <Flex
-      mt={6}
-      pt={4}
-      borderTop="1px solid"
-      borderColor="stroke.light"
-      justify="space-between"
-      align="center"
-      gap={3}
-      flexWrap="wrap"
-    >
-      <Box fontSize="12.5px" color="ink.muted">
-        {hint}
-      </Box>
-      <Flex gap={2} align="center">
-        {children}
-      </Flex>
-    </Flex>
   );
 }
 

@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
@@ -34,7 +35,6 @@ const IframeInstructionBlock: React.FC<IframeInstructionProps> = ({ code, dataId
   const { t } = useTranslation();
   const { copyData } = useCopyData();
 
-  const [instructionData, setInstructionData] = useState<InstructionData | null>(null);
   const [isRetrying, setIsRetrying] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -42,7 +42,7 @@ const IframeInstructionBlock: React.FC<IframeInstructionProps> = ({ code, dataId
   const hasSentInstructionRef = useRef<boolean>(false);
 
   // 解析 JSON 数据
-  useEffect(() => {
+  const parsedInstruction = useMemo(() => {
     // 检查 JSON 是否完整（用于流式生成场景）
     const isJsonComplete = (jsonString: string): boolean => {
       try {
@@ -106,16 +106,19 @@ const IframeInstructionBlock: React.FC<IframeInstructionProps> = ({ code, dataId
           ...parsed,
           status: validStatus
         };
-        setInstructionData(data);
+        return data;
       }
     } catch (error) {
       // 只在开发环境输出错误，且只在 JSON 看起来完整时才输出
       if (process.env.NODE_ENV === 'development') {
         console.error('Failed to parse instruction JSON:', error);
       }
-      setInstructionData(null);
+      return null;
     }
   }, [code]);
+  const [instructionData, setInstructionData] = useState<InstructionData | null>(parsedInstruction ?? null);
+  if (useInputsChanged(parsedInstruction) && parsedInstruction !== undefined) setInstructionData(parsedInstruction);
+
 
   // 检测是否为 iframe 环境
   const isInIframe = useMemo(() => {

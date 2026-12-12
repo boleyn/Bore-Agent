@@ -9,9 +9,8 @@ import MyPhotoView from '@/components/common/Image/PhotoView';
 
 const EChartsCodeBlock = ({ code }: { code: string }) => {
   const chartRef = useRef<HTMLDivElement>(null);
-  const eChart = useRef<ECharts>();
+  const eChart = useRef<ECharts>(undefined);
   const { isPc } = useSystem();
-  const [option, setOption] = useState<any>();
   const [width, setWidth] = useState(400);
   const [previewUrl, setPreviewUrl] = useState<string>('');
 
@@ -55,8 +54,7 @@ const EChartsCodeBlock = ({ code }: { code: string }) => {
     import('echarts-gl');
   });
 
-  useLayoutEffect(() => {
-    const option = (() => {
+  const option = React.useMemo(() => {
       try {
         const parse = {
           ...json5.parse(code.trim()),
@@ -70,16 +68,18 @@ const EChartsCodeBlock = ({ code }: { code: string }) => {
 
         return parse;
       } catch (error) {}
-    })();
+  }, [code]);
 
-    setOption(option ?? {});
+  useLayoutEffect(() => {
 
     if (!option) return;
 
+    let disposed = false;
     if (chartRef.current) {
       try {
         import('echarts').then((module) => {
-          eChart.current = module.init(chartRef.current!);
+          if (disposed || !chartRef.current) return;
+          eChart.current = module.init(chartRef.current);
           eChart.current.setOption(option);
           // 生成一张高清预览图，用于点击全屏查看（复用 MyPhotoView）
           try {
@@ -99,11 +99,12 @@ const EChartsCodeBlock = ({ code }: { code: string }) => {
     findMarkdownDom();
 
     return () => {
+      disposed = true;
       if (eChart.current) {
         eChart.current.dispose();
       }
     };
-  }, [code, findMarkdownDom]);
+  }, [option, findMarkdownDom]);
 
   const { screenWidth } = useScreen();
   useEffect(() => {

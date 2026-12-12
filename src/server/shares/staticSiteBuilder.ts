@@ -1,6 +1,5 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createRequire } from "node:module";
 import type { Plugin as EsbuildPlugin } from "esbuild";
 import type { ProjectData } from "@server/projects/projectStorage";
 
@@ -304,14 +303,13 @@ export async function buildStaticSite(shareId: string, project: ProjectData): Pr
     ].join("\n");
   }
 
-  const hostRequire = createRequire(path.join(process.cwd(), "package.json"));
   const externalPackages = new Map<string, string>();
   const dependencies = project.dependencies || {};
 
   const virtualWorkspacePlugin: EsbuildPlugin = {
     name: "ai-studio-virtual-workspace",
     setup(build) {
-      build.onResolve({ filter: /.*/ }, (args) => {
+      build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.kind === "entry-point") {
           return { path: args.path, namespace: "virtual" };
         }
@@ -328,19 +326,20 @@ export async function buildStaticSite(shareId: string, project: ProjectData): Pr
         }
         // Bare module specifiers from virtual files: prefer local node_modules, fallback to esm.sh importmap
         if (args.namespace === "virtual") {
-          try {
-            const resolved = hostRequire.resolve(args.path);
-            return { path: resolved };
-          } catch {
-            const pkgName = args.path.startsWith("@")
-              ? args.path.split("/").slice(0, 2).join("/")
-              : args.path.split("/")[0];
-            const version = dependencies[pkgName];
-            const versionSuffix = version && !/^[*^~]?latest$/i.test(version) ? `@${version.replace(/^[\^~]/, "")}` : "";
-            const subpath = args.path.slice(pkgName.length);
-            externalPackages.set(args.path, `https://esm.sh/${pkgName}${versionSuffix}${subpath}`);
-            return { path: args.path, external: true };
-          }
+          const resolved = await build.resolve(args.path, {
+            kind: args.kind,
+            resolveDir: process.cwd(),
+            namespace: "file",
+          });
+          if (!resolved.errors.length && resolved.path) return resolved;
+          const pkgName = args.path.startsWith("@")
+            ? args.path.split("/").slice(0, 2).join("/")
+            : args.path.split("/")[0];
+          const version = dependencies[pkgName];
+          const versionSuffix = version && !/^[*^~]?latest$/i.test(version) ? `@${version.replace(/^[\^~]/, "")}` : "";
+          const subpath = args.path.slice(pkgName.length);
+          externalPackages.set(args.path, `https://esm.sh/${pkgName}${versionSuffix}${subpath}`);
+          return { path: args.path, external: true };
         }
         return null;
       });

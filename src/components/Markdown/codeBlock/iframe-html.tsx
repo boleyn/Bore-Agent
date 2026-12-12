@@ -131,7 +131,7 @@ const IframeHtmlCodeBlock = ({
   const hasAutoSwitchedRef = useRef(false); // 标记是否已经自动切换过
   const timeoutRef = useRef<NodeJS.Timeout | null>(null); // 延迟切换的定时器
   const viewModeRef = useRef(viewMode); // 使用 ref 存储 viewMode 的当前值
-  const stableContentRef = useRef<string>(''); // 保存稳定的内容，避免流式输出时的抖动
+  const [stableContent, setStableContent] = useState(''); // 保存稳定的内容，避免流式输出时的抖动
 
   const { isOpen, onOpen, onClose } = useDisclosure();
 
@@ -147,18 +147,9 @@ const IframeHtmlCodeBlock = ({
     viewModeRef.current = viewMode;
   }, [viewMode]);
 
-  // 当流式输出完成时，更新稳定内容引用
-  useEffect(() => {
-    // 如果流式输出已完成，更新稳定内容
-    if (showAnimation === false) {
-      stableContentRef.current = childrenStr;
-    }
-    // 如果正在流式输出且稳定内容为空，初始化稳定内容（避免首次渲染时为空）
-    else if (showAnimation === true && !stableContentRef.current && childrenStr) {
-      stableContentRef.current = childrenStr;
-    }
-    // 如果正在流式输出，保持稳定内容不变（避免抖动）
-  }, [showAnimation, childrenStr]);
+  if ((!showAnimation || !stableContent) && stableContent !== childrenStr) {
+    setStableContent(childrenStr);
+  }
 
   // 监听流式输出完成，自动切换到预览模式
   useEffect(() => {
@@ -202,14 +193,7 @@ const IframeHtmlCodeBlock = ({
 
   // 使用稳定的内容来渲染 iframe，避免流式输出时的抖动
   // 如果流式输出已完成，使用最新内容；如果正在流式输出，使用稳定内容
-  const iframeContent = useMemo(() => {
-    // 如果流式输出已完成，使用最新内容
-    if (showAnimation === false) {
-      return childrenStr;
-    }
-    // 如果正在流式输出，使用稳定内容（避免频繁更新导致抖动）
-    return stableContentRef.current || childrenStr;
-  }, [showAnimation, childrenStr]);
+  const iframeContent = showAnimation ? stableContent || childrenStr : childrenStr;
 
   const Iframe = useMemo(
     () => (

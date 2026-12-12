@@ -1,4 +1,3 @@
-import React from "react";
 import { Divider, Flex, Box } from "@chakra-ui/react";
 
 const ChatBoxDivider = ({ icon, text }: { icon?: string; text?: string }) => {

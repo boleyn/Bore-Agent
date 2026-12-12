@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { useEffect, useState } from "react";
 import { Button, Flex, Input, Modal, ModalBody, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalOverlay, Text } from "@chakra-ui/react";
 import { Folder } from "lucide-react";
@@ -43,10 +44,13 @@ export default function ConnectorFilePicker({ provider, back, onAttach }: { prov
     }, 250);
     return () => window.clearTimeout(timer);
   }, [input,rootSearch]);
-  useEffect(() => {
-    const controller = new AbortController();
+  if (useInputsChanged(provider, folder.id, cursor, search, attempt)) {
     setListing(undefined);
     setError("");
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+
     const params = new URLSearchParams({ folder: folder.id });
     if (search) params.set("query", search);
     if (cursor) params.set("cursor", cursor);

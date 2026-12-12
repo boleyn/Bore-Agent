@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { pageExcerpt } from "@/types/library";
 import { markdownFilename } from "@/types/library";
 import { X } from "lucide-react";
@@ -35,8 +36,10 @@ export default function LibraryPageEditor({page,shareId,backLabel="返回资料�
   const [readerQuote,setReaderQuote] = useState("");
   const readerVisible = Boolean(mobileReader || reading);
   const canQuote = Boolean(onChat);
-  useEffect(()=>{
+  if (useInputsChanged(readerVisible,content?.body,canQuote)) {
     setReaderQuote("");
+  }
+  useEffect(()=>{
     if (!readerVisible || !canQuote) return;
     const updateQuote = () => {
       const range = window.getSelection();
@@ -61,9 +64,11 @@ export default function LibraryPageEditor({page,shareId,backLabel="返回资料�
   const [openingChat,setOpeningChat] = useState(false);
   const [status,setStatus] = useState("");
   const url = "/api/library/pages?id=" + encodeURIComponent(page.id) + (shareId ? "&share=" + encodeURIComponent(shareId) : "");
+  if (useInputsChanged(url, attempt)) {
+    setLoadError("");
+  }
   useEffect(() => {
     const abort = new AbortController();
-    setLoadError("");
     fetch(url,{headers:withAuthHeaders(),signal:abort.signal}).then(async response => {
       if (!response.ok) {
         if (!abort.signal.aborted) setLoadError(response.status === 401 ? "登录已过期，请重新登录。" :

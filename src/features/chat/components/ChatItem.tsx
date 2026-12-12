@@ -43,7 +43,7 @@ function ReplyArtifact({ path, version, onOpen }: {
     <Flex
       align="center"
       maxW="100%"
-      bg="#f9f9fa"
+      bg="surface.sidebar"
       border="1px solid rgba(0, 0, 0, 0.08)"
       borderRadius="14px"
       px={1.5}
@@ -56,8 +56,8 @@ function ReplyArtifact({ path, version, onOpen }: {
         leftIcon={<LibraryItemIcon item={{name}}/>}
         title={path} aria-label={`打开 ${name} 的预览`} onClick={onOpen}>
         <Box minW={0} textAlign="left">
-          <Text fontSize="13.5px" fontWeight="500" color="#18181b" isTruncated>{name}</Text>
-          <Text fontSize="11px" fontWeight="normal" color="#71717a" mt={0.5}>{label}</Text>
+          <Text fontSize="15px" fontWeight="600" color="#18181b" isTruncated>{name}</Text>
+          <Text fontSize="13px" fontWeight="normal" color="#71717a" mt={0.5}>{label}</Text>
         </Box>
       </Button>
       <IconButton
@@ -67,7 +67,7 @@ function ReplyArtifact({ path, version, onOpen }: {
         color="#52525b"
         _hover={{ bg: "rgba(0, 0, 0, 0.06)", color: "#18181b" }}
         flexShrink={0}
-        icon={<Download size={15} />}
+        icon={<Download size={19} />}
         aria-label={`下载 ${name}`}
         isLoading={downloading}
         onClick={async () => {
@@ -114,14 +114,13 @@ const ChatItem = ({
   const [previewError,setPreviewError] = React.useState("");
   function openPreview(next: NonNullable<typeof preview>) {
     setPreviewText(undefined);
-    setPreviewError("");
+    setPreviewError(next.url || next.libraryItemId ? "" : "这条历史消息缺少附件地址，请从资料空间重新添加文件。");
     setShowLibrarySource(false);
     setPreview({...next});
   }
   React.useEffect(() => {
     if (!preview) return;
     if (!preview.url && !preview.libraryItemId) {
-      setPreviewError("这条历史消息缺少附件地址，请从资料空间重新添加文件。");
       return;
     }
     const controller = new AbortController();
@@ -333,7 +332,7 @@ const ChatItem = ({
         data-chat-selectable-message="true"
         data-message-id={messageId}
         data-message-role={message.role}
-        bg={isUser ? "#f4f4f4" : isSystem || usePlainAnswer ? "transparent" : "myWhite.100"}
+        bg={isUser ? "surface.userBubble" : isSystem || usePlainAnswer ? "transparent" : "myWhite.100"}
         border={!isWorkspaceChat && isAssistant ? "1px solid" : "none"}
         borderColor={isUser ? "myGray.300" : isAssistant ? "myGray.200" : "transparent"}
         borderRadius={
@@ -348,7 +347,7 @@ const ChatItem = ({
         boxShadow="none"
         className="chat-message"
         color="#0d0d0d"
-        fontSize={isWorkspaceChat ? "15px" : "sm"}
+        fontSize={isWorkspaceChat ? "16px" : "sm"}
         lineHeight={isWorkspaceChat ? "1.7" : undefined}
         maxW={isUser ? { base: "88%", md: "74%" } : "100%"}
         w={isUser ? "fit-content" : "100%"}

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { TFunction } from "next-i18next";
-import type { LegacyRef } from "react";
+import type { Ref } from "react";
 import type { ConversationMessage } from "@/types/conversation";
 import type { ConversationSummary } from "@/types/conversation";
 import type { ChatInteractionContextValue } from "./ChatInteractionContext";
@@ -36,7 +36,7 @@ export type ChatPanelViewContextValue = {
   onNewConversation: () => void;
   onSelectConversation: (id: string) => void;
   activeConversationTitle: string;
-  scrollRef: LegacyRef<HTMLDivElement>;
+  scrollRef: Ref<HTMLDivElement>;
   onScroll: (event: { currentTarget: { scrollHeight: number; scrollTop: number; clientHeight: number } }) => void;
   showInitialLoading: boolean;
   emptyStateTitle?: string;

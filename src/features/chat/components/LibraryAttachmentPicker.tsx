@@ -24,7 +24,7 @@ function sourceLabel(item:LibraryFile) {
   return item.kind === "生成" ? "会话生成的文件" : item.kind;
 }
 
-export default function LibraryAttachmentPicker({initialQuery="",initialSource="library",finalFocusRef,onClose,onAdd}:{finalFocusRef: RefObject<HTMLElement>;initialQuery?:string;initialSource?:"library" | "drive";onClose:()=>void;onAdd:(files:File[])=>Promise<(string | undefined)[]>}) {
+export default function LibraryAttachmentPicker({initialQuery="",initialSource="library",finalFocusRef,onClose,onAdd}:{finalFocusRef: RefObject<HTMLElement | null>;initialQuery?:string;initialSource?:"library" | "drive";onClose:()=>void;onAdd:(files:File[])=>Promise<(string | undefined)[]>}) {
   const searchRef = useRef<HTMLInputElement>(null);
   const driveAvailable = useDriveConnected();
   const [driveSelected,setShowDrive] = useState(initialSource === "drive");
@@ -34,7 +34,7 @@ export default function LibraryAttachmentPicker({initialQuery="",initialSource="
   const [query,setQuery] = useState(initialQuery);
   const rootQuery = useRef(initialQuery);
   const [selected,setSelected] = useState<LibraryFile[]>([]);
-  const rootItems = useRef<LibraryFile[]>([]);
+  const [rootItems, setRootItems] = useState<LibraryFile[]>([]);
   const [error,setError] = useState("");
   const [fileErrors,setFileErrors] = useState(new Map<string,string>());
   const listRef = useRef<HTMLDivElement>(null);
@@ -55,14 +55,12 @@ export default function LibraryAttachmentPicker({initialQuery="",initialSource="
   const [attempt,setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setError("");
-    setItems(undefined);
     const request = space?.shareId ? loadSharedSpacePages(space,controller.signal) : loadLibraryFiles(controller.signal);
     request.then(data => {
       if (controller.signal.aborted) return;
       const loaded = data.filter(item => !item.deleted).sort((a,b) => libraryActivityTime(b).localeCompare(libraryActivityTime(a)));
       if (space) recordLibraryOpen(space.id);
-      else rootItems.current = loaded;
+      else setRootItems(loaded);
       setItems(loaded);
     }).catch(reason => {
       if (controller.signal.aborted) return;
@@ -123,7 +121,7 @@ export default function LibraryAttachmentPicker({initialQuery="",initialSource="
     }
   }
   const sharedSpaces = new Map<string, LibraryFile>();
-  const picked = expandLibrarySelection(selected, rootItems.current, sharedSpaces);
+  const picked = expandLibrarySelection(selected, rootItems, sharedSpaces);
   const canAdd = picked.length > 0 || sharedSpaces.size > 0;
   async function add() {
     if (busy || !items || !canAdd) return;
@@ -139,7 +137,7 @@ export default function LibraryAttachmentPicker({initialQuery="",initialSource="
       const errors = await addLibraryAttachments(files, onAdd);
       const folders = selected.filter(isContainer);
       if (folders.length) {
-        const parents = new Map(rootItems.current.map(item => [item.id, item.folderId]));
+        const parents = new Map(rootItems.map(item => [item.id, item.folderId]));
         const used = new Set<string>();
         for (const file of files) {
           if (errors.has(file.id)) continue;
@@ -198,7 +196,7 @@ export default function LibraryAttachmentPicker({initialQuery="",initialSource="
     </Flex>
       {error && <Flex role="alert" mx={5} mb={2} p={3} flexShrink={0} gap={2} align="center" bg="#faf5f2" color="#694332" borderRadius="10px">
         <CircleAlert size={16} aria-hidden style={{flexShrink:0}}/><Text flex="1" minW={0} overflowWrap="anywhere" fontSize="sm">{error}</Text>
-        {!items && <Button size="xs" variant="outline" borderRadius="full" onClick={()=>setAttempt(value=>value+1)}>重试</Button>}
+        {!items && <Button size="xs" variant="outline" borderRadius="full" onClick={()=>{setError(""); setAttempt(value=>value+1)}}>重试</Button>}
       </Flex>}
     <ModalBody ref={listRef} px={3} py={0} maxH="min(48dvh, 360px)">
       {!items && !error && <Text role="status" p={3}>正在加载…</Text>}

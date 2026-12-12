@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { Box, Button, Flex, FormControl, FormLabel, HStack, Input, Text, useToast } from "@chakra-ui/react";
+import { Button, useToast } from "@chakra-ui/react";
 import { withAuthHeaders } from "@features/auth/client/authClient";
-import { AppPanelFooter, AppPanelHeader } from "../ui";
+import styles from "./Settings.module.css";
 
 type AccountPasswordPanelProps = {
   onSuccess: () => void;
@@ -58,73 +58,25 @@ export function AccountPasswordPanel({ onSuccess }: AccountPasswordPanelProps) {
   };
 
   return (
-    <Flex as="form" onSubmit={(e) => void handleSubmit(e)} h="100%" direction="column">
-      <AppPanelHeader
-        title="修改密码"
-        description="更新访问账号的登录密码，建议至少 6 位并包含字母与数字。"
-      />
-
-      <Box flex={1}>
-        <FormControl mb={4}>
-          <FormLabel fontSize="13px" fontWeight="500" color="ink.primary" mb={1.5}>
-            原密码
-          </FormLabel>
-          <Input
-            size="md"
-            h="40px"
-            type="password"
-            placeholder="请输入当前使用的密码"
-            value={oldPwd}
-            onChange={(e) => setOldPwd(e.target.value)}
-          />
-        </FormControl>
-
-        <FormControl mb={4}>
-          <HStack justify="space-between" mb={1.5}>
-            <FormLabel fontSize="13px" fontWeight="500" color="ink.primary" mb={0}>
-              新密码
-            </FormLabel>
-            {strength && (
-              <Text fontSize="12px" fontWeight="500" color={strength.color}>
-                密码强度：{strength.label}
-              </Text>
-            )}
-          </HStack>
-          <Input
-            size="md"
-            h="40px"
-            type="password"
-            placeholder="至少 6 位，建议包含字母与数字"
-            value={newPwd}
-            onChange={(e) => setNewPwd(e.target.value)}
-          />
-        </FormControl>
-
-        <FormControl>
-          <FormLabel fontSize="13px" fontWeight="500" color="ink.primary" mb={1.5}>
-            确认新密码
-          </FormLabel>
-          <Input
-            size="md"
-            h="40px"
-            type="password"
-            placeholder="再次输入以确认新密码"
-            value={newPwd2}
-            onChange={(e) => setNewPwd2(e.target.value)}
-          />
-          {newPwd && newPwd2 && newPwd !== newPwd2 ? (
-            <Text mt={1.5} fontSize="12px" color="red.600">
-              两次输入不一致，请重试。
-            </Text>
-          ) : null}
-        </FormControl>
-      </Box>
-
-      <AppPanelFooter hint="密码修改完成后系统将使用新密码验证。">
-        <Button type="submit" variant="primary" size="sm" isLoading={submitting}>
-          保存新密码
-        </Button>
-      </AppPanelFooter>
-    </Flex>
+    <form onSubmit={event => void handleSubmit(event)}>
+      <h2 className="text-xl font-semibold">修改密码</h2>
+      <p className={styles.hint} style={{ margin: "12px 0 24px" }}>至少 6 位，建议同时使用字母和数字。</p>
+      <div className={styles.group}>
+        <label>原密码<input autoComplete="current-password" type="password" placeholder="输入原密码"
+          value={oldPwd} onChange={event => setOldPwd(event.target.value)} /></label>
+        <label>新密码<input autoComplete="new-password" type="password" placeholder="至少 6 位"
+          value={newPwd} onChange={event => setNewPwd(event.target.value)} /></label>
+        <label>确认新密码<input autoComplete="new-password" type="password" placeholder="再次输入"
+          value={newPwd2} onChange={event => setNewPwd2(event.target.value)} /></label>
+      </div>
+      <div aria-live="polite" className={styles.hint} style={{ marginTop: 12 }}>
+        {newPwd && newPwd2 && newPwd !== newPwd2 ? "两次输入的密码不一致" :
+          strength && <span style={{ color: strength.color }}>密码强度：{strength.label}</span>}
+      </div>
+      <div className={styles.actions}>
+        <Button type="submit" variant="primary" isLoading={submitting}
+          isDisabled={!oldPwd || newPwd.length < 6 || newPwd !== newPwd2}>保存新密码</Button>
+      </div>
+    </form>
   );
 }

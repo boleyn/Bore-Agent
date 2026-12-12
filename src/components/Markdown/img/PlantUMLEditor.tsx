@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
@@ -189,12 +190,14 @@ const PlantUMLEditor: React.FC<PlantUMLEditorProps> = ({ code, onCodeChange }) =
   };
 
   // 实时预览
+  const canPreview = isOpen && Boolean(editCode.trim());
+  if (useInputsChanged(canPreview) && !canPreview) {
+    setPreviewSvg("");
+    setError("");
+    setPreviewPan({ x: 0, y: 0 });
+  }
   useEffect(() => {
-    if (!isOpen || !editCode.trim()) {
-      setPreviewSvg('');
-      setError('');
-      return;
-    }
+    if (!canPreview) return;
 
     const renderPreview = async () => {
       try {
@@ -211,14 +214,7 @@ const PlantUMLEditor: React.FC<PlantUMLEditorProps> = ({ code, onCodeChange }) =
     return () => clearTimeout(timeoutId);
   }, [editCode, isOpen]);
 
-  useEffect(() => {
-    if (!previewSvg) {
-      setPreviewPan({ x: 0, y: 0 });
-      return;
-    }
-    const rafId = requestAnimationFrame(() => recenterPreview());
-    return () => cancelAnimationFrame(rafId);
-  }, [previewSvg]);
+
 
   const handleEdit = () => {
     setEditCode(code);
@@ -297,6 +293,11 @@ const PlantUMLEditor: React.FC<PlantUMLEditorProps> = ({ code, onCodeChange }) =
       y: (containerRect.height - baseHeight * scale) / 2
     });
   };
+  useEffect(() => {
+    if (!previewSvg) return;
+    const frame = requestAnimationFrame(() => recenterPreview());
+    return () => cancelAnimationFrame(frame);
+  }, [previewSvg]);
 
   const startPanning = (clientX: number, clientY: number) => {
     const container = previewContainerRef.current;

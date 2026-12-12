@@ -299,7 +299,7 @@ const CodeLight = ({
   const { copyData } = useCopyData();
   const [copied, setCopied] = useState(false);
   // 使用动态宽度计算，设置代码块的最小宽度
-  const { width, Ref } = useMarkdownWidth({
+  const { Ref } = useMarkdownWidth({
     minWidth: { base: 320, md: 500 }
   });
 

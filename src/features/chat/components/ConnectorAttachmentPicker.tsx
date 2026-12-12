@@ -11,7 +11,7 @@ type ConnectorPage = { files: ConnectorFile[]; nextCursor?: string };
 
 export default function ConnectorAttachmentPicker({ provider, finalFocusRef, onClose, onAdd }: {
   provider: "dropbox" | "sharepoint";
-  finalFocusRef: RefObject<HTMLElement>;
+  finalFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   onAdd: (files: File[]) => Promise<(string | undefined)[]>;
 }) {

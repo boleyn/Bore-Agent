@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { useEffect, useState } from "react";
 import { Box, Button, Flex, Heading, IconButton, Text } from "@chakra-ui/react";
 import { RefreshCw } from "lucide-react";
@@ -28,10 +29,13 @@ export default function SitePlugins({siteId, onAdd}:{siteId:string; onAdd?:(conn
     }
   }
   const refresh = () => setAttempt(n => n+1);
-  useEffect(()=>{
-    const controller = new AbortController();
+  if (useInputsChanged(siteId,attempt)) {
     setPlugins(undefined);
     setError(false);
+  }
+  useEffect(()=>{
+    const controller = new AbortController();
+
     async function load() {
       try {
         const response = await fetch("/api/share/"+encodeURIComponent(siteId)+"/plugins",{headers:withAuthHeaders(),signal:controller.signal});

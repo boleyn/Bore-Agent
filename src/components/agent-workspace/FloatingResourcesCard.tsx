@@ -62,7 +62,7 @@ export default function FloatingResourcesCard({
                     <Box flexShrink={0}>
                       <ArtifactFileIcon name={name} />
                     </Box>
-                    <Text fontSize="13px" color="ink.primary" noOfLines={1}>
+                    <Text fontSize="14px" color="ink.primary" noOfLines={1}>
                       {name}
                     </Text>
                   </Flex>
@@ -70,7 +70,7 @@ export default function FloatingResourcesCard({
               })}
             </VStack>
           ) : (
-            <Text fontSize="13px" color="ink.muted" px={0.5}>
+            <Text fontSize="14px" color="ink.muted" px={0.5}>
               暂无输出
             </Text>
           )}
@@ -103,14 +103,14 @@ export default function FloatingResourcesCard({
                   <Box flexShrink={0}>
                     <ArtifactFileIcon name={file.name} />
                   </Box>
-                  <Text fontSize="13px" color="ink.primary" noOfLines={1}>
+                  <Text fontSize="14px" color="ink.primary" noOfLines={1}>
                     {file.name}
                   </Text>
                 </Flex>
               ))}
             </VStack>
           ) : (
-            <Text fontSize="13px" color="ink.muted" px={0.5}>
+            <Text fontSize="14px" color="ink.muted" px={0.5}>
               暂无来源
             </Text>
           )}
@@ -144,7 +144,7 @@ export default function FloatingResourcesCard({
                     flexShrink={0}
                     aria-hidden="true"
                   >
-                    <Bot size={15} />
+                    <Bot size={17} />
                   </Box>
                   <Text flex="1" noOfLines={1} title={agent.label}>
                     {agent.label}

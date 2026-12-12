@@ -71,7 +71,7 @@ export default function LibrarySidebar({
   onCollapse,
 }: Props) {
   const [recentLimit, setRecentLimit] = useState(5);
-  const focusNewRecent = useRef<number>();
+  const focusNewRecent = useRef<number>(undefined);
   const [recent, setRecent] = useState(true);
   const [spaces, setSpaces] = useState(true);
   const items = files.filter((file) => !file.deleted);
@@ -367,16 +367,12 @@ export default function LibrarySidebar({
               <Button
                 minW={0}
                 flex="1"
-                ref={
-                  index === focusNewRecent.current
-                    ? (node) => {
-                        if (node) {
-                          focusNewRecent.current = undefined;
-                          node.focus();
-                        }
-                      }
-                    : undefined
-                }
+                ref={(node) => {
+                  if (node && index === focusNewRecent.current) {
+                    focusNewRecent.current = undefined;
+                    node.focus();
+                  }
+                }}
                 {...sidebarNavItemProps}
                 bg="transparent"
                 _hover={{ bg: "transparent" }}

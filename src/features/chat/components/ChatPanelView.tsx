@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { Box, Flex, IconButton, Spinner, Text } from "@chakra-ui/react";
 import { useChatPanelViewContext } from "../context/ChatPanelViewContext";
@@ -10,13 +10,15 @@ import ChatInteractionSurface from "./message/ChatInteractionSurface";
 import ChatMessageTimeline from "./message/ChatMessageTimeline";
 
 const ChatPanelView = () => {
-  const context = useChatPanelViewContext();
+  const { scrollRef, ...context } = useChatPanelViewContext();
   const scrolledElement = useRef<HTMLDivElement | null>(null);
   const selectionScopeRef = useRef<HTMLDivElement | null>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
-  useEffect(() => {
+  const [scrollConversation, setScrollConversation] = useState(context.activeConversationId);
+  if (scrollConversation !== context.activeConversationId) {
+    setScrollConversation(context.activeConversationId);
     setAwayFromBottom(false);
-  }, [context.activeConversationId]);
+  }
 
   const centeredComposer = context.hideHeader && !context.showInitialLoading && context.messages.length === 0;
 
@@ -62,8 +64,8 @@ const ChatPanelView = () => {
       <Flex direction="column" flex="1" minW={0} minH={0} overflow="hidden" position="relative"
         justify={centeredComposer ? "center" : undefined} pb={centeredComposer ? { base: 10, md: 24 } : 0}>
         <Box
-          ref={context.scrollRef}
-          bg="white"
+          ref={scrollRef}
+          bg="transparent"
           flex={centeredComposer ? "0 0 auto" : "1"}
           minH={0}
           overflowY="auto"
@@ -94,7 +96,7 @@ const ChatPanelView = () => {
           ) : context.messages.length === 0 ? (
             <Flex align="center" color="gray.500" h="full" justify="center">
               <Box textAlign="center">
-                <Text as="h1" color="gray.900" fontSize={centeredComposer ? { base: "24px", md: "26px" } : "lg"} fontWeight={centeredComposer ? "500" : "600"} letterSpacing="-0.025em">
+                <Text as="h1" color="gray.900" fontSize={centeredComposer ? { base: "26px", md: "30px" } : "lg"} fontWeight="600" letterSpacing="-0.025em">
                   {context.emptyStateTitle ||
                     context.t("chat:ready_start", { defaultValue: "准备开始" })}
                 </Text>

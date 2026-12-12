@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { Box, Button, Flex, Input, Modal, ModalBody, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalOverlay, Text } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { withAuthHeaders } from "@features/auth/client/authClient";
@@ -11,9 +12,11 @@ export default function SiteDomains({siteId}:{siteId:string}) {
   const [loadError,setLoadError] = useState("");
   const [revision,refresh] = useState(0);
   const url = "/api/share/"+encodeURIComponent(siteId)+"/domains";
+  if (useInputsChanged(url,revision)) {
+    setLoadError("");
+  }
   useEffect(()=>{
     const controller = new AbortController();
-    setLoadError("");
     fetch(url,{headers:withAuthHeaders(),signal:controller.signal}).then(async response=>{
       if (response.status === 401) throw new Error("登录已过期，请重新登录后查看域名。");
       if (response.status === 404) throw new Error("站点不存在或你没有管理权限。");

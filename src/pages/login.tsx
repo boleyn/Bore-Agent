@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
@@ -99,7 +100,7 @@ const Login = () => {
       <Head><title>{titles[pageType]} · 伯仁</title></Head>
       <BoreCompanion />
       <header className={styles.brand}>
-        <img src="/icon/logo.svg" alt="" width="38" height="38" />
+        <Image unoptimized src="/icon/logo.svg" alt="" width="38" height="38" />
         <strong>伯仁</strong><span>Bore Agent</span>
       </header>
       <section className={styles.panel} aria-labelledby="auth-title">

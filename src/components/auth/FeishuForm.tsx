@@ -1,3 +1,4 @@
+import { useRouter } from "next/router";
 import { useEffect, useRef } from "react";
 import { Box, Button, Text } from "@chakra-ui/react";
 import { useToast } from "@chakra-ui/react";
@@ -22,6 +23,7 @@ type FeishuFormProps = {
 
 const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
   const toast = useToast();
+  const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const qrInstRef = useRef<any>(null);
   const configRef = useRef<{ appId: string; redirectUri: string }>({ appId: "", redirectUri: "" });
@@ -51,7 +53,9 @@ const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
         const encodedCallbackUrl = encodeURIComponent(callbackUrl);
         const goto = `https://passport.feishu.cn/suite/passport/oauth/authorize?client_id=${appId}&redirect_uri=${encodedCallbackUrl}&response_type=code&state=STATE`;
 
-        window.location.href = `${goto}&tmp_code=${tmpCode}`;
+        const destination = new URL(goto);
+        destination.searchParams.set("tmp_code", tmpCode);
+        window.location.assign(destination.href);
       } catch (error) {
         console.error("处理飞书登录消息失败:", error);
       }
@@ -138,7 +142,7 @@ const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
             variant="primary"
             onClick={() => {
               const safeLastRoute = getLastRoute(lastRoute);
-              window.location.href = `/auth/feishu/login?lastRoute=${encodeURIComponent(safeLastRoute)}`;
+              void router.push({ pathname: "/auth/feishu/login", query: { lastRoute: safeLastRoute } });
             }}
           >
             使用飞书登录

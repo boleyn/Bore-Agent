@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import AttachmentFilename from "@features/chat/components/AttachmentFilename";
 import LibraryMarkdown from "./LibraryMarkdown";
 import LibraryCardGrid from "./LibraryCardGrid";
@@ -61,7 +62,7 @@ const fileTypes = ["页面", "图像", "文档", "电子表格", "演示文稿",
 export default function LibraryView({ query, setQuery, sidebar, onCollapseSidebar, fileChatWidth, setFileChatWidth, fileChatOpen, resumeFileChat, projects, onProject, onOpen, onBack, onChat }: FileChatSizing & { query:string; setQuery:(value:string)=>void; sidebar:boolean; onCollapseSidebar:()=>void; fileChatOpen:boolean; resumeFileChat?:()=>void; projects: ProjectWithConversations[]; onProject:(token:string)=>void; onChat:(files:File[],text?:string,itemId?:string,imageMode?:boolean,projectToken?:string)=>Promise<void>; onBack: () => void; onOpen: (token: string, chatId: string) => void }) {
   const [files, setFiles] = useState<LibraryFile[]>();
   const [selected,setSelected] = useState<string[]>([]);
-  const rowDrag = useRef<{start:number; original:string[]; additive:boolean}>();
+  const rowDrag = useRef<{start:number; original:string[]; additive:boolean}>(undefined);
   const draggedRows = useRef(false);
   const [batchBusy,setBatchBusy] = useState(false);
   const [moveFailures,setMoveFailures] = useState<string[]>([]);
@@ -78,10 +79,10 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
   const referenceFile = referenceDraft?.file;
   const [referencePreview,setReferencePreview] = useState("");
   useEffect(() => {
-    if (!referenceFile) {setReferencePreview(""); return;}
+    if (!referenceFile) return;
     const url = URL.createObjectURL(referenceFile);
-    setReferencePreview(url);
-    return () => URL.revokeObjectURL(url);
+    const frame = requestAnimationFrame(() => setReferencePreview(url));
+    return () => { cancelAnimationFrame(frame); URL.revokeObjectURL(url); };
   },[referenceFile]);
   const [confirmDiscard,setConfirmDiscard] = useState(false);
   function closeReference() {
@@ -90,7 +91,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     else setReferenceDraft(undefined);
   }
   const [dropActive,setDropActive] = useState(false);
-  const pageDrafts = useRef(new Map<string,PageDraft>());
+  const [pageDrafts] = useState(() => new Map<string,PageDraft>());
   const referenceInput = useRef<HTMLInputElement>(null);
   async function uploadFiles(selected:File[], openCreated = false, reference?:ImageReference, parentId=folder?.id, fromTemplate=false) {
     if (!selected.length) return;
@@ -271,10 +272,13 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
   const opened = files?.find(file => file.id === router.query.libraryItem && !isContainer(file) && !file.deleted);
   const viewedId = opened?.id || (!router.query.libraryItem ? folder?.id : undefined);
   useEffect(() => {
-    if (!viewedId) return;
-    const openedAt = new Date().toISOString();
-    setFiles(current => current?.map(file => file.id === viewedId ? {...file, openedAt} : file));
-    recordLibraryOpen(viewedId);
+    const frame = requestAnimationFrame(() => {
+      if (!viewedId) return;
+      const openedAt = new Date().toISOString();
+      setFiles(current => current?.map(file => file.id === viewedId ? {...file, openedAt} : file));
+      recordLibraryOpen(viewedId);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [viewedId]);
   const editor = opened?.kind === "页面" || opened?.editablePageId ? opened : undefined;
   const parentPage = editor && files?.find(item=>item.id===editor.folderId && item.kind==="页面" && !item.deleted);
@@ -329,7 +333,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
       }
     }}>{label}</Link>;
   }
-  useEffect(() => { setSelected([]); }, [section, tab, router.query.libraryFolder]);
+  if (useInputsChanged(section, tab, router.query.libraryFolder)) { setSelected([]); }
   const driveConnected = useDriveConnected();
   const [sidebarWidth, setSidebarWidth] = useState<number>();
   const search = useRef<HTMLInputElement>(null);
@@ -361,9 +365,9 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
   const showListFilters = !imageSection && !sitesSection && !pagesSection &&
     (!allHome || ownItems || !typeNavigation || filterCount > 0);
   const grid = router.query.libraryLayout === "grid";
-  useEffect(() => {
+  if (useInputsChanged(personalSection, grid)) {
     if (personalSection && !grid) setSelected([]);
-  }, [personalSection, grid]);
+  }
   useEffect(() => {
     const reloadOnReturn = () => {
       if (document.visibilityState === "visible") setAttempt(value => value + 1);
@@ -415,9 +419,11 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     if (previous !== undefined) toast.close(previous);
     batchNotices.current.delete(action);
   }
+  if (useInputsChanged(attempt)) {
+    setFailed("");
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setFailed("");
     loadLibraryFiles(controller.signal)
       .then(data => { if (!controller.signal.aborted) setFiles(data); })
       .catch(reason => {
@@ -496,12 +502,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     matchesSearch(file)).sort(compareRows);
   const hasPageActions = visible?.some(file => fileType(file) === "页面" && !file.deleted);
   const picked = visible?.filter(item => selected.includes(item.id)) || [];
-  useEffect(() => {
-    if (visible && selected.length !== picked.length) {
-      const visibleIds = new Set(visible.map(item => item.id));
-      setSelected(current => current.filter(id => visibleIds.has(id)));
-    }
-  }, [visible, selected.length, picked.length]);
+  if (visible && selected.length !== picked.length) setSelected(picked.map(item => item.id));
   const selectionLocked = batchBusy || saving;
   const checkItem = (id:string) => {
     if (!selectionLocked) setSelected(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids,id]);
@@ -514,7 +515,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     else if (!file.deleted) openItem(file);
   }
   const allChecked = Boolean(visible?.length && visible.length === picked.length);
-  async function usePicked(action:"chat"|"download", items = picked, question?:string, itemId?:string, activityItems = items) {
+  async function processPickedFiles(action:"chat"|"download", items = picked, question?:string, itemId?:string, activityItems = items) {
     clearBatchNotice(action);
     setBatchBusy(true);
     try {
@@ -586,7 +587,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
     }
     const usedSpaces = new Set(attachments.filter(item => item.sharedPage).map(item => item.folderId));
     const activityItems = [...attachments, ...selection.filter(isContainer), ...[...shared.values()].filter(space => usedSpaces.has(space.id)), ...sites.values()];
-    return usePicked("chat", attachments, siteLinks.length ? siteLinks.join("\n") : undefined, undefined, activityItems);
+    return processPickedFiles("chat", attachments, siteLinks.length ? siteLinks.join("\n") : undefined, undefined, activityItems);
   }
   function moveSelection() {
     setBatchMove(true);
@@ -749,7 +750,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
   const actions = (file: LibraryFile, sidebarPage = false) => <Menu placement={sidebarPage ? "right-start" : "bottom-end"} onClose={()=>setCopyMenuId(undefined)}>{({onClose:closeActions}) => <>
     <MenuButton as={IconButton} variant="ghost" size="xs" isDisabled={selectionLocked} aria-label={fileType(file) === "页面" ? `页面“${file.name}”的操作` : `打开 ${file.name} 的操作菜单`} icon={<MoreHorizontal size={16}/>}/>
     <Portal><MenuList w={personalSection || sidebarPage ? "220px" : "240px"} minW="0" p="10px" borderWidth={0} boxShadow="0 0 0 0.5px rgb(0 0 0 / 10%), 0 0 0 0.5px rgb(0 0 0 / 10%), 0 8px 16px -4px rgb(0 0 0 / 12%)" borderRadius="16px" sx={{"& .chakra-menu__icon-wrapper":{marginInlineEnd:"6px"},"& [role=menuitem]":{height:"36px",borderRadius:"12px",fontSize:"14px",padding:"6px 10px"}}}>{file.deleted ? <><MenuItem icon={<RotateCcw size={16}/>} onClick={() => update(file,{deleted:false})}>恢复</MenuItem><MenuItem icon={<Trash2 size={20}/>} color="red.600" onClick={() => setPurge({scope:"selection",items:[file]})}>永久删除</MenuItem></> : <>
-      {imageSection && <MenuItem icon={<MessageSquare size={16}/>} isDisabled={batchBusy} onClick={() => usePicked("chat",[file])}>Chat about this</MenuItem>}
+      {imageSection && <MenuItem icon={<MessageSquare size={16}/>} isDisabled={batchBusy} onClick={() => processPickedFiles("chat",[file])}>Chat about this</MenuItem>}
       {!file.shareId && !isContainer(file) && <MenuItem icon={<Share2 size={20}/>} onClick={()=>setSharing(file)}>分享</MenuItem>}
       {file.kind === "资料空间" && <MenuItem icon={<Copy size={20}/>} onClick={()=>copySpace(file,"链接")}>复制资料空间链接</MenuItem>}
       {file.siteId && <>
@@ -802,7 +803,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
           void router.push(loc.href, loc.as, {shallow:true,scroll:false});
         }}>设置</MenuItem>
       </> : isContainer(file) ? <MenuItem icon={<LibraryItemIcon item={file} compact/>} onClick={() => openItem(file)}>打开{file.kind}</MenuItem> :
-        <MenuItem icon={<Download size={20}/>} isDisabled={batchBusy} onClick={()=>usePicked("download",[file])}>下载</MenuItem>}
+        <MenuItem icon={<Download size={20}/>} isDisabled={batchBusy} onClick={()=>processPickedFiles("download",[file])}>下载</MenuItem>}
       {!pagesSection && !file.siteId && file.kind !== "页面" && !file.sharedPage && <>
         <MenuDivider my={2}/>
         <MenuItem icon={<Bookmark size={20}/>} onClick={() => update(file,{favorite:!file.favorite})}>{file.favorite ? "从收藏夹中移除" : "添加到收藏夹"}</MenuItem>
@@ -913,8 +914,8 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
           openItem(restored);
         } catch (error) { toast({status:"error",title:"无法恢复版本",description:error instanceof Error ? error.message : undefined}); }
       }}
-      fileChatWidth={fileChatWidth} setFileChatWidth={setFileChatWidth} fileChatOpen={fileChatOpen} resumeFileChat={resumeFileChat} askAboutFile={question=>usePicked("chat",[detail],question,detail.id)} share={detail.shareId ? undefined : ()=>setSharing(detail)} download={()=>usePicked("download",[detail])} downloading={batchBusy} openLibrary={()=>navigateList("全部","推荐",undefined,undefined,true)} close={()=>navigateList(section, tab, folder?.id)} openSource={()=>onOpen(detail.token,detail.chatId)}
-      toggleFavorite={()=>update(detail,{favorite:!files?.find(item=>item.id===detail.id)?.favorite})}/> : editor ? <LibraryPageEditor drafts={pageDrafts.current} key={editor.id} page={{id:editor.editablePageId || editor.id,localPageName:editor.localPageName}} shareId={editor.shareId} onShare={editor.shareId ? undefined : () => setSharing(editor)} onCloseViewer={()=>navigateList(section,tab,folder?.id)} onLocation={openPageLocation} locationLabel={parentPage?.name || pageContainer?.name || (editor.shareId ? "与你共享" : "Personal")} backLabel={parentPage ? "返回「"+parentPage.name+"」" : folder ? "返回「"+folder.name+"」" : "返回资料空间"} onChat={(file,quote)=>onChat([file],quote,editor.id)} onBack={() => parentPage ? openItem(parentPage) : navigateList(section, tab, folder?.id)}
+      fileChatWidth={fileChatWidth} setFileChatWidth={setFileChatWidth} fileChatOpen={fileChatOpen} resumeFileChat={resumeFileChat} askAboutFile={question=>processPickedFiles("chat",[detail],question,detail.id)} share={detail.shareId ? undefined : ()=>setSharing(detail)} download={()=>processPickedFiles("download",[detail])} downloading={batchBusy} openLibrary={()=>navigateList("全部","推荐",undefined,undefined,true)} close={()=>navigateList(section, tab, folder?.id)} openSource={()=>onOpen(detail.token,detail.chatId)}
+      toggleFavorite={()=>update(detail,{favorite:!files?.find(item=>item.id===detail.id)?.favorite})}/> : editor ? <LibraryPageEditor drafts={pageDrafts} key={editor.id} page={{id:editor.editablePageId || editor.id,localPageName:editor.localPageName}} shareId={editor.shareId} onShare={editor.shareId ? undefined : () => setSharing(editor)} onCloseViewer={()=>navigateList(section,tab,folder?.id)} onLocation={openPageLocation} locationLabel={parentPage?.name || pageContainer?.name || (editor.shareId ? "与你共享" : "Personal")} backLabel={parentPage ? "返回「"+parentPage.name+"」" : folder ? "返回「"+folder.name+"」" : "返回资料空间"} onChat={(file,quote)=>onChat([file],quote,editor.id)} onBack={() => parentPage ? openItem(parentPage) : navigateList(section, tab, folder?.id)}
       onCreateSubpage={editor.shareId || creating ? undefined : ()=>createPage("无标题页","","页面",undefined,editor.id)}
       subpages={!editor.shareId && <Flex as="nav" aria-label="子页面" direction="column" align="start" gap={1} mt={4}>
         {files?.filter(item=>item.folderId===editor.id && item.kind==="页面" && !item.deleted).map(item=>
@@ -1318,7 +1319,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
           <Button size="sm" minW="106px" bg="#fa423e" color="white" _hover={{filter:"brightness(.9)"}} leftIcon={<Trash2 size={16}/>} isDisabled={selectionLocked} onClick={()=>setPurge({scope:"selection",items:picked})}>永久删除</Button>
         </> : <>
         <Button size="sm" minW={{md:"102px"}} bg="white" color="black" _hover={{bg:"#ededed"}} leftIcon={<MessageSquare size={16}/>} isDisabled={batchBusy || picked.some(item=>item.deleted)} onClick={()=>startSelectionChat(picked)}>开始聊天</Button>
-        {onlySitesSelected ? <Button size="sm" bg="#303030" color="inherit" _hover={{bg:"#444"}} leftIcon={<FolderInput size={18}/>} isDisabled={selectionLocked} onClick={moveSelection}>移动</Button> : <Button size="sm" minW={{md:"78px"}} bg="#303030" color="inherit" _hover={{bg:"#444"}} leftIcon={<Download size={18}/>} isDisabled={batchBusy || !downloadableSelection.length} onClick={()=>usePicked("download",downloadableSelection)}>下载</Button>}
+        {onlySitesSelected ? <Button size="sm" bg="#303030" color="inherit" _hover={{bg:"#444"}} leftIcon={<FolderInput size={18}/>} isDisabled={selectionLocked} onClick={moveSelection}>移动</Button> : <Button size="sm" minW={{md:"78px"}} bg="#303030" color="inherit" _hover={{bg:"#444"}} leftIcon={<Download size={18}/>} isDisabled={batchBusy || !downloadableSelection.length} onClick={()=>processPickedFiles("download",downloadableSelection)}>下载</Button>}
         <Button size="sm" minW={{md:"74px"}} bg="#fa423e" color="white" _hover={{filter:"brightness(.9)"}} leftIcon={<Trash2 size={16}/>} isDisabled={saving || batchBusy} onClick={changeTrashSelection}>删除</Button>
         {!onlySitesSelected && !includesPage && <Menu placement="top-end" gutter={5}><MenuButton as={IconButton} size="sm" boxSize="36px" variant="ghost" color="inherit" _hover={{bg:"#444"}} isDisabled={batchBusy || saving} aria-label="更多操作" icon={<MoreHorizontal size={16}/>}/><MenuList color="gray.800" w="180px" minW={0} p="10px" borderWidth={0} borderRadius="16px"><MenuItem h="36px" px="10px" borderRadius="12px" icon={<FolderInput size={20}/>} isDisabled={picked.some(item=>isContainer(item)||item.deleted)} onClick={moveSelection}>移动</MenuItem></MenuList></Menu>}
         </>}
@@ -1331,7 +1332,7 @@ export default function LibraryView({ query, setQuery, sidebar, onCollapseSideba
         <ModalBody><Text mb={4}>今后生成图像时可以将这张照片用作参考。请仅保存你拥有或有权限使用的照片。</Text>
           <input ref={referenceInput} type="file" hidden accept=".png,.jpg,.jpeg,.webp,.avif,.gif" onChange={event => setReferenceDraft({...referenceDraft,file:event.target.files?.[0]})}/>
           <Flex justify="center"><IconButton aria-label="上传图像" boxSize="120px" p={0} borderRadius="full" overflow="hidden"
-            icon={referencePreview ? <Box as="img" src={referencePreview} alt="" boxSize="full" objectFit="cover"/> : <ArrowUp size={20}/>}
+            icon={referenceFile && referencePreview ? <Box as="img" src={referencePreview} alt="" boxSize="full" objectFit="cover"/> : <ArrowUp size={20}/>}
             onClick={() => referenceInput.current?.click()}/></Flex>
           <Flex role="group" aria-label="参考类型" mt={4} gap={1} justify="center" wrap="wrap">{referenceTypes.map(type =>
             <Button key={type} size="sm" borderRadius="full" variant={referenceDraft.type === type ? "solid" : "ghost"} aria-pressed={referenceDraft.type === type}

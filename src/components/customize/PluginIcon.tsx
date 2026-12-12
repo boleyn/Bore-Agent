@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import NextImage from "next/image";
+import { useState } from "react";
 import { Globe, LayoutTemplate, Plug, Terminal, Webhook } from "lucide-react";
 import type { PluginItem } from "@/types/plugin";
 
@@ -28,7 +29,7 @@ export function PluginIcon({ plugin, size = "md" }: PluginIconProps) {
 
   if ((plugin.iconDataUrl || knownRealIcon) && !imgError) {
     return (
-      <img
+      <NextImage unoptimized width={48} height={48}
         src={plugin.iconDataUrl || `/icons/plugins/${slug}.png`}
         alt={plugin.name}
         onError={() => setImgError(true)}

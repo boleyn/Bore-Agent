@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { recordLibraryOpen } from "@features/chat/services/libraryAttachment";
 import { sitePreviewPath } from "@/types/library";
 import { Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalCloseButton, ModalFooter, AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay, Box, Button, Flex, Heading, IconButton, Input, Link, Menu, MenuButton, MenuItem, MenuList, Portal, Text, useToast } from "@chakra-ui/react";
@@ -36,7 +37,7 @@ export default function LibrarySites({ tab, query, grid, onSitesChanged, onPlugi
   const [sharing, setSharing] = useState<Site>();
   const [sites, setSites] = useState<Site[]>();
   const settings = sites?.find(site=>!site.shared && site.id===router.query.librarySiteSettings);
-  useEffect(()=>setTitle(settings?.name || ""),[settings?.id,settings?.name]);
+  if (useInputsChanged(settings?.id,settings?.name)) setTitle(settings?.name || "");
   const scheduled = router.query.siteDetail === "scheduled";
   const database = router.query.siteDetail === "database";
   const plugins = router.query.siteDetail === "plugins";
@@ -51,9 +52,11 @@ export default function LibrarySites({ tab, query, grid, onSitesChanged, onPlugi
   }
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  if (useInputsChanged(attempt)) {
+    setLoadError("");
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoadError("");
     fetch("/api/library/sites", { headers: withAuthHeaders(), signal: controller.signal })
       .then(async response => {
         if (response.status === 401) throw new Error("登录已过期，请重新登录。");

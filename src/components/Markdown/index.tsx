@@ -194,81 +194,69 @@ function Code(e: any) {
     );
   }
 
-  const Component = useMemo(() => {
-    if (codeType === CodeClassNameEnum.mermaid) {
-      return <MermaidCodeBlock code={strChildren} />;
+  if (codeType === CodeClassNameEnum.mermaid) {
+    return <MermaidCodeBlock code={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.plantuml) {
+    return <PlantUMLCodeBlock code={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.guide) {
+    return <ChatGuide text={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.questionguide) {
+    return <QuestionGuide text={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.airouting) {
+    return <AIRoutingCard text={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.progress) {
+    let id = "";
+    try {
+      id = String(JSON.parse(strChildren.trim())?.id ?? "");
+    } catch {
+      // Partially streamed JSON has no ID yet.
     }
-    if (codeType === CodeClassNameEnum.plantuml) {
-      return <PlantUMLCodeBlock code={strChildren} />;
+    return <ProgressCard key={`progress-${dataId || ""}-${id}`} text={strChildren} dataId={dataId} />;
+  }
+  if (codeType === CodeClassNameEnum.echarts) {
+    if (typeof window !== 'undefined' && window.location?.pathname === '/chat/dashboard') {
+      return <EChartsCodeBlockDashboard code={strChildren} />;
     }
-    if (codeType === CodeClassNameEnum.guide) {
-      return <ChatGuide text={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.questionguide) {
-      return <QuestionGuide text={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.airouting) {
-      return <AIRoutingCard text={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.progress) {
-      // 解析 JSON 获取 id，用作 key 以保持位置稳定
-      try {
-        const progressData = JSON.parse(strChildren.trim());
-        const idKey = String(progressData?.id || '');
-        return (
-          <ProgressCard
-            key={`progress-${dataId || ''}-${idKey}`}
-            text={strChildren}
-            dataId={dataId}
-          />
-        );
-      } catch {
-        return <ProgressCard text={strChildren} dataId={dataId} />;
-      }
-    }
-    if (codeType === CodeClassNameEnum.echarts) {
-      if (typeof window !== 'undefined' && window.location?.pathname === '/chat/dashboard') {
-        return <EChartsCodeBlockDashboard code={strChildren} />;
-      }
-      return <EChartsCodeBlock code={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.iframe) {
-      return <IframeCodeBlock code={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.instruction) {
-      return <IframeInstructionBlock code={strChildren} dataId={dataId} />;
-    }
-    if (codeType === CodeClassNameEnum.html || codeType === CodeClassNameEnum.svg) {
-      return (
-        <IframeHtmlCodeBlock
-          className={className}
-          codeBlock={codeBlock}
-          match={match}
-          showAnimation={showAnimation}
-          dataId={dataId}
-        >
-          {children}
-        </IframeHtmlCodeBlock>
-      );
-    }
-    if (codeType === CodeClassNameEnum.video) {
-      return <VideoBlock code={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.audio) {
-      return <AudioBlock code={strChildren} />;
-    }
-    if (codeType === CodeClassNameEnum.sqlbot) {
-      return <SQLBotCodeBlock code={strChildren} />;
-    }
-
+    return <EChartsCodeBlock code={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.iframe) {
+    return <IframeCodeBlock code={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.instruction) {
+    return <IframeInstructionBlock code={strChildren} dataId={dataId} />;
+  }
+  if (codeType === CodeClassNameEnum.html || codeType === CodeClassNameEnum.svg) {
     return (
-      <CodeLight className={className} codeBlock={codeBlock} match={match}>
+      <IframeHtmlCodeBlock
+        className={className}
+        codeBlock={codeBlock}
+        match={match}
+        showAnimation={showAnimation}
+        dataId={dataId}
+      >
         {children}
-      </CodeLight>
+      </IframeHtmlCodeBlock>
     );
-  }, [codeType, className, codeBlock, match, children, strChildren, dataId, showAnimation]);
-
-  return Component;
+  }
+  if (codeType === CodeClassNameEnum.video) {
+    return <VideoBlock code={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.audio) {
+    return <AudioBlock code={strChildren} />;
+  }
+  if (codeType === CodeClassNameEnum.sqlbot) {
+    return <SQLBotCodeBlock code={strChildren} />;
+  }
+  return (
+    <CodeLight className={className} codeBlock={codeBlock} match={match}>
+      {children}
+    </CodeLight>
+  );
 }
 
 const Image = React.memo(

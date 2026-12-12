@@ -4,11 +4,12 @@ const nextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
   distDir: process.env.NEXT_DIST_DIR || ".next",
   serverExternalPackages: ["esbuild"],
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   async rewrites() {
     return [
+      ...["v1", "api/sessions", "api/jobs", "api/model/options", "health"].map(prefix => ({
+        source: "/" + prefix + "/:route*",
+        destination: "/api/hermes/" + prefix + "/:route*",
+      })),
       { source: "/c/:conversationId", destination: "/?__workspaceConversation=:conversationId" },
       { source: "/library", destination: "/?__workspaceView=library" },
       { source: "/projects", destination: "/?__workspaceView=projects" },

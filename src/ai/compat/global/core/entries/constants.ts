@@ -1,5 +1,4 @@
 import type { ChatEntryValidationRules } from './type';
-import type { VariableItemType } from '../app/type.d';
 
 export const EntryCollectionName = 'entries';
 

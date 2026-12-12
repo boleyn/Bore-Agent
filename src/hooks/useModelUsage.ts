@@ -46,29 +46,34 @@ const EMPTY: ModelUsageResponse = {
 
 export function useModelUsage(windowDays = 7) {
   const [data, setData] = useState<ModelUsageResponse>(EMPTY);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const hasLoadedRef = useRef(false);
 
+  const active = useRef<AbortController | null>(null);
   const loadModelUsage = useCallback(async () => {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
     const isSilentRefresh = hasLoadedRef.current;
     if (isSilentRefresh) {
       setRefreshing(true);
     } else {
       setLoading(true);
     }
-    const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
       const response = await fetch(`/api/dashboard/model-usage?days=${encodeURIComponent(String(windowDays))}`, {
         headers: withAuthHeaders(),
         signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (!response.ok) {
         setData(EMPTY);
         return;
       }
       const payload = (await response.json()) as ModelUsageResponse;
+      if (controller.signal.aborted) return;
       if (!payload || typeof payload !== "object") {
         setData(EMPTY);
         return;
@@ -85,20 +90,24 @@ export function useModelUsage(windowDays = 7) {
         items: Array.isArray(payload.items) ? payload.items : [],
       });
     } catch {
-      setData(EMPTY);
+      if (active.current === controller) setData(EMPTY);
     } finally {
       clearTimeout(timer);
-      if (isSilentRefresh) {
+      if (active.current === controller) {
         setRefreshing(false);
-      } else {
         setLoading(false);
+        hasLoadedRef.current = true;
       }
-      hasLoadedRef.current = true;
     }
   }, [windowDays]);
 
   useEffect(() => {
-    void loadModelUsage();
+    const frame = requestAnimationFrame(() => void loadModelUsage());
+    return () => {
+      cancelAnimationFrame(frame);
+      active.current?.abort();
+      active.current = null;
+    };
   }, [loadModelUsage]);
 
   return {

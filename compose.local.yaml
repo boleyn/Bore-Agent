@@ -1,0 +1,97 @@
+name: bore-local
+services:
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - db:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  sandbox:
+    image: bore-local:sandbox
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+      target: sandbox
+    init: true
+    environment:
+      FASTGPT_WORKDIR: /workspace
+      FASTGPT_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN:?Set the sandbox secret}
+    volumes:
+      - workspaces:/workspace
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  storage:
+    image: bore-local:web
+    pull_policy: never
+    init: true
+    command: ["node_modules/.bin/s3rver", "-a", "0.0.0.0", "-p", "14568", "-d", "/app/data/objects", "--configure-bucket", "bore-local", "config/local-cors.xml"]
+    volumes:
+      - objects:/app/data
+      - ./config/local-cors.xml:/app/config/local-cors.xml:ro
+    ports:
+      - "127.0.0.1:14568:14568"
+      - "127.0.0.1:18367:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:14568').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  web:
+    image: bore-local:web
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+      target: web
+    init: true
+    # The browser and the signing client must see the same S3 host and port.
+    network_mode: service:storage
+    depends_on:
+      mongo:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+      sandbox:
+        condition: service_healthy
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/bore
+      JWT_SECRET: ${JWT_SECRET:?Set the JWT secret}
+      AUTH_COOKIE_SECURE: "false"
+      CHAT_MODEL_CONFIG_FILE: config/local-models.json
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:?Set the model endpoint including /v1}
+      CHAT_API_KEY: ${CHAT_API_KEY:?Set the model key}
+      TOOL_CALL_MODEL: gpt-6.1-sol
+      NORMAL_MODEL: gpt-6.1-sol
+      AGENT_SANDBOX_EXEC_URL: http://sandbox:8091/exec
+      AGENT_SANDBOX_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN}
+      AGENT_SANDBOX_S3_ENABLED: "true"
+      STORAGE_S3_ENDPOINT: http://127.0.0.1:14568
+      STORAGE_S3_FORCE_PATH_STYLE: "true"
+      STORAGE_ACCESS_KEY_ID: S3RVER
+      STORAGE_SECRET_ACCESS_KEY: S3RVER
+      STORAGE_PUBLIC_BUCKET: bore-local
+      STORAGE_PRIVATE_BUCKET: bore-local
+    volumes:
+      - ./config/local-models.json:/app/config/local-models.json:ro
+      - data:/app/data
+      - runtime:/app/.aistudio
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  db:
+  workspaces:
+  data:
+  objects:
+  runtime:

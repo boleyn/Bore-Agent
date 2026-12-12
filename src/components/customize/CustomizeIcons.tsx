@@ -1,4 +1,3 @@
-import React from "react";
 
 export function ChatGptPluginsRailIcon({ size = 18 }: { size?: number }) {
   return (

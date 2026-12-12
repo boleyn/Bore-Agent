@@ -80,14 +80,14 @@ export default function ProjectsDirectoryView({
       <Box maxW="980px" mx="auto">
         {/* 顶部标题 + 搜索框 + 创建按钮（1:1 对齐 ChatGPT 项目列表页） */}
         <Flex align="center" justify="space-between" gap={4} mb={7} wrap="wrap">
-          <Text as="h1" fontSize="22px" fontWeight="600" color="ink.primary">
+          <Text as="h1" fontSize="27px" fontWeight="600" color="ink.primary">
             项目
           </Text>
 
           <HStack spacing={2.5}>
             <InputGroup size="sm" w={{ base: "180px", sm: "240px" }}>
               <InputLeftElement pointerEvents="none" h="36px">
-                <Search size={14} color="#8f8f8f" />
+                <Search size={16} color="#8f8f8f" />
               </InputLeftElement>
               <Input
                 h="36px"
@@ -97,7 +97,7 @@ export default function ProjectsDirectoryView({
                 type="search"
                 aria-label="搜索项目"
                 placeholder="搜索项目"
-                fontSize="13.5px"
+                fontSize="15px"
               />
             </InputGroup>
             <Button
@@ -105,8 +105,8 @@ export default function ProjectsDirectoryView({
               h="36px"
               px={4}
               borderRadius="full"
-              fontSize="13.5px"
-              leftIcon={<Plus size={15} />}
+              fontSize="15px"
+              leftIcon={<Plus size={17} />}
               onClick={onCreateProject}
             >
               创建
@@ -155,7 +155,7 @@ export default function ProjectsDirectoryView({
               {query.trim() ? "没有匹配的项目" : "还没有项目，点击右上角「创建」开始工作"}
             </Text>
             {!query.trim() && (
-              <Button variant="primary" size="sm" borderRadius="full" leftIcon={<Plus size={14} />} onClick={onCreateProject}>
+              <Button variant="primary" size="sm" borderRadius="full" leftIcon={<Plus size={16} />} onClick={onCreateProject}>
                 创建项目
               </Button>
             )}
@@ -182,7 +182,7 @@ export default function ProjectsDirectoryView({
                 >
                   <HStack spacing={3} minW={0} flex="1">
                     <Box color="ink.secondary" flexShrink={0}>
-                      {isConnector ? <HardDrive size={17} /> : <Folder size={17} />}
+                      {isConnector ? <HardDrive size={19} /> : <Folder size={19} />}
                     </Box>
                     <Box minW={0}>
                       <Text fontSize="14px" fontWeight="500" color="ink.primary" noOfLines={1}>
@@ -206,21 +206,21 @@ export default function ProjectsDirectoryView({
                         <MenuButton
                           as={IconButton}
                           aria-label={project.name + "的更多操作"}
-                          icon={<MoreHorizontal size={15} />}
+                          icon={<MoreHorizontal size={17} />}
                           size="xs"
                           variant="ghost"
                           color="ink.secondary"
                         />
                         <MenuList minW="168px">
                           <MenuItem
-                            icon={<Pencil size={14} />}
+                            icon={<Pencil size={16} />}
                             onClick={() => onOpenSettings(project)}
                           >
                             项目设置与说明
                           </MenuItem>
                           <MenuDivider />
                           <MenuItem
-                            icon={<Trash2 size={14} />}
+                            icon={<Trash2 size={16} />}
                             color="red.600"
                             onClick={() => onRequestDelete(project)}
                           >
@@ -232,7 +232,7 @@ export default function ProjectsDirectoryView({
                       <Tooltip label={isPinned ? "取消置顶" : "置顶项目"}>
                         <IconButton
                           aria-label={isPinned ? "取消置顶" : "置顶项目"}
-                          icon={<Pin size={14} fill={isPinned ? "currentColor" : "none"} />}
+                          icon={<Pin size={16} fill={isPinned ? "currentColor" : "none"} />}
                           size="xs"
                           variant="ghost"
                           color={isPinned ? "ink.primary" : "ink.secondary"}
@@ -243,7 +243,7 @@ export default function ProjectsDirectoryView({
                       <Tooltip label="编辑项目">
                         <IconButton
                           aria-label="编辑项目"
-                          icon={<SquarePen size={14} />}
+                          icon={<SquarePen size={16} />}
                           size="xs"
                           variant="ghost"
                           color="ink.secondary"

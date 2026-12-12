@@ -1,4 +1,4 @@
-import { Box, Flex, IconButton } from "@chakra-ui/react";
+import { Flex, IconButton } from "@chakra-ui/react";
 import {
   DeleteIcon,
   RefreshIcon,
@@ -23,8 +23,8 @@ interface MessageActionBarProps {
 }
 
 const iconProps = {
-  w: "14px",
-  h: "14px",
+  w: "19px",
+  h: "19px",
 };
 
 const MessageActionBar = ({
@@ -49,9 +49,9 @@ const MessageActionBar = ({
             aria-label="重新生成"
             borderRadius="8px"
             color="inherit"
-            h="28px"
+            h="34px"
             icon={<RefreshIcon {...iconProps} />}
-            minW="28px"
+            minW="34px"
             onClick={onRegenerate}
             size="xs"
             variant="ghost"
@@ -66,9 +66,9 @@ const MessageActionBar = ({
             aria-label="删除"
             borderRadius="8px"
             color="inherit"
-            h="28px"
+            h="34px"
             icon={<DeleteIcon {...iconProps} />}
-            minW="28px"
+            minW="34px"
             onClick={onDelete}
             size="xs"
             variant="ghost"
@@ -85,9 +85,9 @@ const MessageActionBar = ({
               bg={rating === "up" ? "#eef4ff" : "transparent"}
               borderRadius="8px"
               color={rating === "up" ? "#2563eb" : "inherit"}
-              h="28px"
+              h="34px"
               icon={<ThumbUpIcon {...iconProps} />}
-              minW="28px"
+              minW="34px"
               onClick={() => onRate?.("up")}
               size="xs"
               variant="ghost"
@@ -101,9 +101,9 @@ const MessageActionBar = ({
               bg={rating === "down" ? "#fff7ed" : "transparent"}
               borderRadius="8px"
               color={rating === "down" ? "#ea580c" : "inherit"}
-              h="28px"
+              h="34px"
               icon={<ThumbDownIcon {...iconProps} />}
-              minW="28px"
+              minW="34px"
               onClick={() => onRate?.("down")}
               size="xs"
               variant="ghost"

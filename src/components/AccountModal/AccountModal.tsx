@@ -1,188 +1,82 @@
-import { ModelUsageWorkspace } from "../workbench/ModelUsageWorkspace";
-import { keyframes } from "@emotion/react";
-import { useEffect, useState } from "react";
-import { Box, Button, Flex, Text, useToast } from "@chakra-ui/react";
-import { BarChart3, KeyRound, SlidersHorizontal, User } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogOverlay, Box, Button, Modal, ModalCloseButton, ModalContent,
+  ModalHeader, ModalOverlay, useDisclosure, useToast,
+} from "@chakra-ui/react";
+import { BarChart3, KeyRound, LogOut, SlidersHorizontal, UserRound } from "lucide-react";
+import styles from "./Settings.module.css";
 import { useAuth } from "../../contexts/AuthContext";
-import { AppDialog } from "../ui";
+import { ModelUsageWorkspace } from "../workbench/ModelUsageWorkspace";
 import { AccountInfoPanel } from "./AccountInfoPanel";
-import { AccountLogoutConfirm } from "./AccountLogoutConfirm";
 import { AccountModelConfigPanel } from "./AccountModelConfigPanel";
 import { AccountPasswordPanel } from "./AccountPasswordPanel";
 
-export type AccountPanelTab = "account" | "password" | "modelConfig" | "logout" | "usage";
+const tabs = [
+  { id: "account", label: "个人资料", icon: UserRound },
+  { id: "password", label: "修改密码", icon: KeyRound },
+  { id: "modelConfig", label: "模型配置", icon: SlidersHorizontal },
+  { id: "usage", label: "用量统计", icon: BarChart3 },
+] as const;
+type Panel = (typeof tabs)[number]["id"];
 
-type AccountModalProps = {
-  isOpen: boolean;
-  onClose: () => void;
-  panel?: AccountPanelTab;
-  showWorkspaceSettings?: boolean;
-  /** 独立模式：只展示当前 panel 的专属弹窗，不显示左侧设置导航栏 */
-  standalone?: boolean;
-};
+export function AccountModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} isCentered scrollBehavior="inside" size="4xl">
+      <ModalOverlay />
+      <ModalContent mx={3} overflow="hidden" maxW="776px" maxH="90dvh" h={{ base: "538px", md: "464px" }} bg="transparent">
+        <Settings onClose={onClose} />
+      </ModalContent>
+    </Modal>
+  );
+}
 
-const panelFadeIn = keyframes`
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-`;
-
-const PANEL_TITLES: Record<AccountPanelTab, string> = {
-  account: "个人资料",
-  password: "修改密码",
-  modelConfig: "模型配置",
-  usage: "用量统计",
-  logout: "退出登录",
-};
-
-export function AccountModal({
-  isOpen,
-  onClose,
-  panel: initialPanel = "account",
-  showWorkspaceSettings = false,
-  standalone = true,
-}: AccountModalProps) {
-  const toast = useToast();
+function Settings({ onClose }: { onClose: () => void }) {
   const { user, logout, loadUser } = useAuth();
-  const [panel, setPanel] = useState<AccountPanelTab>("account");
-
-  useEffect(() => {
-    if (isOpen) {
-      setPanel(initialPanel);
-    }
-  }, [initialPanel, isOpen]);
-
-  const settingsTabs = [
-    { id: "account", label: "账号", icon: User },
-    { id: "password", label: "安全与密码", icon: KeyRound },
-    { id: "modelConfig", label: "模型配置", icon: SlidersHorizontal },
-    { id: "usage", label: "用量统计", icon: BarChart3 },
-  ] as const;
-
-  const showSettingsNav = showWorkspaceSettings && !standalone && panel !== "logout";
-
-  const handleLogoutConfirm = () => {
-    onClose();
-    logout();
-  };
-
-  const handlePasswordSuccess = () => {
-    toast({ title: "密码已修改", status: "success", duration: 2000 });
-    if (standalone) onClose();
-  };
-
-  const modalMaxWidth = showSettingsNav
-    ? "940px"
-    : panel === "logout"
-      ? "400px"
-      : panel === "password"
-        ? "460px"
-        : panel === "modelConfig" || panel === "usage"
-          ? "900px"
-          : "600px";
+  const [panel, setPanel] = useState<Panel>("account");
+  const confirm = useDisclosure();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const toast = useToast();
 
   return (
-    <AppDialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title={panel === "logout" ? PANEL_TITLES.logout : undefined}
-      maxW={modalMaxWidth}
-      bodyPadding={showSettingsNav ? 0 : "24px"}
-    >
-      <Flex direction={{ base: "column", md: "row" }} minH={showSettingsNav ? "540px" : undefined}>
-        {showSettingsNav && (
-          <Flex
-            as="nav"
-            aria-label="设置"
-            direction={{ base: "row", md: "column" }}
-            gap={1}
-            p={3}
-            pt={{ base: 12, md: 5 }}
-            minW={{ md: "188px" }}
-            flexShrink={0}
-            overflowX="auto"
-            bg="surface.sidebar"
-            borderRight={{ md: "1px solid" }}
-            borderBottom={{ base: "1px solid", md: "none" }}
-            borderColor="stroke.light"
-          >
-            <Text
-              display={{ base: "none", md: "block" }}
-              fontSize="15px"
-              fontWeight="600"
-              color="ink.primary"
-              px={2.5}
-              pb={2.5}
-            >
-              设置
-            </Text>
-            {settingsTabs.map(({ id, label, icon: Icon }) => {
-              const active = panel === id;
-              return (
-                <Button
-                  key={id}
-                  size="sm"
-                  variant="ghost"
-                  justifyContent="flex-start"
-                  leftIcon={<Icon size={15} />}
-                  borderRadius="10px"
-                  px={2.5}
-                  py={2}
-                  fontWeight={active ? "600" : "400"}
-                  color={active ? "ink.primary" : "ink.secondary"}
-                  bg={active ? "surface.active" : "transparent"}
-                  _hover={{ bg: active ? "surface.active" : "surface.hover" }}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setPanel(id)}
-                >
-                  {label}
-                </Button>
-              );
-            })}
-          </Flex>
-        )}
-
-        <Box flex={1} minW={0} bg="surface.canvas">
-          {panel === "usage" ? (
-            <Box p={showSettingsNav ? 6 : 0} pt={showSettingsNav ? 10 : 0}>
-              <ModelUsageWorkspace />
-            </Box>
-          ) : (
-            <Box
-              p={showSettingsNav ? 6 : 0}
-              pt={showSettingsNav ? 8 : 0}
-              display="flex"
-              flexDirection="column"
-              h="100%"
-            >
-              <Flex
-                direction="column"
-                flex="1"
-                w="100%"
-                key={panel}
-                animation={`${panelFadeIn} 180ms ease-out`}
-              >
-                {panel === "account" && (
-                  <AccountInfoPanel
-                    user={user}
-                    onSaved={async () => {
-                      await loadUser();
-                    }}
-                  />
-                )}
-                {panel === "password" && <AccountPasswordPanel onSuccess={handlePasswordSuccess} />}
-                {panel === "modelConfig" && <AccountModelConfigPanel />}
-                {panel === "logout" && <AccountLogoutConfirm onConfirm={handleLogoutConfirm} onCancel={onClose} />}
-              </Flex>
-            </Box>
-          )}
+    <div className={styles.window}>
+      <div className={styles.rail}>
+        <ModalHeader fontSize="20px" px={2} pt={0} pb={5}>设置</ModalHeader>
+        <nav aria-label="设置">
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button type="button" key={id} aria-current={panel === id ? "page" : undefined}
+              onClick={() => setPanel(id)}>
+              <Icon size={20} strokeWidth={1.75} />
+              {label}
+            </button>
+          ))}
+        </nav>
+        <button type="button" className={styles.logout} onClick={confirm.onOpen}>
+          <LogOut size={19} />退出登录
+        </button>
+      </div>
+      <ModalCloseButton aria-label="关闭设置" />
+      <section className={styles.detail} aria-label={tabs.find(tab => tab.id === panel)?.label}>
+        {/* Keep unsaved profile edits while switching sections. Password fields unmount on leave. */}
+        <Box hidden={panel !== "account"}>
+          <AccountInfoPanel user={user} onSaved={async () => { await loadUser(); }} />
         </Box>
-      </Flex>
-    </AppDialog>
+        {panel === "password" && <AccountPasswordPanel onSuccess={() => toast({ title: "密码已修改", status: "success" })} />}
+        {panel === "modelConfig" && <AccountModelConfigPanel />}
+        {panel === "usage" && <ModelUsageWorkspace />}
+      </section>
+      <AlertDialog isOpen={confirm.isOpen} onClose={confirm.onClose} leastDestructiveRef={cancelRef} isCentered>
+        <AlertDialogOverlay />
+        <AlertDialogContent mx={4} maxW="360px" textAlign="center" p={1}>
+          <Box mx="auto" mt={5} p={3} borderRadius="full" bg="red.50" color="red.600"><LogOut size={29}/></Box>
+          <AlertDialogHeader pb={1}>退出登录？</AlertDialogHeader>
+          <AlertDialogBody color="ink.secondary" fontSize="15px" overflowWrap="anywhere">退出后需要重新登录，未保存的更改会丢失。</AlertDialogBody>
+          <AlertDialogFooter gap={3} sx={{ "& button": { flex: 1, borderRadius: "full" } }}>
+            <Button ref={cancelRef} bg="surface.rail" onClick={confirm.onClose}>取消</Button>
+            <Button variant="danger" onClick={() => { confirm.onClose(); onClose(); logout(); }}>退出登录</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }

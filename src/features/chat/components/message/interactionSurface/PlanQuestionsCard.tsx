@@ -1,5 +1,5 @@
 import { Input, Box, Button, Flex, Text } from "@chakra-ui/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { InteractionContext, PendingInteraction } from "./types";
 
 type PlanQuestionsInteraction = Extract<
@@ -31,7 +31,7 @@ const buildAnswers = (
     return acc;
   }, {});
 
-const PlanQuestionsCard = ({
+const QuestionForm = ({
   pending,
   interaction,
 }: {
@@ -41,10 +41,6 @@ const PlanQuestionsCard = ({
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [currentStep, setCurrentStep] = useState(0);
 
-  useEffect(() => {
-    setSelections({});
-    setCurrentStep(0);
-  }, [pending.requestId]);
 
   const missingAnswer = useMemo(
     () => hasMissingAnswer(pending, selections),
@@ -224,4 +220,6 @@ const PlanQuestionsCard = ({
   );
 };
 
-export default PlanQuestionsCard;
+export default function PlanQuestionsCard(props: Parameters<typeof QuestionForm>[0]) {
+  return <QuestionForm key={props.pending.requestId} {...props} />;
+}

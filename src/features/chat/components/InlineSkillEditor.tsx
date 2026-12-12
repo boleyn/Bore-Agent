@@ -13,7 +13,7 @@ type InlineSkillEditorProps = {
   onBlur?: () => void;
   onPaste?: (event: React.ClipboardEvent<HTMLDivElement>) => void;
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
-  editorRef?: React.RefObject<HTMLDivElement>;
+  editorRef?: React.RefObject<HTMLDivElement | null>;
 };
 
 const SKILL_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="display:inline-block;vertical-align:-2px;margin-right:3px;flex-shrink:0;"><path fill-rule="evenodd" clip-rule="evenodd" d="M7.643 1.497a2.53 2.53 0 0 1 2.69.083l1.746 1.177a2.53 2.53 0 0 1 1.113 2.094v5.317c0 .896-.475 1.725-1.247 2.178l-3.68 2.16a2.52 2.52 0 0 1-2.69-.085l-1.654-1.115a2.53 2.53 0 0 1-1.113-2.094v-5.43c0-.894.475-1.723 1.246-2.176zm-.101 9.689q-.058.032-.117.057v2.49q.16-.048.309-.133l3.68-2.16c.45-.265.728-.749.728-1.272V8.48zm-3.683.026c0 .49.243.95.65 1.224l1.654 1.115q.101.068.212.117v-2.463q-.055-.026-.105-.06L3.859 9.514zm3.683-3.81q-.056.032-.117.057v2.577l4.58-2.692a.5.5 0 0 1 .137-.054V4.85q-.001-.075-.01-.148zM3.86 5.782v2.463L6.375 9.95V7.42q-.053-.027-.104-.06l-2.41-1.627zm5.888-3.33a1.48 1.48 0 0 0-1.573-.05l-3.588 2.11a1.5 1.5 0 0 0-.305.237l2.578 1.743c.045.03.104.032.151.004l4.65-2.734a1.5 1.5 0 0 0-.168-.135z"/></svg>`;
@@ -183,7 +183,7 @@ export default function InlineSkillEditor({
           top="2px"
           left="0"
           color="#707070"
-          fontSize="15px"
+          fontSize="16px"
           lineHeight="1.5"
           userSelect="none"
         >
@@ -198,7 +198,7 @@ export default function InlineSkillEditor({
         aria-multiline="true"
         outline="none"
         color="myGray.700"
-        fontSize="15px"
+        fontSize="16px"
         fontWeight={400}
         lineHeight="1.55"
         minH={`${minHeight}px`}

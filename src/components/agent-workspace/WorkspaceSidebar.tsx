@@ -11,17 +11,17 @@ import {
   type IconButtonProps,
 } from "@chakra-ui/react";
 
-export const SIDEBAR_DEFAULT_WIDTH = 260;
+export const SIDEBAR_DEFAULT_WIDTH = 264;
 export const SIDEBAR_MIN_WIDTH = 220;
 export const SIDEBAR_MAX_WIDTH = 420;
-export const SIDEBAR_ICON_SIZE = 16;
+export const SIDEBAR_ICON_SIZE = 19;
 
 export const sidebarHeaderIconButtonProps: Partial<IconButtonProps> = {
   size: "sm",
   variant: "ghost",
-  boxSize: "28px",
-  minW: "28px",
-  borderRadius: "8px",
+  boxSize: "34px",
+  minW: "34px",
+  borderRadius: "10px",
   color: "ink.secondary",
   _hover: { bg: "surface.hover", color: "ink.primary" },
   _active: { bg: "surface.active" },
@@ -38,12 +38,12 @@ export const sidebarActionButtonProps: Partial<ButtonProps> = {
   size: "sm",
   variant: "ghost",
   w: "full",
-  h: "34px",
+  h: "40px",
   px: 2.5,
   borderRadius: "8px",
   justifyContent: "flex-start",
   fontWeight: "400",
-  fontSize: "13.5px",
+  fontSize: "15px",
   color: "ink.primary",
   iconSpacing: "8px",
   _hover: { bg: "surface.hover" },
@@ -60,12 +60,12 @@ export const sidebarNavItemProps: Partial<ButtonProps> = {
   size: "sm",
   variant: "ghost",
   w: "full",
-  h: "34px",
+  h: "40px",
   px: 2.5,
   borderRadius: "8px",
   justifyContent: "flex-start",
   fontWeight: "400",
-  fontSize: "13.5px",
+  fontSize: "15px",
   color: "ink.primary",
   iconSpacing: "8px",
   _hover: { bg: "surface.hover" },
@@ -92,17 +92,17 @@ export function SidebarSectionHeader({
   mb = 0.5,
 }: SidebarSectionHeaderProps) {
   return (
-    <Flex align="center" justify="space-between" minH="28px" mt={mt} mb={mb} px={onToggle ? 0.5 : 2.5}>
+    <Flex align="center" justify="space-between" minH="34px" mt={mt} mb={mb} px={onToggle ? 0.5 : 2.5}>
       {onToggle ? (
         <Button
           id={id}
           variant="ghost"
           size="xs"
-          h="28px"
+          h="34px"
           px={2}
           flex="1"
           justifyContent="flex-start"
-          fontSize="12px"
+          fontSize="13px"
           fontWeight="500"
           color="ink.muted"
           borderRadius="6px"
@@ -115,7 +115,7 @@ export function SidebarSectionHeader({
       ) : (
         <Box
           id={id}
-          fontSize="12px"
+          fontSize="13px"
           fontWeight="500"
           color="ink.muted"
           lineHeight="1.3"
@@ -177,7 +177,7 @@ export default function WorkspaceSidebar({
     >
       {/* 统一顶部标题栏 */}
       <Flex
-        h="52px"
+        h="64px"
         px={3}
         align="center"
         justify="space-between"
@@ -188,7 +188,7 @@ export default function WorkspaceSidebar({
           align="center"
           minW={0}
           flex="1"
-          fontSize="15.5px"
+          fontSize="19px"
           fontWeight="600"
           lineHeight="1.3"
           color="ink.primary"
@@ -204,19 +204,19 @@ export default function WorkspaceSidebar({
       </Flex>
 
       {search && (
-        <Box px={2} pb={2} flexShrink={0}>
+        <Box px={3} pb={3} flexShrink={0}>
           {search}
         </Box>
       )}
 
       {primaryAction && (
-        <Box px={2} pb={2} flexShrink={0}>
+        <Box px={3} pb={3} flexShrink={0}>
           {primaryAction}
         </Box>
       )}
 
       {topContent && (
-        <Box px={2} pb={2} flexShrink={0}>
+        <Box px={3} pb={3} flexShrink={0}>
           {topContent}
         </Box>
       )}
@@ -226,7 +226,7 @@ export default function WorkspaceSidebar({
         flex="1"
         minH={0}
         overflowY="auto"
-        px={2}
+        px={3}
         pb={4}
         {...bodyProps}
       >

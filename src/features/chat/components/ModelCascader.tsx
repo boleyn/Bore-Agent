@@ -16,7 +16,7 @@ import {
 import { Atom, Check, ChevronRight } from "lucide-react";
 import MyTooltip from "@/components/ui/MyTooltip";
 import { useTranslation } from "next-i18next";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
   getReasoningEffortLabel,
@@ -69,7 +69,7 @@ const ModelCascader = ({
   onChangeReasoningEffort?: (effort: ReasoningEffortLevel) => void;
 }) => {
   const { t } = useTranslation();
-  const { isOpen, onOpen, onClose } = useDisclosure();
+  const { isOpen, onOpen, onClose: closePopover } = useDisclosure();
   const [effortSubmenuOpen, setEffortSubmenuOpen] = useState(false);
 
   const selectedModelOption = useMemo(
@@ -87,9 +87,10 @@ const ModelCascader = ({
     ].filter((group) => group.options.length > 0);
   }, [modelGroups, modelOptions]);
 
-  useEffect(() => {
-    if (!isOpen) setEffortSubmenuOpen(false);
-  }, [isOpen]);
+  const onClose = () => {
+    setEffortSubmenuOpen(false);
+    closePopover();
+  };
 
   const selectedModelIcon = resolveModelIcon(selectedModelOption);
   const selectedModelLabel = selectedModelOption?.label || "auto";
@@ -101,7 +102,7 @@ const ModelCascader = ({
       <PopoverTrigger>
         <Box>
           <MyTooltip
-            fontSize="12px"
+            fontSize="13px"
             label={`当前模型: ${selectedModelLabel}`}
             openDelay={180}
           >
@@ -110,7 +111,7 @@ const ModelCascader = ({
                 size="sm"
                 variant="ghost"
                 fontWeight="500"
-                fontSize="13px"
+                fontSize="14px"
                 h="30px"
                 px={2}
                 borderRadius="full"
@@ -169,7 +170,7 @@ const ModelCascader = ({
         <PopoverBody p={1.5} overflow="visible">
           {modelOptions.length === 0 ? (
             <Box px={2.5} py={2}>
-              <Text color="gray.500" fontSize="13px">
+              <Text color="gray.500" fontSize="14px">
                 {loading
                   ? t("chat:model_loading", { defaultValue: "加载模型中..." })
                   : t("chat:model_empty", { defaultValue: "暂无可用模型" })}
@@ -222,7 +223,7 @@ const ModelCascader = ({
                             w="16px"
                           />
                           <Text
-                            fontSize="13.5px"
+                            fontSize="15px"
                             fontWeight={isSelected ? "500" : "400"}
                             color="#18181b"
                             whiteSpace="nowrap"
@@ -264,12 +265,12 @@ const ModelCascader = ({
                     <Box color="#18181b" flexShrink={0}>
                       <Atom size={15} strokeWidth={1.8} />
                     </Box>
-                    <Text fontSize="13.5px" fontWeight="400" color="#18181b" whiteSpace="nowrap">
+                    <Text fontSize="15px" fontWeight="400" color="#18181b" whiteSpace="nowrap">
                       推理强度
                     </Text>
                   </HStack>
                   <HStack spacing={1} color="#9ca3af">
-                    <Text fontSize="13px">{currentEffortLabel}</Text>
+                    <Text fontSize="14px">{currentEffortLabel}</Text>
                     <ChevronRight size={14} />
                   </HStack>
                 </Flex>
@@ -308,7 +309,7 @@ const ModelCascader = ({
                             }}
                           >
                             <Text
-                              fontSize="13.5px"
+                              fontSize="15px"
                               fontWeight={active ? "500" : "400"}
                               color="#18181b"
                             >

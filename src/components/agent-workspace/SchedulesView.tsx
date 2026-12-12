@@ -159,9 +159,11 @@ export default function SchedulesView({
     }
   }, []);
   useEffect(() => {
-    void reload();
+    const frame = requestAnimationFrame(() => {
+      void reload();
+    });
     const timer = setInterval(() => void reload(), 10000);
-    return () => clearInterval(timer);
+    return () => { cancelAnimationFrame(frame); clearInterval(timer); };
   }, [reload]);
   function edit(task?: Schedule) {
     const chat = task || chats.find((c) => c.id === currentChatId) || chats[0];
@@ -333,7 +335,7 @@ export default function SchedulesView({
           searchOpen ? (
             <InputGroup size="sm">
               <InputLeftElement pointerEvents="none" color="ink.muted">
-                <Search size={14} aria-hidden="true" />
+                <Search size={16} aria-hidden="true" />
               </InputLeftElement>
               <Input
                 ref={searchRef}
@@ -342,7 +344,7 @@ export default function SchedulesView({
                 placeholder="搜索任务..."
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                fontSize="13px"
+                fontSize="14px"
                 borderRadius="8px"
               />
             </InputGroup>
@@ -480,13 +482,13 @@ export default function SchedulesView({
                             zIndex="dropdown"
                           >
                             <MenuItem
-                              icon={<ExternalLink size={15} />}
+                              icon={<ExternalLink size={17} />}
                               onClick={() => onOpen(task.token, task.chatId)}
                             >
                               打开会话
                             </MenuItem>
                             <MenuItem
-                              icon={<Pencil size={15} />}
+                              icon={<Pencil size={17} />}
                               isDisabled={busy || task.state === "running"}
                               onClick={() => edit(task)}
                             >
@@ -497,9 +499,9 @@ export default function SchedulesView({
                               <MenuItem
                                 icon={
                                   task.state === "active" ? (
-                                    <Pause size={15} />
+                                    <Pause size={17} />
                                   ) : (
-                                    <Play size={15} />
+                                    <Play size={17} />
                                   )
                                 }
                                 isDisabled={busy}
@@ -520,7 +522,7 @@ export default function SchedulesView({
                             )}
                             <MenuDivider />
                             <MenuItem
-                              icon={<Trash2 size={15} />}
+                              icon={<Trash2 size={17} />}
                               color="red.700"
                               isDisabled={busy || task.state === "running"}
                               onClick={() => {
@@ -570,7 +572,7 @@ export default function SchedulesView({
                 variant="ghost"
                 size="sm"
                 aria-label="返回任务列表"
-                icon={<ArrowLeft size={17} />}
+                icon={<ArrowLeft size={19} />}
                 onClick={() => setSelectedId(null)}
               />
               {hideDesktopList && (
@@ -579,7 +581,7 @@ export default function SchedulesView({
                   variant="ghost"
                   size="sm"
                   aria-label="展开任务列表"
-                  icon={<PanelLeftOpen size={17} />}
+                  icon={<PanelLeftOpen size={19} />}
                   onClick={() => setSidebarCollapsed(false)}
                 />
               )}
@@ -599,7 +601,7 @@ export default function SchedulesView({
                     variant="ghost"
                     size="sm"
                     aria-label="任务摘要"
-                    icon={<SlidersHorizontal size={17} />}
+                    icon={<SlidersHorizontal size={19} />}
                     _expanded={{ bg: "surface.active" }}
                   />
                 </PopoverTrigger>
@@ -634,7 +636,7 @@ export default function SchedulesView({
                         aria-label={`编辑调度：${selected.title}`}
                       >
                         <Box flexShrink={0} aria-hidden="true">
-                          <Clock size={16} />
+                          <Clock size={18} />
                         </Box>
                         <Text noOfLines={1} flex="1" fontSize="sm">
                           {selected.title}

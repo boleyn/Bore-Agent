@@ -68,7 +68,7 @@ function MyLink(e: any) {
 
 const Guide = ({ text }: { text: string }) => {
   // 拆分为：开头普通文字 + 后续可点击项（以 [xxx] 形式）
-  const { headerText, listText } = useMemo(() => {
+  const { headerText, listText } = (() => {
     const lines = text.split('\n');
     const firstListIdx = lines.findIndex((l) => /\[[^\]]+\]/.test(l));
     if (firstListIdx === -1) {
@@ -78,7 +78,7 @@ const Guide = ({ text }: { text: string }) => {
       headerText: lines.slice(0, firstListIdx).join('\n'),
       listText: lines.slice(firstListIdx).join('\n')
     };
-  }, [text]);
+  })();
 
   const formattedList = useMemo(
     () => listText.replace(/\[(.*?)\]($|\n)/g, '[$1]()').replace(/\\n/g, '\n&nbsp;'),
@@ -94,7 +94,7 @@ const Guide = ({ text }: { text: string }) => {
           className={`markdown ${styles.markdown}`}
           remarkPlugins={[RemarkGfm, RemarkMath, RemarkBreaks]}
           rehypePlugins={[RehypeKatex]}
-          components={{ p: 'div', img: Image }}
+          components={{ p: 'div', img: ({ src, alt, title }) => <Image src={typeof src === "string" ? src : undefined} alt={alt} title={title} /> }}
         >
           {formattedHeader}
         </ReactMarkdown>
@@ -106,7 +106,7 @@ const Guide = ({ text }: { text: string }) => {
             className={`markdown ${styles.markdown}`}
             remarkPlugins={[RemarkGfm, RemarkMath, RemarkBreaks]}
             rehypePlugins={[RehypeKatex]}
-            components={{ a: MyLink, p: 'div', img: Image }}
+            components={{ a: MyLink, p: 'div', img: ({ src, alt, title }) => <Image src={typeof src === "string" ? src : undefined} alt={alt} title={title} /> }}
           >
             {formattedList}
           </ReactMarkdown>

@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { Box, Button, Flex, Heading, Input, Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalCloseButton, Select, Switch, Textarea, Text } from "@chakra-ui/react";
 import { DateTime } from "luxon";
 import { useEffect, useRef, useState } from "react";
@@ -37,10 +38,13 @@ export default function SiteSchedules({ siteId, siteName }: { siteId: string; si
   }
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
+  if (useInputsChanged(siteId, attempt)) {
     setError("");
     setTasks(undefined);
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+
     async function load() {
       try {
         const response = await fetch("/api/schedules?" + new URLSearchParams({ siteId }), {

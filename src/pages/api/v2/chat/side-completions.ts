@@ -1,12 +1,12 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { getAgentRuntimeConfig } from "@/agent/app/config";
-import { createAgentModelClient, type AgentModelConnection } from "@/agent/app/modelClient";
+import { createAgentModelClient } from "@/agent/app/modelClient";
 import {
   getConfiguredContextWindow,
   resolveModelConnection,
+  userModelConnection,
 } from "@/agent/gateway/modelConnection";
-import { getChatModelCatalog, getChatModelProfile } from "@server/aiProxy/catalogStore";
 import { requireAuth } from "@server/auth/session";
 import { getUserModelConfigsFromUser } from "@server/auth/userModelConfig";
 import { bindAgentAbortToConnection } from "@server/chat/completions/agentConnectionLifecycle";
@@ -160,82 +160,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ? req.body.model.trim()
       : getAgentRuntimeConfig().toolCallModel;
   const channel = typeof req.body?.channel === "string" ? req.body.channel.trim() : "";
-  const customModel =
-    channel === "user" || !channel
-      ? getUserModelConfigsFromUser(auth.user).find((entry) => entry.id === selectedModel)
-      : undefined;
-
-  let modelConnection: AgentModelConnection | undefined;
-  if (channel === "user" && !customModel) {
-    res.status(400).json({ error: "所选的用户模型不存在，请重新选择。" });
+  let modelConnection;
+  try {
+    modelConnection = userModelConnection(selectedModel, channel, getUserModelConfigsFromUser(auth.user));
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "模型连接配置无效" });
     return;
-  }
-  if (customModel) {
-    const protocol = (customModel.protocol || "openai").toLowerCase();
-    if (protocol !== "openai" && protocol !== "anthropic" && protocol !== "google") {
-      res.status(400).json({ error: "模型配置使用了不支持的协议。" });
-      return;
-    }
-    try {
-      const endpoint = new URL(customModel.baseUrl || "");
-      if (
-        !["http:", "https:"].includes(endpoint.protocol) ||
-        endpoint.username ||
-        endpoint.password ||
-        endpoint.search ||
-        endpoint.hash ||
-        !customModel.key
-      ) {
-        throw new Error("Invalid model connection");
-      }
-      modelConnection = {
-        protocol,
-        baseURL: endpoint.href.replace(/\/$/, ""),
-        apiKey: customModel.key,
-        maxContext: customModel.maxContext,
-        maxTemperature: customModel.maxTemperature,
-        reasoning: customModel.reasoning,
-        vision: customModel.vision,
-      };
-    } catch {
-      res.status(400).json({ error: "请在模型配置中填写有效的 Base URL 和 API Key。" });
-      return;
-    }
-  } else {
-    await getChatModelCatalog().catch(() => undefined);
-    const systemProfile = getChatModelProfile(selectedModel) as
-      | {
-          protocol?: string;
-          baseUrl?: string;
-          key?: string;
-          maxContext?: number;
-          maxTemperature?: number;
-          reasoning?: boolean;
-          vision?: boolean;
-        }
-      | undefined;
-    if (systemProfile?.baseUrl) {
-      const protocolRaw = (systemProfile.protocol || "openai").toLowerCase();
-      const protocol =
-        protocolRaw === "anthropic" || protocolRaw === "google" ? protocolRaw : "openai";
-      const apiKey = systemProfile.key || getAgentRuntimeConfig().apiKey || "";
-      try {
-        const endpoint = new URL(systemProfile.baseUrl);
-        if (["http:", "https:"].includes(endpoint.protocol) && apiKey) {
-          modelConnection = {
-            protocol,
-            baseURL: endpoint.href.replace(/\/$/, ""),
-            apiKey,
-            maxContext: systemProfile.maxContext,
-            maxTemperature: systemProfile.maxTemperature,
-            reasoning: systemProfile.reasoning,
-            vision: systemProfile.vision,
-          };
-        }
-      } catch {
-        // fall back to resolveModelConnection
-      }
-    }
   }
 
   const resolvedConnection = await resolveModelConnection(selectedModel, modelConnection).catch(

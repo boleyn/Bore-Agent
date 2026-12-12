@@ -41,7 +41,7 @@ class MarkdownErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <Box whiteSpace="pre-wrap" wordBreak="break-word" fontSize="15px" lineHeight="1.75">
+        <Box whiteSpace="pre-wrap" wordBreak="break-word" fontSize="16px" lineHeight="1.75">
           {this.props.fallbackText}
         </Box>
       );
@@ -80,7 +80,7 @@ function WorkspaceArtifactImage({ token, path, version, alt }: WorkspaceImage & 
   if (failed) return <span>{alt}（图片加载失败，可打开附件查看）</span>;
   return (
     <Box as="span" display="block" maxW="100%" w="256px" aspectRatio={src ? undefined : 1}>
-      {src && <img src={src} alt={alt} style={{ display: "block", maxWidth: "100%", height: "auto" }}
+      {src && <Box as="img" src={src} alt={alt} style={{ display: "block", maxWidth: "100%", height: "auto" }}
         onError={() => setFailed(true)} />}
     </Box>
   );
@@ -114,7 +114,15 @@ const StreamdownMarkdown: React.FC<StreamdownMarkdownProps> = ({
     () => (tree: Root) => {
       visit(tree, "element", (node) => {
         if (!node.properties) return;
-        const { src, alt } = node.properties;
+        const { src, alt, href } = node.properties;
+        // A reply artifact opens in the authenticated preview, never as a browser URL.
+        if (node.tagName === "a" && typeof href === "string" && onOpenWorkspaceFile &&
+            !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(href) && !href.includes("\\") &&
+            resolveWorkspaceFile?.(href)) {
+          node.tagName = "workspace-artifact-link";
+          node.properties = { artifactSource: href };
+          return;
+        }
         if (node.tagName !== "img" || typeof src !== "string" || !resolveWorkspaceImage?.(src)) return;
         // Route known reply artifacts through the authenticated renderer before URL hardening.
         node.tagName = "workspace-artifact-image";
@@ -122,9 +130,19 @@ const StreamdownMarkdown: React.FC<StreamdownMarkdownProps> = ({
       });
     },
     defaultRehypePlugins?.harden,
-  ].filter((p): p is NonNullable<typeof p> => Boolean(p)) : undefined, [resolveWorkspaceFile, resolveWorkspaceImage]);
+  ].filter((p): p is NonNullable<typeof p> => Boolean(p)) : undefined, [onOpenWorkspaceFile, resolveWorkspaceFile, resolveWorkspaceImage]);
   const components = useMemo(
     () => ({
+      "workspace-artifact-link": ({ artifactSource, children }: Record<string, unknown>) => {
+        const path = typeof artifactSource === "string" ? resolveWorkspaceFile?.(artifactSource) : undefined;
+        if (!path || !onOpenWorkspaceFile) return <>{children as React.ReactNode}</>;
+        return (
+          <button type="button" className="text-blue-600 underline underline-offset-2 hover:text-blue-700"
+            onClick={() => onOpenWorkspaceFile(path)}>
+            {children as React.ReactNode}
+          </button>
+        );
+      },
       "workspace-artifact-image": ({ artifactSource, alt }: Record<string, unknown>) => {
         const image = typeof artifactSource === "string" ? resolveWorkspaceImage?.(artifactSource) : undefined;
         return image
@@ -159,7 +177,7 @@ const StreamdownMarkdown: React.FC<StreamdownMarkdownProps> = ({
         );
       },
     }),
-    [onOpenWorkspaceFile, resolveWorkspaceImage],
+    [onOpenWorkspaceFile, resolveWorkspaceFile, resolveWorkspaceImage],
   );
 
   return (
@@ -167,7 +185,7 @@ const StreamdownMarkdown: React.FC<StreamdownMarkdownProps> = ({
       w="100%"
       minW={0}
       color="#0d0d0d"
-      fontSize="15px"
+      fontSize="16px"
       lineHeight="1.75"
       sx={{
         "& > *": {

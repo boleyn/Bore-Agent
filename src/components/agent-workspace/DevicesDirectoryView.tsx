@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Box,
   Button,
@@ -46,7 +46,6 @@ import { AppDialog } from "../ui";
 import BoreLoading from "../ui/BoreLoading";
 import WorkspaceSidebar, {
   SIDEBAR_ICON_SIZE,
-  SidebarActionButton,
   SidebarHeaderIconButton,
   SidebarSectionHeader,
   sidebarNavItemProps,
@@ -163,7 +162,6 @@ function createEmptyForm(kind: InfraResourceKind): ResourceFormState {
 
 export default function DevicesDirectoryView() {
   const toast = useToast();
-  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [category, setCategory] = useState<ResourceCategory>("all");
@@ -258,11 +256,13 @@ export default function DevicesDirectoryView() {
   );
 
   useEffect(() => {
-    refreshAll(false);
+    const frame = requestAnimationFrame(() => {
+      refreshAll(false);
+    });
     const timer = window.setInterval(() => {
       void loadDevices(true);
     }, 5000);
-    return () => window.clearInterval(timer);
+    return () => { cancelAnimationFrame(frame); window.clearInterval(timer); };
   }, [refreshAll, loadDevices]);
 
   const cloudMeta = getCloudHostStatusMeta(cloudHost?.status);
@@ -635,22 +635,22 @@ export default function DevicesDirectoryView() {
 
   const renderAddMenuItems = () => (
     <MenuList>
-      <MenuItem icon={<Laptop size={15} />} onClick={() => void handlePairLocalBridge()}>
+      <MenuItem icon={<Laptop size={17} />} onClick={() => void handlePairLocalBridge()}>
         连接此电脑
       </MenuItem>
-      <MenuItem icon={<Link2 size={15} />} onClick={() => void inviteOtherDevice()}>
+      <MenuItem icon={<Link2 size={17} />} onClick={() => void inviteOtherDevice()}>
         添加其他电脑（授权链接）
       </MenuItem>
-      <MenuItem icon={<Server size={15} />} onClick={() => setResourceForm(createEmptyForm("ssh"))}>
+      <MenuItem icon={<Server size={17} />} onClick={() => setResourceForm(createEmptyForm("ssh"))}>
         添加服务器 (SSH)
       </MenuItem>
       <MenuItem
-        icon={<Database size={15} />}
+        icon={<Database size={17} />}
         onClick={() => setResourceForm(createEmptyForm("database"))}
       >
         添加数据库
       </MenuItem>
-      <MenuItem icon={<Download size={15} />} onClick={downloadClient}>
+      <MenuItem icon={<Download size={17} />} onClick={downloadClient}>
         下载伯仁连接器
       </MenuItem>
     </MenuList>
@@ -674,7 +674,7 @@ export default function DevicesDirectoryView() {
             borderRadius="8px"
             color="ink.secondary"
             isLoading={loadingCloud}
-            icon={<RefreshCw size={15} />}
+            icon={<RefreshCw size={17} />}
             onClick={() => void loadCloudHost(false)}
           />
         </Tooltip>
@@ -693,11 +693,11 @@ export default function DevicesDirectoryView() {
             borderRadius="8px"
             color="ink.secondary"
             _hover={{ bg: "blackAlpha.100", color: "ink.primary" }}
-            icon={<MoreHorizontal size={16} />}
+            icon={<MoreHorizontal size={18} />}
           />
           <MenuList minW="132px" py={1}>
             <MenuItem
-              icon={<Pencil size={14} />}
+              icon={<Pencil size={16} />}
               fontSize="sm"
               onClick={() => {
                 setRemarkTarget(device);
@@ -707,7 +707,7 @@ export default function DevicesDirectoryView() {
               修改备注
             </MenuItem>
             <MenuItem
-              icon={<Trash2 size={14} />}
+              icon={<Trash2 size={16} />}
               fontSize="sm"
               color="red.500"
               onClick={() => {
@@ -734,7 +734,7 @@ export default function DevicesDirectoryView() {
               borderRadius="8px"
               color="ink.secondary"
               isLoading={testingId === item.resourceId}
-              icon={<PlugZap size={15} />}
+              icon={<PlugZap size={17} />}
               onClick={() => void testResource(item)}
             />
           </Tooltip>
@@ -747,25 +747,25 @@ export default function DevicesDirectoryView() {
               borderRadius="8px"
               color="ink.secondary"
               _hover={{ bg: "blackAlpha.100", color: "ink.primary" }}
-              icon={<MoreHorizontal size={16} />}
+              icon={<MoreHorizontal size={18} />}
             />
             <MenuList minW="132px" py={1}>
               <MenuItem
-                icon={<PlugZap size={14} />}
+                icon={<PlugZap size={16} />}
                 fontSize="sm"
                 onClick={() => void testResource(item)}
               >
                 测试连接
               </MenuItem>
               <MenuItem
-                icon={<Pencil size={14} />}
+                icon={<Pencil size={16} />}
                 fontSize="sm"
                 onClick={() => openEditResource(item)}
               >
                 编辑配置
               </MenuItem>
               <MenuItem
-                icon={<Trash2 size={14} />}
+                icon={<Trash2 size={16} />}
                 fontSize="sm"
                 color="red.500"
                 onClick={() => setDeleteResourceTarget(item)}
@@ -816,19 +816,13 @@ export default function DevicesDirectoryView() {
       {sidebarOpen && (
         <WorkspaceSidebar
           title="我的设备"
+          display={{ base: "none", lg: "flex" }}
           headerActions={
             <>
-              <Tooltip label="搜索" placement="bottom">
-                <SidebarHeaderIconButton
-                  aria-label="搜索"
-                  icon={<Search size={15} />}
-                  onClick={() => searchInputRef.current?.focus()}
-                />
-              </Tooltip>
               <Tooltip label="刷新" placement="bottom">
                 <SidebarHeaderIconButton
                   aria-label="刷新"
-                  icon={<RefreshCw size={15} />}
+                  icon={<RefreshCw size={17} />}
                   onClick={() => refreshAll(false)}
                   isLoading={loadingDevices || loadingCloud || loadingResources}
                 />
@@ -836,26 +830,14 @@ export default function DevicesDirectoryView() {
               <Tooltip label="收起侧边栏" placement="bottom">
                 <SidebarHeaderIconButton
                   aria-label="收起侧边栏"
-                  icon={<PanelLeftClose size={15} />}
+                  icon={<PanelLeftClose size={17} />}
                   onClick={() => setSidebarOpen(false)}
                 />
               </Tooltip>
             </>
           }
-          primaryAction={
-            <Menu placement="bottom-start">
-              <MenuButton
-                as={SidebarActionButton}
-                leftIcon={<Plus size={SIDEBAR_ICON_SIZE} />}
-                isLoading={pairingLocal}
-              >
-                添加
-              </MenuButton>
-              {renderAddMenuItems()}
-            </Menu>
-          }
         >
-          <VStack align="stretch" spacing={0.5} px={2}>
+          <VStack align="stretch" spacing={0.5}>
             {navItems.map((item) => {
               const active = category === item.id;
               return (
@@ -871,7 +853,7 @@ export default function DevicesDirectoryView() {
                   <Flex align="center" justify="space-between" w="full" minW={0}>
                     <Text isTruncated>{item.label}</Text>
                     {item.count !== undefined && (
-                      <Text fontSize="11px" color="ink.muted" ml={2}>
+                      <Text fontSize="13px" color="ink.muted" ml={2}>
                         {item.count}
                       </Text>
                     )}
@@ -889,7 +871,7 @@ export default function DevicesDirectoryView() {
                   key={row.id}
                   {...sidebarNavItemProps}
                   h="32px"
-                  fontSize="13px"
+                  fontSize="14px"
                   color="ink.secondary"
                   onClick={() => {
                     setCategory(row.category);
@@ -934,45 +916,82 @@ export default function DevicesDirectoryView() {
               {!sidebarOpen && (
                 <Tooltip label="展开侧边栏" placement="bottom">
                   <IconButton
+                    display={{ base: "none", lg: "inline-flex" }}
                     aria-label="展开侧边栏"
-                    icon={<PanelLeftOpen size={16} />}
+                    icon={<PanelLeftOpen size={18} />}
                     size="sm"
                     variant="ghost"
                     onClick={() => setSidebarOpen(true)}
                   />
                 </Tooltip>
               )}
-              <Text fontSize="22px" fontWeight="600" color="ink.primary">
-                {CATEGORY_LABELS[category]}
+              <Text fontSize="27px" fontWeight="600" color="ink.primary">
+                {category === "all" ? "全部设备" : CATEGORY_LABELS[category]}
               </Text>
+              <IconButton
+                display={{ base: "inline-flex", lg: sidebarOpen ? "none" : "inline-flex" }}
+                aria-label="刷新" variant="ghost" size="sm"
+                icon={<RefreshCw size={18} />}
+                onClick={() => refreshAll(false)}
+                isLoading={loadingDevices || loadingCloud || loadingResources}
+              />
             </HStack>
 
             <HStack spacing={2.5}>
-              <InputGroup size="sm" w={{ base: "full", md: "220px" }}>
+              <InputGroup size="md" minW={0} w={{ base: "full", md: "200px" }}>
                 <InputLeftElement pointerEvents="none" color="ink.muted">
-                  <Search size={14} />
+                  <Search size={16} />
                 </InputLeftElement>
                 <Input
-                  ref={searchInputRef}
+                  aria-label="搜索设备"
                   placeholder="搜索"
-                  borderRadius="full"
-                  bg="surface.canvas"
+                  borderRadius="11px"
+                  bg="surface.sidebar"
                   borderColor="stroke.light"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </InputGroup>
 
+              <HStack spacing={0} bg="surface.rail" p="3px" borderRadius="10px">
+                <Tooltip label="网格视图" placement="top">
+                  <IconButton
+                    aria-label="网格视图" aria-pressed={viewMode === "grid"}
+                    size="xs"
+                    boxSize="32px"
+                    borderRadius="8px"
+                    variant="ghost"
+                    bg={viewMode === "grid" ? "white" : "transparent"}
+                    color={viewMode === "grid" ? "ink.primary" : "ink.muted"}
+                    icon={<LayoutGrid size={18} />}
+                    onClick={() => setViewMode("grid")}
+                  />
+                </Tooltip>
+                <Tooltip label="列表视图" placement="top">
+                  <IconButton
+                    aria-label="列表视图" aria-pressed={viewMode === "list"}
+                    size="xs"
+                    boxSize="32px"
+                    borderRadius="8px"
+                    variant="ghost"
+                    bg={viewMode === "list" ? "white" : "transparent"}
+                    color={viewMode === "list" ? "ink.primary" : "ink.muted"}
+                    icon={<List size={18} />}
+                    onClick={() => setViewMode("list")}
+                  />
+                </Tooltip>
+              </HStack>
               <Menu placement="bottom-end">
                 <MenuButton
                   as={Button}
                   size="sm"
+                  h="38px"
                   px={4}
                   borderRadius="full"
                   bg="#111111"
                   color="white"
                   fontWeight="500"
-                  rightIcon={<ChevronDown size={14} />}
+                  rightIcon={<ChevronDown size={16} />}
                   _hover={{ bg: "#2a2a2a" }}
                   _active={{ bg: "#000000" }}
                   isLoading={pairingLocal}
@@ -984,9 +1003,7 @@ export default function DevicesDirectoryView() {
             </HStack>
           </Flex>
 
-          {/* 第二行：药丸筛选 Tabs + 右侧网格/列表视图切换 */}
-          <Flex align="center" justify="space-between" gap={3} mb={6} flexWrap="wrap">
-            <HStack spacing={1.5} flexWrap="wrap">
+          <HStack display={{ base: "flex", lg: sidebarOpen ? "none" : "flex" }} spacing={1} flexWrap="wrap" mb={4}>
               {(Object.keys(CATEGORY_LABELS) as ResourceCategory[]).map((key) => {
                 const active = category === key;
                 return (
@@ -1000,7 +1017,7 @@ export default function DevicesDirectoryView() {
                     bg={active ? "#ececec" : "transparent"}
                     color={active ? "ink.primary" : "ink.secondary"}
                     fontWeight={active ? "500" : "400"}
-                    fontSize="13px"
+                    fontSize="14px"
                     _hover={{ bg: active ? "#e5e5e5" : "surface.hover", color: "ink.primary" }}
                     onClick={() => setCategory(key)}
                   >
@@ -1008,37 +1025,7 @@ export default function DevicesDirectoryView() {
                   </Button>
                 );
               })}
-            </HStack>
-
-            <HStack spacing={1}>
-              <Tooltip label="网格视图" placement="top">
-                <IconButton
-                  aria-label="网格视图"
-                  size="xs"
-                  boxSize="28px"
-                  borderRadius="full"
-                  variant="ghost"
-                  bg={viewMode === "grid" ? "#ececec" : "transparent"}
-                  color={viewMode === "grid" ? "ink.primary" : "ink.muted"}
-                  icon={<LayoutGrid size={14} />}
-                  onClick={() => setViewMode("grid")}
-                />
-              </Tooltip>
-              <Tooltip label="列表视图" placement="top">
-                <IconButton
-                  aria-label="列表视图"
-                  size="xs"
-                  boxSize="28px"
-                  borderRadius="full"
-                  variant="ghost"
-                  bg={viewMode === "list" ? "#ececec" : "transparent"}
-                  color={viewMode === "list" ? "ink.primary" : "ink.muted"}
-                  icon={<List size={14} />}
-                  onClick={() => setViewMode("list")}
-                />
-              </Tooltip>
-            </HStack>
-          </Flex>
+          </HStack>
 
           {listError && (
             <Text role="alert" fontSize="sm" color="red.500" mb={4}>
@@ -1059,7 +1046,7 @@ export default function DevicesDirectoryView() {
                   size="sm"
                   variant="outline"
                   borderRadius="full"
-                  leftIcon={<Plus size={14} />}
+                  leftIcon={<Plus size={16} />}
                   onClick={() => {
                     if (category === "ssh") setResourceForm(createEmptyForm("ssh"));
                     else if (category === "database") setResourceForm(createEmptyForm("database"));
@@ -1111,13 +1098,13 @@ export default function DevicesDirectoryView() {
                         >
                           {renderCategoryIcon(row.category, 16)}
                         </Box>
-                        <Text fontSize="13.5px" fontWeight="500" color="ink.primary" noOfLines={1}>
+                        <Text fontSize="15px" fontWeight="500" color="ink.primary" noOfLines={1}>
                           {row.name}
                         </Text>
                       </HStack>
 
                       <Box flex="2.5" minW={0} pr={3} display={{ base: "none", sm: "block" }}>
-                        <Text fontSize="13px" color="ink.secondary" noOfLines={1}>
+                        <Text fontSize="14px" color="ink.secondary" noOfLines={1}>
                           {row.subtitle}
                         </Text>
                       </Box>

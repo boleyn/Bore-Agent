@@ -17,6 +17,3 @@ declare module "bun:test" {
   export const mock: (...args: any[]) => any;
   export const spyOn: (...args: any[]) => any;
 }
-
-declare module "he";
-declare module "qrcode";

@@ -53,7 +53,7 @@ export const useChatSkills = ({
   const [selectedSkills, setSelectedSkills] = useState<string[]>(
     defaultSelectedSkill ? [defaultSelectedSkill] : []
   );
-  const [skillOptions, setSkillOptions] = useState<Array<{ name: string; description?: string }>>([]);
+  const [remoteOptions, setRemoteOptions] = useState<Array<{ name: string; description?: string }>>([]);
 
   const skillListRefreshKey = useMemo(
     () =>
@@ -64,26 +64,16 @@ export const useChatSkills = ({
     [fileOptions]
   );
 
-  useEffect(() => {
-    if (hideSkillsManager) return;
-    if (!openSkillsSignal) return;
+  const [lastOpen, setLastOpen] = useState<number>();
+  if (!hideSkillsManager && openSkillsSignal && openSkillsSignal !== lastOpen) {
+    setLastOpen(openSkillsSignal);
     setIsSkillsOpen(true);
-  }, [hideSkillsManager, openSkillsSignal]);
+  }
 
-  useEffect(() => {
-    const inferredSkillOptions = inferSkillOptionsFromFiles(fileOptions);
-    setSkillOptions((prev) => mergeSkillOptions(inferredSkillOptions, prev));
-  }, [fileOptions]);
-
-  useEffect(() => {
-    if (selectedSkills.length === 0) return;
-    setSkillOptions((prev) =>
-      mergeSkillOptions(
-        selectedSkills.filter(Boolean).map((name) => ({ name })),
-        prev
-      )
-    );
-  }, [selectedSkills]);
+  const skillOptions = useMemo(() => mergeSkillOptions(
+    [...inferSkillOptionsFromFiles(fileOptions), ...selectedSkills.map(name => ({ name }))],
+    remoteOptions
+  ), [fileOptions, selectedSkills, remoteOptions]);
 
   useEffect(() => {
     let active = true;
@@ -112,7 +102,7 @@ export const useChatSkills = ({
           results[1] && results[1].status === "fulfilled" ? results[1].value : [];
         const remote = [...builtinSkills, ...projectSkills];
         const next = mergeSkillOptions(inferredSkillOptions, remote);
-        setSkillOptions(next);
+        setRemoteOptions(remote);
 
         setSelectedSkills((prev) => {
           if (prev.length > 0) return prev;
@@ -123,7 +113,7 @@ export const useChatSkills = ({
       })
       .catch(() => {
         if (!active) return;
-        setSkillOptions(mergeSkillOptions(inferredSkillOptions, []));
+        setRemoteOptions([]);
       });
       
     return () => {

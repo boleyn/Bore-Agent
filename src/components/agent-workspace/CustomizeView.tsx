@@ -1,9 +1,9 @@
+import NextImage from "next/image";
 import { Button, Menu, MenuButton, MenuItem, MenuList, Modal, ModalContent, ModalHeader, ModalOverlay } from "@chakra-ui/react";
 import { useRouter } from "next/router";
 import { getPluginSourceLabel, PLUGIN_ARCHIVE_EXTENSION } from "@/types/plugin";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Blocks,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -72,7 +72,7 @@ export default function CustomizeView({
   const router = useRouter();
   const callbackProvider = typeof router.query.connector === "string" ? router.query.connector : undefined;
   const callbackResult = typeof router.query.connection === "string" ? router.query.connection : undefined;
-  const handledConnectorReturn = useRef<string>();
+  const handledConnectorReturn = useRef<string>(undefined);
   const [connectionNotice, setConnectionNotice] = useState("");
   const [checkingPluginId, setCheckingPluginId] = useState<string>();
   const [pluginCheck, setPluginCheck] = useState<{ id: string; text: string; error: boolean }>();
@@ -226,10 +226,13 @@ export default function CustomizeView({
   }, []);
 
   useEffect(() => {
-    if (!initialPluginId || loadingPlugins || mode !== "plugins") return;
-    const plugin = plugins.find((item) => item.id === initialPluginId);
-    if (plugin) openPluginModal(plugin);
-    onInitialPluginOpened?.();
+    const frame = requestAnimationFrame(() => {
+      if (!initialPluginId || loadingPlugins || mode !== "plugins") return;
+      const plugin = plugins.find((item) => item.id === initialPluginId);
+      if (plugin) openPluginModal(plugin);
+      onInitialPluginOpened?.();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [initialPluginId, loadingPlugins, mode, onInitialPluginOpened, openPluginModal, plugins]);
 
 
@@ -281,15 +284,18 @@ export default function CustomizeView({
   };
 
   useEffect(() => {
-    if (mode !== "plugins" || loadingPlugins || !callbackProvider || !callbackResult) return;
-    const callback = `${callbackProvider}:${callbackResult}`;
-    if (handledConnectorReturn.current === callback) return;
-    const plugin = plugins.find((item) => item.connectorProvider === callbackProvider);
-    if (!plugin) return;
-    handledConnectorReturn.current = callback;
-    openPluginModal(plugin);
-    if (callbackResult === "cancelled") setConnectionNotice("已取消连接。");
-    else if (callbackResult !== "connected") setConnectionNotice("连接失败，请重试。");
+    const frame = requestAnimationFrame(() => {
+      if (mode !== "plugins" || loadingPlugins || !callbackProvider || !callbackResult) return;
+      const callback = `${callbackProvider}:${callbackResult}`;
+      if (handledConnectorReturn.current === callback) return;
+      const plugin = plugins.find((item) => item.connectorProvider === callbackProvider);
+      if (!plugin) return;
+      handledConnectorReturn.current = callback;
+      openPluginModal(plugin);
+      if (callbackResult === "cancelled") setConnectionNotice("已取消连接。");
+      else if (callbackResult !== "connected") setConnectionNotice("连接失败，请重试。");
+    });
+    return () => cancelAnimationFrame(frame);
   }, [callbackProvider, callbackResult, loadingPlugins, mode, openPluginModal, plugins]);
 
   const checkMcpConnection = async (plugin: PluginItem) => {
@@ -554,8 +560,6 @@ export default function CustomizeView({
     }
   };
 
-  const customSkills = filteredSkills.filter((s) => s.category === "custom");
-  const builtinSkills = filteredSkills.filter((s) => s.category === "builtin");
 
   const addPluginDialog = addModalKind ? (
         <Modal isOpen onClose={closeAddPlugin} closeOnEsc={!creatingPlugin}
@@ -634,7 +638,7 @@ export default function CustomizeView({
                           reader.onerror = () => setUploadError("无法读取图标。");
                           reader.readAsDataURL(file);
                         }} />
-                      {pluginIcon ? <img src={pluginIcon} alt="" className="h-full w-full object-cover" /> : <Plus size={16} aria-hidden />}
+                      {pluginIcon ? <NextImage unoptimized width={48} height={48} src={pluginIcon} alt="" className="h-full w-full object-cover" /> : <Plus size={16} aria-hidden />}
                     </label>
                     <div>
                       <p className="text-sm font-medium">图标（可选）</p>
@@ -1691,7 +1695,7 @@ export default function CustomizeView({
 }
 
 function CustomizeSearch({ inputRef, label, value, onChange }: {
-  inputRef: React.RefObject<HTMLInputElement>;
+  inputRef: React.RefObject<HTMLInputElement | null>;
   label: string;
   value: string;
   onChange: (value: string) => void;

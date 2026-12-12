@@ -1,6 +1,6 @@
 import { Badge, Box, Button, Flex, Grid, Skeleton, SkeletonCircle, Text } from "@chakra-ui/react";
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { EmptyIcon } from "@components/common/Icon";
 import { AppSectionCard } from "../ui";
@@ -124,13 +124,7 @@ export function ModelUsageWorkspace() {
   const { data, loading, refreshing } = useModelUsage(windowDays);
   const [selectedModelId, setSelectedModelId] = useState("");
 
-  useEffect(() => {
-    if (data.items.length === 0) {
-      setSelectedModelId("");
-      return;
-    }
-    setSelectedModelId((prev) => (prev && data.items.some((item) => item.modelId === prev) ? prev : data.items[0].modelId));
-  }, [data.items]);
+
 
   const selectedItem = useMemo(
     () => data.items.find((item) => item.modelId === selectedModelId) || data.items[0],
@@ -159,7 +153,7 @@ export function ModelUsageWorkspace() {
         flexDirection="column"
       >
         <Flex align="center" justify="space-between" mb={4} pr={8}>
-          <Text fontSize="16px" fontWeight="600" color="ink.primary">用量统计</Text>
+          <Text fontSize="21px" fontWeight="600" color="ink.primary">用量统计</Text>
         </Flex>
 
         <Flex align="center" justify="space-between" mb={3.5} gap={2} wrap="wrap">

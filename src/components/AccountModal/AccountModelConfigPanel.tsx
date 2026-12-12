@@ -18,14 +18,13 @@ import {
   Box,
   Button,
   Checkbox,
-  Divider,
-  Drawer,
-  DrawerBody,
-  DrawerCloseButton,
-  DrawerContent,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerOverlay,
+  Modal,
+  ModalBody,
+  ModalCloseButton,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  ModalOverlay,
   Flex,
   FormControl,
   FormLabel,
@@ -46,7 +45,7 @@ import {
   EditCustomIcon,
   SearchIcon,
 } from "@components/common/Icon";
-import { AppPanelFooter } from "../ui";
+
 
 type EditableModelConfig = {
   id: string;
@@ -122,7 +121,7 @@ type AccountModelConfigPanelProps = {
 };
 
 export type AccountModelConfigPanelRef = {
-  openCreateDrawer: () => void;
+  openCreateEditor: () => void;
 };
 
 export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, AccountModelConfigPanelProps>(function AccountModelConfigPanel({
@@ -138,7 +137,7 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
   onModelClick,
 }: AccountModelConfigPanelProps, ref) {
   const toast = useToast();
-  const drawer = useDisclosure();
+  const editor = useDisclosure();
   const deleteDialog = useDisclosure();
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
@@ -169,14 +168,14 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
   }, [keyword, models, scopeFilter]);
 
 
-  const openCreateDrawer = () => {
+  const openCreateEditor = () => {
     setEditingIndex(null);
     setDraft(createEmptyModel());
-    drawer.onOpen();
+    editor.onOpen();
   };
 
   useImperativeHandle(ref, () => ({
-    openCreateDrawer,
+    openCreateEditor,
   }));
 
   const loadData = useCallback(async () => {
@@ -249,16 +248,16 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
     void loadData();
   }, [loadData]);
 
-  const openEditDrawer = (index: number) => {
+  const openEditEditor = (index: number) => {
     setEditingIndex(index);
     setDraft(models[index]);
-    drawer.onOpen();
+    editor.onOpen();
   };
 
   const persistModels = async (
     nextModels: EditableModelConfig[],
     successTitle: string,
-    closeDrawer?: boolean
+    closeEditor?: boolean
   ) => {
     setSaving(true);
     try {
@@ -293,8 +292,8 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
       }
       setModels(nextModels);
       toast({ title: successTitle, status: "success", duration: 1600 });
-      if (closeDrawer) {
-        drawer.onClose();
+      if (closeEditor) {
+        editor.onClose();
       }
     } catch (error) {
       toast({
@@ -460,17 +459,18 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
         minH={fillParent ? 0 : undefined}
       >
         {!hideHeader ? (
-          <Flex mb={4} justify="space-between" align="center" pr={10}>
+          <Flex mb={5} justify="space-between" align="center" pr={{ base: 0, md: 10 }}>
             <Box>
-              <Text fontSize="16px" fontWeight="600" color="ink.primary">
+              <Text fontSize="21px" fontWeight="600" color="ink.primary">
                 {title}
               </Text>
               {description ? (
-                <Text mt={1} fontSize="13px" color="ink.secondary">
+                <Text mt={1} fontSize="14px" color="ink.secondary">
                   {description}
                 </Text>
               ) : null}
             </Box>
+            <Button variant="primary" borderRadius="full" ml={2} size="sm" onClick={openCreateEditor}>新增模型</Button>
           </Flex>
         ) : !hideToolbar ? (
           <Flex mb={4} justify="space-between" align="center" gap={3} wrap="wrap">
@@ -505,7 +505,7 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                 autoComplete="off"
               />
             </Box>
-            <Button variant="primary" size="sm" onClick={openCreateDrawer}>
+            <Button variant="primary" size="sm" onClick={openCreateEditor}>
               新增模型
             </Button>
           </Flex>
@@ -515,8 +515,8 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
           px={1}
           py={1}
           flex={fillParent ? 1 : undefined}
-          minH={fillParent ? 0 : "340px"}
-          maxH={fillParent ? "none" : tableMaxHeight}
+          minH={0}
+          maxH={fillParent || !hideHeader ? "none" : tableMaxHeight}
           overflowY={loading || filteredModels.length === 0 ? "visible" : "auto"}
         >
           {loading ? (
@@ -561,7 +561,7 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                 {effectiveSearchValue ? "没有匹配的模型" : "暂无模型"}
               </Text>
               <Text fontSize="sm" color="myGray.500">
-                {effectiveSearchValue ? "请尝试更换关键词。" : "点击右上角“新增”开始配置。"}
+                {effectiveSearchValue ? "请尝试更换关键词。" : "选择“新增模型”开始配置。"}
               </Text>
             </Flex>
           ) : (
@@ -611,7 +611,7 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                       <Box as="img" src={resolveIconSrc(item.icon)} w="18px" h="18px" />
                     </Box>
                     <Box minW={0}>
-                      <Text fontSize="13.5px" fontWeight="600" color="ink.primary" noOfLines={1}>
+                      <Text fontSize="15px" fontWeight="600" color="ink.primary" noOfLines={1}>
                         {item.label || item.id}
                       </Text>
                       <Text fontSize="12px" color="ink.muted" noOfLines={1}>
@@ -621,8 +621,8 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                   </Flex>
 
                   <Flex align="center" gap={2} flexShrink={0}>
-                    <Text fontSize="12px" color="ink.secondary" fontFamily="mono">
-                      {(item.protocol || "openai").toUpperCase()} · {formatContextWindow(item.maxContext)}
+                    <Text fontSize="13px" color="ink.secondary" display={{ base: "none", md: "block" }}>
+                      {(item.protocol || "openai").toUpperCase()}{item.maxContext ? " · " + formatContextWindow(item.maxContext) : ""}
                     </Text>
                     {item.reasoning ? (
                       <Badge bg="surface.hover" color="ink.primary" fontWeight="500" fontSize="11px" px={2} py={0.5}>
@@ -654,10 +654,10 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                             aria-label="编辑"
                             size="xs"
                             variant="ghost"
-                            icon={<Box as={EditCustomIcon} w={3.5} h={3.5} />}
+                            icon={<Box as={EditCustomIcon} w={4} h={4} />}
                             onClick={(event) => {
                               event.stopPropagation();
-                              openEditDrawer(index);
+                              openEditEditor(index);
                             }}
                             isDisabled={saving}
                           />
@@ -668,7 +668,7 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                             size="xs"
                             variant="ghost"
                             _hover={{ bg: "red.50", color: "red.600" }}
-                            icon={<Box as={CloseIcon} w={3.5} h={3.5} />}
+                            icon={<Box as={CloseIcon} w={4} h={4} />}
                             onClick={(event) => {
                               event.stopPropagation();
                               handleDelete(index);
@@ -685,15 +685,9 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
           )}
         </Box>
 
-        {!hideHeader && (
-          <AppPanelFooter hint="支持接入 OpenAI / Anthropic 兼容接口，自定义模型仅当前账号可见。">
-            <Button variant="primary" size="sm" onClick={openCreateDrawer}>
-              新增模型
-            </Button>
-          </AppPanelFooter>
-        )}
       </Box>
 
+      {!hideHeader && <Text fontSize="sm" color="ink.secondary" mt={3}>自定义模型仅当前账号可用。</Text>}
       <AlertDialog
         isOpen={deleteDialog.isOpen}
         onClose={closeDeleteDialog}
@@ -727,30 +721,27 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
         </AlertDialogOverlay>
       </AlertDialog>
 
-      <Drawer isOpen={drawer.isOpen} placement="right" onClose={drawer.onClose} size="md">
-        <DrawerOverlay bg="blackAlpha.300" />
-        <DrawerContent borderLeft="1px solid" borderColor="myGray.200">
-          <DrawerCloseButton />
-          <DrawerHeader borderBottomWidth="1px" borderBottomColor="myGray.200">
-            <Text fontSize="2xl" fontWeight="700">
+      <Modal isOpen={editor.isOpen} isCentered scrollBehavior="inside" onClose={editor.onClose} size="2xl">
+        <ModalOverlay />
+        <ModalContent mx={3} maxH="90dvh">
+          <ModalCloseButton aria-label="关闭模型编辑" />
+          <ModalHeader pt={5} pb={1}>
+            <Text fontSize="21px" fontWeight="700">
               {editingIndex === null ? "新增模型" : "编辑模型"}
             </Text>
-            <Text mt={2} fontSize="sm" color="myGray.500" fontWeight="500">
-              配置一个新的模型推理端点。
-            </Text>
-          </DrawerHeader>
+          </ModalHeader>
 
-          <DrawerBody py={6}>
+          <ModalBody py={4}>
             <Text fontSize="sm" fontWeight="600" color="myGray.600" mb={3}>
               基础信息
             </Text>
-            <Grid gap={3} mb={6}>
+            <Grid gap={3} mb={5} templateColumns={{base:"1fr",md:"repeat(2,minmax(0,1fr))"}}>
               <FormControl isRequired>
-                <FormLabel fontSize="xs">模型 ID</FormLabel>
+                <FormLabel fontSize="sm">模型 ID</FormLabel>
                 <Input value={draft.id} onChange={(e) => setDraft((prev) => ({ ...prev, id: e.target.value }))} placeholder="例如：claude-3-opus-20240229" />
               </FormControl>
               <FormControl>
-                <FormLabel fontSize="xs">显示名称</FormLabel>
+                <FormLabel fontSize="sm">显示名称</FormLabel>
                 <Input value={draft.label || ""} onChange={(e) => setDraft((prev) => ({ ...prev, label: e.target.value }))} placeholder="例如：Claude 3 Opus" />
               </FormControl>
             </Grid>
@@ -758,9 +749,9 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
             <Text fontSize="sm" fontWeight="600" color="myGray.600" mb={3}>
               连接配置
             </Text>
-            <Grid gap={3} mb={6}>
+            <Grid gap={3} mb={5} templateColumns={{base:"1fr",md:"repeat(2,minmax(0,1fr))"}}>
               <FormControl>
-                <FormLabel fontSize="xs">协议</FormLabel>
+                <FormLabel fontSize="sm">协议</FormLabel>
                 <Select value={draft.protocol || "openai"} onChange={(e) => setDraft((prev) => ({ ...prev, protocol: e.target.value }))}>
                   <option value="openai">OpenAI API</option>
                   <option value="anthropic">Anthropic API</option>
@@ -768,15 +759,15 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                 </Select>
               </FormControl>
               <FormControl isRequired>
-                <FormLabel fontSize="xs">Base URL</FormLabel>
+                <FormLabel fontSize="sm">Base URL</FormLabel>
                 <Input value={draft.baseUrl || ""} onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))} placeholder="https://api.openai.com/v1" autoComplete="off" inputMode="url" />
               </FormControl>
               <FormControl isRequired>
-                <FormLabel fontSize="xs">API Key</FormLabel>
+                <FormLabel fontSize="sm">API Key</FormLabel>
                 <Input type="password" value={draft.key || ""} onChange={(e) => setDraft((prev) => ({ ...prev, key: e.target.value }))} autoComplete="new-password" spellCheck={false} />
               </FormControl>
               <FormControl isRequired>
-                <FormLabel fontSize="xs">最大上下文</FormLabel>
+                <FormLabel fontSize="sm">最大上下文</FormLabel>
                 <Input
                   type="number"
                   min={1}
@@ -798,7 +789,6 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
             </Text>
             <Grid gap={3}>
               <FormControl>
-                <FormLabel fontSize="xs">图标</FormLabel>
                 <Box border="1px solid" borderColor="myGray.200" borderRadius="md" p={2}>
                   <Flex wrap="wrap" gap={2}>
                     {Array.from(new Set(["auto.svg", ...iconOptions])).map((icon) => {
@@ -806,6 +796,8 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                       return (
                         <Button
                           key={icon}
+                          aria-label={icon === "auto.svg" ? "自动选择图标" : icon.replace(/\.svg$/, "")}
+                          aria-pressed={active}
                           size="xs"
                           variant="ghost"
                           minW="36px"
@@ -813,11 +805,11 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                           p={0}
                           borderRadius="md"
                           border="1px solid"
-                          borderColor={active ? "ink.primary" : "stroke.subtle"}
+                          borderColor={active ? "brand.action" : "stroke.subtle"}
                           bg={active ? "surface.active" : "white"}
                           onClick={() => setDraft((prev) => ({ ...prev, icon }))}
                         >
-                          <Box as="img" src={resolveIconSrc(icon)} w="16px" h="16px" />
+                          <Box as="img" src={resolveIconSrc(icon)} w="21px" h="21px" />
                         </Button>
                       );
                     })}
@@ -833,11 +825,10 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
                 </Checkbox>
               </Flex>
             </Grid>
-          </DrawerBody>
+          </ModalBody>
 
-          <Divider />
-          <DrawerFooter gap={3}>
-            <Button variant="outline" onClick={drawer.onClose} isDisabled={saving || testing}>
+          <ModalFooter gap={2} flexWrap="wrap">
+            <Button variant="outline" onClick={editor.onClose} isDisabled={saving || testing}>
               取消
             </Button>
             <Button variant="outline" isLoading={testing} isDisabled={saving} onClick={() => void testDraft()}>
@@ -852,9 +843,9 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
             >
               {editingIndex === null ? "保存模型" : "更新模型"}
             </Button>
-          </DrawerFooter>
-        </DrawerContent>
-      </Drawer>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
     </Flex>
   );
 });

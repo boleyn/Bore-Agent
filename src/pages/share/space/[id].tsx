@@ -27,8 +27,6 @@ function SharedSpaceContents() {
   useEffect(()=>{
     if (typeof id !== "string") return;
     const controller = new AbortController();
-    setData(undefined);
-    setError(undefined);
     const params = new URLSearchParams({id,contents:"1"});
     if (typeof page === "string") params.set("page",page);
     fetch("/api/library/space-share?"+params,{headers:withAuthHeaders(),signal:controller.signal}).then(async response=>{
@@ -65,7 +63,7 @@ function SharedSpaceContents() {
       <Box role="alert"><Heading as="h1" size="sm">{page ? "无法打开共享页面" : "无法打开共享空间"}</Heading>
         <Text mt={1} fontSize="sm" color="gray.600" overflowWrap="anywhere">{error.message}</Text></Box>
       {error.login ? <Button as="a" href={"/login?" + new URLSearchParams({lastRoute:router.asPath})} size="sm" borderRadius="full">登录</Button> :
-        <Button size="sm" variant="outline" borderRadius="full" onClick={()=>setAttempt(previous=>previous+1)}>重新加载</Button>}</Stack> : !data ? <Text role="status">正在加载…</Text> : <>
+        <Button size="sm" variant="outline" borderRadius="full" onClick={()=>{setData(undefined); setError(undefined); setAttempt(previous=>previous+1)}}>重新加载</Button>}</Stack> : !data ? <Text role="status">正在加载…</Text> : <>
       <Heading size="lg" mb={5}>{data.name}</Heading>
       {data.pages && spacePath ? <Stack>{data.pages.length ? data.pages.map(item=><Link as={NextLink} key={item.id} href={spacePath+"?"+new URLSearchParams({page:item.id})} overflowWrap="anywhere">{item.path || item.name}</Link>) : <Text>暂无页面</Text>}</Stack> :
         <><LibraryMarkdown interactivePages>{data.body || ""}</LibraryMarkdown>

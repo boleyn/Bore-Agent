@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { sitePreviewPath } from "@/types/library";
 import {
   Button, Flex, IconButton, FormControl, FormLabel, Input, Modal, ModalBody, ModalCloseButton,
@@ -30,11 +31,14 @@ export default function ArtifactShareDialog({ token, path, version, libraryItemI
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  if (useInputsChanged(token, path, version,libraryItemId,chatId,siteId,spaceId,attempt)) {
     setShare(undefined);
     setError("");
     setCopied(false);
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+
     void fetch(spaceId ? "/api/library/space-share?id="+spaceId : siteId ? `/api/share/${siteId}/members` : "/api/artifact-share", {
       method: siteId || spaceId ? "GET" : "POST",
       headers: withAuthHeaders({ "Content-Type": "application/json" }),

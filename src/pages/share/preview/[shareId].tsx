@@ -126,7 +126,7 @@ const SharePreviewPage = ({
             onClick={() =>
               signedIn
                 ? setConnectionsOpen(true)
-                : window.location.assign("/login?lastRoute=" + encodeURIComponent(previewPath))
+                : void router.push("/login?lastRoute=" + encodeURIComponent(previewPath))
             }
           >
             连接我的 Google Drive

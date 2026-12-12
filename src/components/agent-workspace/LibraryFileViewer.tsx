@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import InteractiveHtmlPreview from "../workspace/InteractiveHtmlPreview";
 import { libraryTypeName, markdownFilename } from "@/types/library";
 import { Box, Button, Flex, Heading, Input, IconButton, Menu, MenuButton, MenuDivider, MenuItem, MenuList, Spinner, Text } from "@chakra-ui/react";
@@ -84,14 +85,17 @@ function FilePreview({item,versions,openVersion,restoreVersion,download,download
     const target = historySelection.current || closeButton.current;
     target?.focus();
   },[]);
-  useEffect(() => {
-    if (!markdown && !plain && !image && !html) return;
-    let objectUrl: string | undefined;
+  if (useInputsChanged(item.id, markdown, plain, image, html, attempt)) {
     setImageUrl(undefined);
-    const controller = new AbortController();
     setBody(undefined);
     setPreviewSize(undefined);
     setError("");
+  }
+  useEffect(() => {
+    if (!markdown && !plain && !image && !html) return;
+    let objectUrl: string | undefined;
+    const controller = new AbortController();
+
     readLibraryAttachment(item,controller.signal).then(async file=>{
       if (controller.signal.aborted) return;
       if (image) {

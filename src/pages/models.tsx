@@ -89,7 +89,7 @@ export default function ModelsPage() {
     const points = usageData.trends[usageModel.modelId];
     if (Array.isArray(points) && points.length > 0) return points;
     return usageData.trendWindow.map((date) => ({ date, calls: 0, totalUsedTokens: 0, avgUsedPercent: 0 }));
-  }, [usageData.trendWindow, usageData.trends, usageModel?.modelId]);
+  }, [usageData.trendWindow, usageData.trends, usageModel]);
 
   const openUsageModal = (model: { modelId: string; label: string; icon?: string }) => {
     setUsageModel(model);
@@ -222,7 +222,7 @@ export default function ModelsPage() {
               <option value="user">自定义</option>
               <option value="system">内置</option>
             </Select>
-            <Button variant="whitePrimary" onClick={() => panelRef.current?.openCreateDrawer()}>
+            <Button variant="whitePrimary" onClick={() => panelRef.current?.openCreateEditor()}>
               新增
             </Button>
           </Flex>

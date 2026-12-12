@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Box } from '@chakra-ui/react';
 import mermaid from 'mermaid';
@@ -63,9 +64,7 @@ const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, onCodeChange }) => {
   }, [currentCode]); // 依赖于 currentCode 而不是 code
 
   // 当外部 code 改变时，更新内部状态
-  useEffect(() => {
-    setCurrentCode(code);
-  }, [code]);
+  if (useInputsChanged(code)) setCurrentCode(code);
 
   // 移除旧的导出实现（PNG/SVG），统一使用下方的 JPG 实现
 

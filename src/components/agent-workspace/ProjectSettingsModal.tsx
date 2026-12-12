@@ -1,5 +1,6 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import type { ProjectWorkspace } from "@/types/projectWorkspace";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button, FormControl, FormLabel, Input, Text, Textarea, VStack } from "@chakra-ui/react";
 import { AppDialog } from "../ui";
 
@@ -27,16 +28,16 @@ export default function ProjectSettingsModal({
   const descInputId = useId();
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(project?.name || "");
+  const [description, setDescription] = useState(project?.description || "");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  if (useInputsChanged(isOpen, project?.token, project?.name, project?.description)) {
     if (isOpen && project) {
       setName(project.name || "");
       setDescription(project.description || "");
     }
-  }, [isOpen, project]);
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,8 +92,8 @@ export default function ProjectSettingsModal({
     >
       <VStack align="stretch" spacing={4}>
         <VStack align="stretch" spacing={1}>
-          <Text fontSize="13px" fontWeight="500">工作空间位置</Text>
-          <Text fontSize="13px" color="ink.secondary">
+          <Text fontSize="14px" fontWeight="500">工作空间位置</Text>
+          <Text fontSize="14px" color="ink.secondary">
             {project?.workspace?.kind === "connector" ? workspaceDeviceName || "本地电脑" : "云电脑"}
           </Text>
           {project?.workspace?.kind === "connector" && (
@@ -100,7 +101,7 @@ export default function ProjectSettingsModal({
           )}
         </VStack>
         <FormControl isRequired>
-          <FormLabel htmlFor={nameInputId} fontSize="13px" fontWeight="500" color="ink.primary">
+          <FormLabel htmlFor={nameInputId} fontSize="14px" fontWeight="500" color="ink.primary">
             项目名称
           </FormLabel>
           <Input
@@ -115,7 +116,7 @@ export default function ProjectSettingsModal({
         </FormControl>
 
         <FormControl>
-          <FormLabel htmlFor={descInputId} fontSize="13px" fontWeight="500" color="ink.primary" mb={1}>
+          <FormLabel htmlFor={descInputId} fontSize="14px" fontWeight="500" color="ink.primary" mb={1}>
             项目说明 / 上下文备注
           </FormLabel>
           <Text fontSize="12px" color="ink.muted" mb={1.5}>

@@ -271,7 +271,7 @@ export const createLLMResponse = async <T extends CompletionsBodyType>(
   args: CreateLLMResponseProps<T>
 ): Promise<LLMResponse> => {
   const { throwError = true, body, custonHeaders, userKey } = args;
-  const { messages, useVision, requestOrigin, tools, toolCallMode, aiChatPromptCache } = body;
+  const { messages, useVision, requestOrigin, aiChatPromptCache } = body;
 
   // Messages process
   const requestMessages = await loadRequestMessages({
@@ -545,7 +545,7 @@ export const createStreamResponse = async ({
   response: StreamChatType;
   isAborted?: () => boolean | undefined;
 }): Promise<CompleteResponse> => {
-  const { retainDatasetCite = true, tools, toolCallMode = 'toolChoice', model } = body;
+  const { retainDatasetCite = true, tools, model } = body;
   const modelData = getLLMModel(String(model));
 
   const { parsePart, getResponseData, updateFinishReason, updateError } = parseLLMStreamResponse();

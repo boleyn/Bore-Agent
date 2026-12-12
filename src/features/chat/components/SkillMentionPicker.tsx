@@ -13,7 +13,7 @@ type SkillOption = {
 type SkillMentionPickerProps = {
   options: SkillOption[];
   activeIndex: number;
-  pickerRef: RefObject<HTMLDivElement>;
+  pickerRef: RefObject<HTMLDivElement | null>;
   onPick: (skillName: string) => void;
 };
 

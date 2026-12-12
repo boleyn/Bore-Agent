@@ -4,7 +4,7 @@ import { Box, Button, Flex, IconButton, Spinner, Text, useToast } from "@chakra-
 import { ArrowLeft, CircleAlert, Download } from "lucide-react";
 import { useRouter } from "next/router";
 import NextLink from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { downloadAuthenticatedFile, redirectedToLogin } from "@features/chat/services/files";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 import LibraryItemIcon from "@/components/agent-workspace/LibraryItemIcon";
@@ -17,8 +17,8 @@ import LibraryPageEditor, { mobilePageReaderQuery, type PageDraft } from "@/comp
 export default function SharedArtifactPage() {
   const { query } = useRouter();
   const id = typeof query.id === "string" ? query.id : "";
-  const drafts = useRef(new Map<string,PageDraft>());
-  return <SharedFilePreview key={id} id={id} drafts={drafts.current}/>;
+  const [drafts] = useState(() => new Map<string,PageDraft>());
+  return <SharedFilePreview key={id} id={id} drafts={drafts}/>;
 }
 
 function SharedFilePreview({id,drafts}:{id:string;drafts:Map<string,PageDraft>}) {

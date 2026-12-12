@@ -17,7 +17,7 @@ function FormattedMarkdown({children, showImages, interactivePages}: MarkdownPro
   }}>
     <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
       img:({src,alt,title})=> (showImages || interactivePages) && src
-        ? <img src={src} alt={alt ?? ""} title={title} loading="lazy" referrerPolicy="no-referrer" style={{maxWidth:"100%",height:"auto"}}/>
+        ? <Box as="img" src={src} alt={alt ?? ""} title={title} loading="lazy" referrerPolicy="no-referrer" style={{maxWidth:"100%",height:"auto"}}/>
         : <span>{alt}</span>,
       pre:({node,children})=>{
         const code = node?.children[0];

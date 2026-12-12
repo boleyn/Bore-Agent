@@ -33,15 +33,21 @@ const useTypewriterText = (value: string, enabled: boolean) => {
     }
 
     if (!enabled) {
-      setDisplayed(normalizedValue);
       displayedRef.current = normalizedValue;
+      if (displayed !== normalizedValue) {
+        const frame = requestAnimationFrame(() => setDisplayed(normalizedValue));
+        return () => cancelAnimationFrame(frame);
+      }
       return;
     }
 
     const current = displayedRef.current;
     if (!normalizedValue.startsWith(current) || normalizedValue.length <= current.length) {
-      setDisplayed(normalizedValue);
       displayedRef.current = normalizedValue;
+      if (displayed !== normalizedValue) {
+        const frame = requestAnimationFrame(() => setDisplayed(normalizedValue));
+        return () => cancelAnimationFrame(frame);
+      }
       return;
     }
 
@@ -72,7 +78,7 @@ const useTypewriterText = (value: string, enabled: boolean) => {
     };
   }, [enabled, normalizedValue]);
 
-  return displayed;
+  return enabled && normalizedValue.startsWith(displayed) ? displayed : normalizedValue;
 };
 
 export const ToolStreamText = ({
@@ -309,18 +315,13 @@ export const useChatItemViewModel = ({
     : runStatus === "error"
     ? "red.500"
     : "blue.500";
-  const [isRunExpanded, setIsRunExpanded] = useState(() => !isAssistant || Boolean(isStreaming));
-  useEffect(() => {
-    if (!isAssistant) {
-      setIsRunExpanded(true);
-      return;
-    }
-    if (isStreaming || isLatestRun) {
-      setIsRunExpanded(true);
-      return;
-    }
-    setIsRunExpanded(false);
-  }, [isAssistant, isLatestRun, isStreaming, messageId]);
+  const expandedByDefault = !isAssistant || Boolean(isStreaming || isLatestRun);
+  const expansionKey = JSON.stringify([messageId, expandedByDefault]);
+  const [expansion, setExpansion] = useState({ key: expansionKey, value: expandedByDefault });
+  if (expansion.key !== expansionKey) setExpansion({ key: expansionKey, value: expandedByDefault });
+  const isRunExpanded = expansion.value;
+  const setIsRunExpanded = (next: boolean | ((prev: boolean) => boolean)) =>
+    setExpansion(prev => ({ key: expansionKey, value: typeof next === "function" ? next(prev.value) : next }));
 
   return {
     content,

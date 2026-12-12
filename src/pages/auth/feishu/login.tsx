@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/router";
 import { Box, Flex, Spinner, Text, VStack } from "@chakra-ui/react";
 
@@ -9,15 +9,11 @@ const getLastRoute = (raw: string | null) => {
 
 const FeishuAutoLoginPage = () => {
   const router = useRouter();
-  const [status, setStatus] = useState("正在跳转飞书授权...");
-  const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
     const rawLastRoute = typeof router.query.lastRoute === "string" ? router.query.lastRoute : "/";
     const lastRoute = getLastRoute(rawLastRoute);
     const ccRelay = typeof router.query.ccRelay === "string" ? router.query.ccRelay : "";
     if (!router.isReady) return;
-    setStatus("正在跳转飞书授权...");
     const relayPart = ccRelay ? `&ccRelay=${encodeURIComponent(ccRelay)}` : "";
     const target = `/api/auth/feishu/authorize?returnTo=${encodeURIComponent(lastRoute)}${relayPart}`;
     window.location.replace(target);
@@ -33,23 +29,8 @@ const FeishuAutoLoginPage = () => {
         border="1px solid rgba(226,232,240,0.8)"
       >
         <VStack spacing={4}>
-          {error ? (
-            <>
-              <Text fontSize="lg" fontWeight="bold" color="red.500">
-                飞书登录失败
-              </Text>
-              <Text fontSize="sm" color="gray.600" textAlign="center">
-                {error}
-              </Text>
-            </>
-          ) : (
-            <>
-              <Spinner size="lg" color="blue.500" />
-              <Text fontSize="md" color="gray.700">
-                {status}
-              </Text>
-            </>
-          )}
+          <Spinner size="lg" color="blue.500" />
+          <Text fontSize="md" color="gray.700">正在跳转飞书授权...</Text>
         </VStack>
       </Box>
     </Flex>

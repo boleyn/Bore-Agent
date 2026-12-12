@@ -1,19 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import {
-  Avatar,
-  Box,
-  Button,
-  Flex,
-  FormControl,
-  FormLabel,
-  Input,
-  Text,
-  useToast,
-  Divider,
-} from "@chakra-ui/react";
+import { useInputsChanged } from "@/hooks/useInputsChanged";
+import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Avatar, Button, useToast } from "@chakra-ui/react";
+import { Camera } from "lucide-react";
+import styles from "./Settings.module.css";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 import type { AuthUser } from "../../types/auth";
-import { AppPanelFooter, AppPanelHeader } from "../ui";
+
 
 type AccountInfoPanelProps = {
   user: AuthUser | null;
@@ -32,15 +24,15 @@ function normalizeAvatar(value?: string) {
 export function AccountInfoPanel({ user, onSaved }: AccountInfoPanelProps) {
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [avatar, setAvatar] = useState(DEFAULT_AVATAR);
+  const [displayName, setDisplayName] = useState(user?.displayName || user?.username || "");
+  const [avatar, setAvatar] = useState(normalizeAvatar(user?.avatar));
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
-  useEffect(() => {
+  if (useInputsChanged(user?.avatar, user?.displayName, user?.username)) {
     setDisplayName(user?.displayName || user?.username || "");
     setAvatar(normalizeAvatar(user?.avatar));
-  }, [user?.avatar, user?.displayName, user?.username]);
+  }
 
   const username = user?.username || "";
   const hasChanged = useMemo(() => {
@@ -138,104 +130,32 @@ export function AccountInfoPanel({ user, onSaved }: AccountInfoPanelProps) {
   };
 
   return (
-    <Flex h="100%" direction="column">
-      <AppPanelHeader
-        title="个人资料设置"
-        description="管理您的基础身份信息，显示名称与头像将对外展示。"
-      />
-
-      <Box w="100%" flex={1}>
-        <Flex gap={8} direction={{ base: "column", md: "row" }} align="flex-start">
-          <Flex direction="column" align="center" gap={2.5}>
-            <Box position="relative" role="group">
-              <Avatar
-                size="xl"
-                name={displayName || username || "用户"}
-                src={avatar || DEFAULT_AVATAR}
-                border="1px solid"
-                borderColor="stroke.subtle"
-              />
-              <Button
-                size="xs"
-                position="absolute"
-                bottom="-4px"
-                left="50%"
-                transform="translateX(-50%)"
-                borderRadius="full"
-                variant="outline"
-                onClick={handlePickAvatar}
-                isDisabled={uploadingAvatar}
-                opacity="0"
-                _groupHover={{ opacity: 1 }}
-                transition="opacity 0.15s"
-              >
-                {uploadingAvatar ? "上传中" : "更换"}
-              </Button>
-            </Box>
-            <Text fontSize="11px" color="ink.muted" textAlign="center">
-              PNG, JPG · 最大 8MB
-            </Text>
-          </Flex>
-
-          <Divider orientation="vertical" borderColor="stroke.light" h="120px" display={{ base: "none", md: "block" }} />
-
-          <Box flex={1} w="100%">
-            <FormControl>
-              <FormLabel fontSize="13px" fontWeight="500" color="ink.primary" mb={1.5}>
-                显示名称
-              </FormLabel>
-              <Input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="输入你的显示名称"
-                maxLength={40}
-                size="md"
-              />
-            </FormControl>
-
-            <FormControl mt={4}>
-              <FormLabel fontSize="13px" fontWeight="500" color="ink.primary" mb={1.5}>
-                当前账号
-              </FormLabel>
-              <Input
-                value={username}
-                isReadOnly
-                size="md"
-                bg="surface.sidebar"
-                color="ink.secondary"
-              />
-            </FormControl>
-          </Box>
-        </Flex>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          style={{ display: "none" }}
-          onChange={handleFileChange}
-        />
-      </Box>
-
-      <AppPanelFooter hint="如需变更登录密码，请前往安全设置。">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={resetForm}
-          isDisabled={saving || uploadingAvatar || !hasChanged}
-        >
-          撤销更改
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (hasChanged && !saving && !uploadingAvatar) void handleSave();
+    }}>
+      <h2 className="text-xl font-semibold">个人资料</h2>
+      <div className={styles.identity}>
+        <button type="button" aria-label="更换头像" onClick={handlePickAvatar} disabled={uploadingAvatar || saving}>
+          <Avatar boxSize="84px" bg="#e8e8eb" color="ink.primary"
+            name={displayName || username} src={avatar === DEFAULT_AVATAR ? undefined : avatar} fontSize="32px"
+            border="1px solid" borderColor="stroke.subtle" />
+          <span className={styles.camera}><Camera size={19} /></span>
+        </button>
+        <p className={styles.hint}>{uploadingAvatar ? "上传中…" : "点击更换头像 · 最大 8 MB"}</p>
+        <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={handleFileChange} />
+      </div>
+      <div className={styles.group}>
+        <label>显示名称<input value={displayName} onChange={event => setDisplayName(event.target.value)}
+          maxLength={40} placeholder="输入显示名称" disabled={saving} /></label>
+        <label>当前账号<input value={username} readOnly /></label>
+      </div>
+      {hasChanged && <div className={styles.actions}>
+        <Button variant="ghost" onClick={resetForm} isDisabled={saving || uploadingAvatar}>撤销更改</Button>
+        <Button type="submit" variant="primary" isLoading={saving} isDisabled={uploadingAvatar}>
+          保存更改
         </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={handleSave}
-          isLoading={saving}
-          isDisabled={!hasChanged || uploadingAvatar}
-        >
-          保存设置
-        </Button>
-      </AppPanelFooter>
-    </Flex>
+      </div>}
+    </form>
   );
 }

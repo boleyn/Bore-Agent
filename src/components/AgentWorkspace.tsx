@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { deviceDisplayName } from "@/shared/localDevice/displayName";
 import { useRouter } from "next/router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -44,7 +45,6 @@ import {
   FolderPlus,
   HardDrive,
   Home,
-  LayoutGrid,
   MonitorSmartphone,
   Library,
   Laptop,
@@ -53,7 +53,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
-  Blocks,
   Plus,
   Search,
   SlidersHorizontal,
@@ -141,14 +140,17 @@ export default function AgentWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [showAllProjects, setShowAllProjects] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEffect(() => { setSidebarOpen(window.matchMedia("(min-width: 768px)").matches); }, []);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { setSidebarOpen(window.matchMedia("(min-width: 768px)").matches); });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const closeMobileSidebar = () => {
     if (window.matchMedia("(max-width: 767px)").matches) setSidebarOpen(false);
   };
 
   const [selectedProjectToken, setActiveToken] = useState<string>(initialProjectToken || "");
   const [embeddedChatId, setEmbeddedChatId] = useState<string | undefined>(undefined);
-  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>(() => initialProjectToken ? { [initialProjectToken]: true } : {});
   const router = useRouter();
   const { query } = router;
   const parsedRoute = parseWorkspaceRoute(router.asPath, query);
@@ -167,14 +169,13 @@ export default function AgentWorkspace({
       : selectedProjectToken
   );
   const visibleChatId = activeNav === "chat" ? routeChatId : embeddedChatId;
-  const lastChatRoute = useRef<{ token: string; chatId?: string }>();
+  const lastChatRoute = useRef<{ token: string; chatId?: string }>(undefined);
 
   const resolvedProjectToken = routeProject?.token;
-  useEffect(() => {
-    if (!resolvedProjectToken) return;
+  if (useInputsChanged(resolvedProjectToken) && resolvedProjectToken) {
     setActiveToken(resolvedProjectToken);
     setExpandedProjects((prev) => prev[resolvedProjectToken] ? prev : { ...prev, [resolvedProjectToken]: true });
-  }, [resolvedProjectToken]);
+  }
 
   useEffect(() => {
     if (activeNav === "chat" && activeToken) {
@@ -214,11 +215,11 @@ export default function AgentWorkspace({
   const [artifactRevision, setArtifactRevision] = useState<{ text: string; onApplied: () => void }>();
   const [selectedFilePath, setSelectedFilePath] = useState<string>("");
 
-  useEffect(() => {
+  if (useInputsChanged(activeToken, visibleChatId)) {
     setSelectedFilePath("");
     setArtifactVersion(undefined);
     setFilesDrawerOpen(false);
-  }, [activeToken, visibleChatId]);
+  }
 
   const devicesModal = useDisclosure();
   const [deviceAccessByProject, setDeviceAccessByProject] = useState<Record<string, DeviceAccess | undefined>>({});
@@ -240,9 +241,7 @@ export default function AgentWorkspace({
     fileChat.chatId === visibleChatId ? fileChat : undefined;
   const fileChatOpen = currentFileChat?.minimized === false;
   const [chatWasOpened, setChatWasOpened] = useState(false);
-  useEffect(() => {
-    if (router.isReady && (activeNav === "chat" || fileChatOpen)) setChatWasOpened(true);
-  }, [router.isReady, activeNav, fileChatOpen]);
+  if (!chatWasOpened && router.isReady && (activeNav === "chat" || fileChatOpen)) setChatWasOpened(true);
   const [librarySearch,setLibrarySearch] = useState("");
   const [librarySidebarOpen,setLibrarySidebarOpen] = useState(true);
   const libraryNavButton = useRef<HTMLButtonElement>(null);
@@ -388,17 +387,20 @@ export default function AgentWorkspace({
   }, []);
 
   useEffect(() => {
-    void fetchProjects();
-    void fetchPairedDevices();
-    void fetchCloudHostStatus();
+    const frame = requestAnimationFrame(() => {
+      void fetchProjects();
+      void fetchPairedDevices();
+      void fetchCloudHostStatus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [fetchProjects, fetchPairedDevices, fetchCloudHostStatus]);
 
-  useEffect(() => {
+  if (useInputsChanged(initialProjectToken)) {
     if (initialProjectToken) {
       setActiveToken(initialProjectToken);
       setExpandedProjects((prev) => ({ ...prev, [initialProjectToken]: true }));
     }
-  }, [initialProjectToken]);
+  }
 
 
   const activeProject = useMemo(
@@ -691,7 +693,8 @@ export default function AgentWorkspace({
 
   const workspaceChatHeader = activeNav !== "schedules" && !fileChatOpen ? (
         <Flex
-          minH="52px"
+          minH="64px"
+          borderBottom="1px solid" borderColor="stroke.light"
           flexWrap="wrap"
           gap={2}
           py={2}
@@ -704,7 +707,7 @@ export default function AgentWorkspace({
             {!sidebarOpen ? (
               <IconButton
                 aria-label="展开侧边栏"
-                icon={<PanelLeftOpen size={17} />}
+                icon={<PanelLeftOpen size={20} />}
                 size="sm"
                 variant="ghost"
                 onClick={() => setSidebarOpen(true)}
@@ -718,13 +721,13 @@ export default function AgentWorkspace({
                   variant="ghost"
                   px={2}
                   fontWeight="600"
-                  fontSize="14px"
+                  fontSize="16px"
                   color="ink.primary"
                   leftIcon={
                     activeProject.workspace?.kind === "connector" ? (
-                      <HardDrive size={15} />
+                      <HardDrive size={19} />
                     ) : (
-                      <Folder size={15} />
+                      <Folder size={19} />
                     )
                   }
                   rightIcon={<ChevronDown size={14} color="#8f8f8f" />}
@@ -755,7 +758,7 @@ export default function AgentWorkspace({
                   >
                     项目设置与说明
                   </MenuItem>
-                  <MenuItem icon={<FolderPlus size={14} />} onClick={createModal.onOpen}>
+                  <MenuItem icon={<FolderPlus size={19} />} onClick={createModal.onOpen}>
                     新建项目
                   </MenuItem>
                 </MenuList>
@@ -788,8 +791,8 @@ export default function AgentWorkspace({
               onClose={() => setFloatingResourcesOpen(false)}
             >
               <PopoverTrigger>
-                <IconButton aria-label="会话资源" title={`会话资源 (${artifactCount} 项输出)`}
-                  icon={<SlidersHorizontal size={17} />} size="sm" variant="ghost" borderRadius="lg"
+                <IconButton color={filesDrawerOpen ? "brand.action" : "ink.secondary"} aria-label="会话资源" title={`会话资源 (${artifactCount} 项输出)`}
+                  icon={<SlidersHorizontal size={21} />} size="sm" variant="ghost" borderRadius="lg"
                   bg={floatingResourcesOpen || filesDrawerOpen ? "surface.active" : "transparent"}
                 />
               </PopoverTrigger>
@@ -885,10 +888,11 @@ export default function AgentWorkspace({
               <Flex h="100%" align="center" justify="center" role="status"><Spinner size="sm" label="正在加载工作区" /></Flex>
             ) : (
               <Flex h="100%" align="center" justify="center" direction="column" gap={3}>
-                <Text color="gray.500" fontSize="14px">
+                <Text as="h1" fontSize="28px" fontWeight="650">欢迎使用伯仁</Text>
+                <Text color="ink.secondary" fontSize="16px">
                   创建一个项目文件夹开始与智能体对话
                 </Text>
-                <Button size="sm" onClick={createModal.onOpen}>
+                <Button variant="primary" mt={3} size="lg" leftIcon={<FolderPlus size={21}/>} onClick={createModal.onOpen}>
                   新建项目
                 </Button>
               </Flex>
@@ -908,10 +912,11 @@ export default function AgentWorkspace({
 
   return (
     <Flex h="100dvh" w="100%" overflow="hidden" bg="surface.canvas" color="ink.primary">
-      {/* 最左侧极窄 Icon Rail（桌面端常驻，对齐 ChatGPT 导航条） */}
+      {/* 最左侧主导航 */}
       <Flex
         display={{ base: "none", md: "flex" }}
-        w="52px"
+        w="62px"
+        className="workspace-rail"
         flexShrink={0}
         direction="column"
         align="center"
@@ -925,9 +930,10 @@ export default function AgentWorkspace({
           <Tooltip label="主页" placement="right">
             <IconButton
               aria-label="主页"
-              icon={<Home size={20} />}
+              icon={<Home size={24} />}
               size="md"
               variant="ghost"
+              aria-current={activeNav === "chat" ? "page" : undefined}
               color={activeNav === "chat" ? "ink.primary" : "ink.secondary"}
               bg={activeNav === "chat" ? "surface.active" : "transparent"}
               onClick={() => {
@@ -939,7 +945,7 @@ export default function AgentWorkspace({
           <Tooltip label="新聊天" placement="right">
             <IconButton
               aria-label="新聊天"
-              icon={<SquarePen size={20} />}
+              icon={<SquarePen size={24} />}
               size="md"
               variant="ghost"
               color="ink.secondary"
@@ -953,9 +959,10 @@ export default function AgentWorkspace({
             <IconButton
               ref={libraryNavButton}
               aria-label="资料空间"
-              icon={<Library size={20} />}
+              icon={<Library size={24} />}
               size="md"
               variant="ghost"
+              aria-current={activeNav === "library" ? "page" : undefined}
               color={activeNav === "library" ? "ink.primary" : "ink.secondary"}
               bg={activeNav === "library" ? "surface.active" : "transparent"}
               onClick={openLibraryHome}
@@ -964,9 +971,10 @@ export default function AgentWorkspace({
           <Tooltip label="项目" placement="right">
             <IconButton
               aria-label="项目列表"
-              icon={<Folder size={20} />}
+              icon={<Folder size={24} />}
               size="md"
               variant="ghost"
+              aria-current={activeNav === "projects" ? "page" : undefined}
               color={activeNav === "projects" ? "ink.primary" : "ink.secondary"}
               bg={activeNav === "projects" ? "surface.active" : "transparent"}
               onClick={() => setActiveNav("projects")}
@@ -975,9 +983,10 @@ export default function AgentWorkspace({
           <Tooltip label="定时任务" placement="right">
             <IconButton
               aria-label="定时任务"
-              icon={<Clock size={20} />}
+              icon={<Clock size={24} />}
               size="md"
               variant="ghost"
+              aria-current={activeNav === "schedules" ? "page" : undefined}
               color={activeNav === "schedules" ? "ink.primary" : "ink.secondary"}
               bg={activeNav === "schedules" ? "surface.active" : "transparent"}
               onClick={() => setActiveNav("schedules")}
@@ -986,9 +995,10 @@ export default function AgentWorkspace({
           <Tooltip label="插件" placement="right">
             <IconButton
               aria-label="插件"
-              icon={<ChatGptPluginsRailIcon size={21} />}
+              icon={<ChatGptPluginsRailIcon size={25} />}
               size="md"
               variant="ghost"
+              aria-current={activeNav === "plugins" || activeNav === "skills" ? "page" : undefined}
               color={activeNav === "plugins" || activeNav === "skills" ? "ink.primary" : "ink.secondary"}
               bg={activeNav === "plugins" || activeNav === "skills" ? "surface.active" : "transparent"}
               onClick={() => setActiveNav("plugins")}
@@ -997,9 +1007,10 @@ export default function AgentWorkspace({
           <Tooltip label="我的设备" placement="right">
             <IconButton
               aria-label="我的设备"
-              icon={<MonitorSmartphone size={20} />}
+              icon={<MonitorSmartphone size={24} />}
               size="md"
               variant="ghost"
+              aria-current={activeNav === "devices" ? "page" : undefined}
               color={activeNav === "devices" ? "ink.primary" : "ink.secondary"}
               bg={activeNav === "devices" ? "surface.active" : "transparent"}
               onClick={() => setActiveNav("devices")}
@@ -1008,7 +1019,7 @@ export default function AgentWorkspace({
         </VStack>
 
         <VStack spacing={2.5}>
-          <UserAccountMenu user={user} loadingUser={false} showWorkspaceSettings compact />
+          <UserAccountMenu user={user} loadingUser={false} compact />
         </VStack>
       </Flex>
 
@@ -1125,7 +1136,7 @@ export default function AgentWorkspace({
           w={{ base: "min(280px, 85vw)", md: `${SIDEBAR_DEFAULT_WIDTH}px` }}
           title={
             <HStack spacing={2} minW={0}>
-              <Box as="img" src="/icon/logo.svg" w="24px" h="24px" borderRadius="6px" alt="伯仁" flexShrink={0} />
+              <Box as="img" src="/icon/logo.svg" w="36px" h="36px" borderRadius="10px" alt="伯仁" flexShrink={0} />
               <Text fontSize="inherit" fontWeight="inherit" color="inherit" noOfLines={1}>
                 伯仁
               </Text>
@@ -1163,7 +1174,7 @@ export default function AgentWorkspace({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索项目或会话..."
-                  fontSize="13px"
+                  fontSize="14px"
                   borderRadius="8px"
                   autoFocus
                 />
@@ -1172,7 +1183,7 @@ export default function AgentWorkspace({
           }
           primaryAction={
             <SidebarActionButton
-              leftIcon={<SquarePen size={SIDEBAR_ICON_SIZE} />}
+              fontWeight="500" leftIcon={<SquarePen size={SIDEBAR_ICON_SIZE} />}
               onClick={() => {
                 if (activeProject) handleNewConversationInProject(activeProject.token);
                 else createModal.onOpen();
@@ -1184,7 +1195,7 @@ export default function AgentWorkspace({
           footer={
             <>
               <Button variant="ghost" size="sm" leftIcon={<Library size={16} />} onClick={() => { closeMobileSidebar(); setActiveNav("library"); }}>资料空间</Button>
-              <UserAccountMenu user={user} loadingUser={false} showWorkspaceSettings />
+              <UserAccountMenu user={user} loadingUser={false} />
             </>
           }
           footerProps={{
@@ -1199,7 +1210,7 @@ export default function AgentWorkspace({
               </Flex>
             ) : filteredProjects.length === 0 ? (
               <VStack py={8} spacing={2.5} px={3} textAlign="center">
-                <Text fontSize="13px" color="ink.muted">
+                <Text fontSize="14px" color="ink.muted">
                   {searchQuery.trim() ? "没有找到匹配结果" : "暂无项目"}
                 </Text>
                 <Button size="xs" variant="outline" leftIcon={<Plus size={13} />} onClick={createModal.onOpen}>
@@ -1216,7 +1227,7 @@ export default function AgentWorkspace({
                       <Tooltip label="新建项目">
                         <IconButton
                           aria-label="新建项目"
-                          icon={<FolderPlus size={14} />}
+                          icon={<FolderPlus size={19} />}
                           size="xs"
                           boxSize="24px"
                           minW="24px"
@@ -1264,15 +1275,15 @@ export default function AgentWorkspace({
                               />
                               <Box color="ink.secondary" flexShrink={0}>
                                 {isConnectorProject ? (
-                                  <HardDrive size={15} />
+                                  <HardDrive size={19} />
                                 ) : isExpanded ? (
-                                  <FolderOpen size={15} />
+                                  <FolderOpen size={19} />
                                 ) : (
-                                  <Folder size={15} />
+                                  <Folder size={19} />
                                 )}
                               </Box>
                               <Text
-                                fontSize="13.5px"
+                                fontSize="15px"
                                 fontWeight={isActiveProject || activeToken === project.token ? "500" : "400"}
                                 color="ink.primary"
                                 noOfLines={1}
@@ -1373,7 +1384,7 @@ export default function AgentWorkspace({
                                       py={1.5}
                                       borderRadius="8px"
                                       cursor="pointer"
-                                      bg={selected ? "surface.active" : "transparent"}
+                                      minH="40px" bg={selected ? "surface.active" : "transparent"}
                                       _hover={{
                                         bg: selected ? "surface.active" : "surface.hover",
                                         "& .conv-del": { opacity: 1 },
@@ -1382,12 +1393,12 @@ export default function AgentWorkspace({
                                     >
                                       <HStack spacing={2} minW={0} flex="1">
                                         <Box color="ink.muted" flexShrink={0}>
-                                          <MessageSquare size={13} />
+                                          <MessageSquare size={16} color={selected ? "var(--chakra-colors-brand-action)" : undefined} />
                                         </Box>
                                         <Text
-                                          fontSize="13px"
+                                          fontSize="14px"
                                           color="ink.primary"
-                                          fontWeight={selected ? "500" : "400"}
+                                          fontWeight={selected ? "600" : "400"}
                                           noOfLines={1}
                                         >
                                           {conv.title || "新对话"}
@@ -1396,7 +1407,7 @@ export default function AgentWorkspace({
                                       <IconButton
                                         className="conv-del"
                                         aria-label="删除会话"
-                                        icon={<Trash2 size={12} />}
+                                        icon={<Trash2 size={16} />}
                                         size="xs"
                                         variant="ghost"
                                         opacity={0}
@@ -1446,7 +1457,6 @@ export default function AgentWorkspace({
         title="新建项目"
         initialFocusRef={newProjectNameRef}
         size="sm"
-        cornerRadius="10px"
         onSubmit={(e) => {
           e.preventDefault();
           void handleCreateProject();
@@ -1471,7 +1481,7 @@ export default function AgentWorkspace({
       >
         <VStack align="stretch" spacing={4}>
           <FormControl id="new-project-name" isRequired>
-            <FormLabel fontSize="13px" fontWeight="500" color="ink.primary">
+            <FormLabel fontSize="14px" fontWeight="500" color="ink.primary">
               项目名称
             </FormLabel>
             <Input
@@ -1490,7 +1500,7 @@ export default function AgentWorkspace({
           </FormControl>
 
           <FormControl as="fieldset">
-            <FormLabel as="legend" fontSize="13px" color="ink.primary">工作空间</FormLabel>
+            <FormLabel as="legend" fontSize="14px" color="ink.primary">工作空间</FormLabel>
             <RadioGroup name="workspaceKind" value={newWorkspaceKind} onChange={(value) => {
               setNewWorkspaceKind(value === "connector" ? "connector" : "remote-vm");
               setChoosingFolderDevice(false);
@@ -1499,14 +1509,14 @@ export default function AgentWorkspace({
                 if (online?.length === 1) setNewWorkspaceDeviceId(previous => previous || online[0].deviceId);
               });
             }}>
-              <HStack spacing={1} p={1} bg="surface.rail" borderRadius="8px" sx={{
+              <HStack spacing={1} p={1} bg="surface.rail" borderRadius="14px" sx={{
                 "& > label": {
                   flex: 1,
-                  minHeight: "36px",
+                  minHeight: "42px",
                   justifyContent: "center",
-                  borderRadius: "5px",
+                  borderRadius: "11px",
                   _hover: { bg: "surface.hover" },
-                  "&[data-checked]": { bg: "surface.canvas", boxShadow: "sm" },
+                  "&[data-checked]": { bg: "surface.canvas", color: "ink.primary", boxShadow: "0 1px 5px rgba(20,40,70,.14)" },
                   "& .chakra-radio__control": { display: "none" },
                   "&:focus-within": { outline: "2px solid", outlineColor: "ink.primary", outlineOffset: "1px" },
                 },
@@ -1517,8 +1527,8 @@ export default function AgentWorkspace({
                 ] as const).map(({ value, label, Icon }) => (
                   <Radio key={value} value={value} colorScheme="gray" spacing={0}>
                     <HStack spacing={1.5}>
-                      <Icon aria-hidden="true" size={15} />
-                      <Text fontSize="13px" fontWeight={newWorkspaceKind === value ? "600" : "500"}>{label}</Text>
+                      <Icon aria-hidden="true" size={20} />
+                      <Text fontSize="14px" fontWeight={newWorkspaceKind === value ? "600" : "500"}>{label}</Text>
                     </HStack>
                   </Radio>
                 ))}
@@ -1528,7 +1538,7 @@ export default function AgentWorkspace({
           {newWorkspaceKind === "connector" && (
             <VStack align="stretch" spacing={3} pt={3} borderTop="1px solid" borderColor="stroke.light">
               <HStack align="center" spacing={2}>
-                <Text id="new-project-device-label" fontSize="13px" w="64px" flexShrink={0}>设备</Text>
+                <Text id="new-project-device-label" fontSize="14px" w="64px" flexShrink={0}>设备</Text>
                 <Box flex={1} minW={0}>
                   <ProjectWorkspaceSelect labelId="new-project-device-label" value={newWorkspaceDeviceId}
                     placeholder="选择设备" emptyMessage="暂无设备" onOpen={() => void fetchPairedDevices()}
@@ -1547,7 +1557,7 @@ export default function AgentWorkspace({
                 <Button type="button" size="xs" variant="ghost" flexShrink={0} onClick={devicesModal.onOpen}>管理</Button>
               </HStack>
               <HStack align="center" spacing={2}>
-                <Text id="new-project-workdir-label" fontSize="13px" w="64px" flexShrink={0}>工作目录</Text>
+                <Text id="new-project-workdir-label" fontSize="14px" w="64px" flexShrink={0}>工作目录</Text>
                 <Box flex={1} minW={0}>
                   <Button type="button" size="sm" variant="outline" w="full" justifyContent="space-between"
                     aria-expanded={choosingFolderDevice || !!deviceWorkdirs}
@@ -1581,7 +1591,7 @@ export default function AgentWorkspace({
         </VStack>
       </AppDialog>
 
-      <AppDialog isOpen={!!deviceWorkdirs && createModal.isOpen} title="选择工作目录" size="md" cornerRadius="8px"
+      <AppDialog isOpen={!!deviceWorkdirs && createModal.isOpen} title="选择工作目录" size="md"
         onClose={closeFolderPicker} footer={<>
           <Button variant="ghost" size="sm" onClick={closeFolderPicker}>取消</Button>
           <Button variant="primary" size="sm" isDisabled={!deviceWorkdirs?.workdirs || !(highlightedFolder || deviceWorkdirs.current)}
@@ -1616,6 +1626,7 @@ export default function AgentWorkspace({
         isOpen={deleteConfirmModal.isOpen}
         onClose={deleteConfirmModal.onClose}
         title="删除项目？"
+        emblem={<Box mx="auto" mb={3} w="fit-content" p={3} color="red.600" bg="red.50" borderRadius="full"><Trash2 size={28} /></Box>}
         initialFocusRef={cancelDeleteRef}
         size="sm"
         footer={
@@ -1638,7 +1649,7 @@ export default function AgentWorkspace({
           </>
         }
       >
-        <Text fontSize="13.5px" color="ink.secondary" lineHeight="1.6">
+        <Text fontSize="15px" color="ink.secondary" lineHeight="1.6">
           确定要删除项目「<strong>{pendingDeleteProject?.name}</strong>」吗？该项目下的所有会话和云端工作区文件将被永久删除，且无法恢复。
         </Text>
       </AppDialog>

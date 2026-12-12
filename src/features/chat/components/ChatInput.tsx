@@ -1,3 +1,4 @@
+import ComposerSkillOptions from "./ComposerSkillOptions";
 import AttachmentFilename from "./AttachmentFilename";
 import ImageCreationTemplates from "./ImageCreationTemplates";
 import { getCloudHostStatusMeta } from "@shared/sandbox/cloudHostStatus";
@@ -20,14 +21,11 @@ import {
   MenuGroup,
   MenuOptionGroup,
   Text,
-  Textarea,
-  useTheme,
   useToast,
 } from "@chakra-ui/react";
 import {
   ArrowLeft,
   ArrowUp,
-  Check,
   ChevronRight,
   Cloud,
   CircleAlert,
@@ -46,7 +44,6 @@ import type { PluginItem } from "@/types/plugin";
 import useDriveConnected from "@/components/agent-workspace/useDriveConnected";
 import LibraryItemIcon from "@/components/agent-workspace/LibraryItemIcon";
 import { getFileIcon } from "@fastgpt/global/common/file/icon";
-import { AgentSkillsIcon } from "@components/common/Icon";
 import { ChatGptPluginsRailIcon, ChatGptSkillsNavIcon } from "@components/customize/CustomizeIcons";
 import { createId } from "@shared/chat/messages";
 import { useTranslation } from "next-i18next";
@@ -58,7 +55,6 @@ import {
   type ChatInputFile,
   type ChatInputProps,
   type ChatInputSubmitPayload,
-  type ReasoningEffortLevel,
 } from "../types/chatInput";
 import type { UploadedFileArtifact } from "../types/fileArtifact";
 import { formatUserSkillTag, normalizeAttachmentWorkspacePath, toFileTagLabel } from "../utils/chatPanelUtils";
@@ -75,6 +71,16 @@ type LocalInputFile = ChatInputFile & {
   uploadedArtifact?: UploadedFileArtifact;
   uploadError?: string;
 };
+
+function usePickerIndex(open: boolean, query: string, count: number) {
+  const key = open ? query : null;
+  const [previous, setPrevious] = useState(key);
+  const [index, setIndex] = useState(0);
+  const bounded = previous === key ? Math.min(index, Math.max(0, count - 1)) : 0;
+  if (previous !== key) setPrevious(key);
+  if (index !== bounded) setIndex(bounded);
+  return [bounded, setIndex] as const;
+}
 
 const ChatInput = ({
   placeholder,
@@ -203,10 +209,7 @@ const ChatInput = ({
       .catch(() => setComposerPluginsFailed(true));
   };
   const { t } = useTranslation();
-  const theme = useTheme() as Record<string, any>;
-  const chatInputTheme = theme?.workspace?.chatInput || {};
-  const skillTheme = chatInputTheme?.skillMention || {};
-  const pendingLibraryMention = useRef<{text:string;start:number;end:number}>();
+  const pendingLibraryMention = useRef<{text:string;start:number;end:number}>(undefined);
   const [libraryQuery, setLibraryQuery] = useState<string>();
   const [librarySource, setLibrarySource] = useState<"library" | "drive">("library");
   const driveConnected = useDriveConnected();
@@ -214,20 +217,25 @@ const ChatInput = ({
   const imageMode = Boolean(draftStorageKey && imageModeKey === draftStorageKey);
   const [text, setText] = useState("");
   const [loadedDraftKey, setLoadedDraftKey] = useState<string>();
-  useEffect(() => {
-    if (!draftStorageKey) return;
+  if (loadedDraftKey !== draftStorageKey) {
+    let draft = "";
+    let image = false;
     try {
-      setImageModeKey(sessionStorage.getItem(draftStorageKey+":image-mode") ? draftStorageKey : undefined);
-      setText(sessionStorage.getItem(draftStorageKey) ?? "");
+      if (draftStorageKey && typeof window !== "undefined") {
+        image = !!sessionStorage.getItem(draftStorageKey + ":image-mode");
+        draft = sessionStorage.getItem(draftStorageKey) ?? "";
+      }
     } catch {
       // Storage can be unavailable in restricted browser sessions.
     }
+    setText(draft);
+    setImageModeKey(image ? draftStorageKey : undefined);
     setLoadedDraftKey(draftStorageKey);
-  }, [draftStorageKey]);
+  }
   useEffect(() => {
     if (!artifactRevision) return;
-    setText((draft) => draft ? `${draft}\n\n${artifactRevision.text}` : artifactRevision.text);
     const frame = requestAnimationFrame(() => {
+      setText((draft) => draft ? `${draft}\n\n${artifactRevision.text}` : artifactRevision.text);
       const editor = textAreaRef.current;
       if (editor) focusEditor(editor);
       artifactRevision.onApplied();
@@ -246,20 +254,19 @@ const ChatInput = ({
   const [files, setFiles] = useState<LocalInputFile[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
-  const [activeSkillIndex, setActiveSkillIndex] = useState(0);
-  const [activeFileIndex, setActiveFileIndex] = useState(0);
   const [skillQuery, setSkillQuery] = useState("");
   const [fileQuery, setFileQuery] = useState("");
   const [selectedFilePaths, setSelectedFilePaths] = useState<string[]>([]);
-  useEffect(() => {
-    const requestedPath = addFileRequest?.path?.trim();
-    if (!requestedPath) return;
+  const [lastFileRequest, setLastFileRequest] = useState<number>();
+  const requestedPath = addFileRequest?.path?.trim();
+  if (requestedPath && addFileRequest?.version !== lastFileRequest) {
+    setLastFileRequest(addFileRequest?.version);
     const normalizedPath = requestedPath.startsWith("/") ? requestedPath : `/${requestedPath}`;
     setSelectedFilePaths((current) =>
       current.includes(normalizedPath) ? current : [...current, normalizedPath]
     );
-    textAreaRef.current?.focus();
-  }, [addFileRequest]);
+  }
+  useEffect(() => { if (requestedPath) textAreaRef.current?.focus(); }, [requestedPath, addFileRequest?.version]);
   useEffect(() => {
     if (!focusInputSignal) return;
     const frame = requestAnimationFrame(() => {
@@ -272,7 +279,7 @@ const ChatInput = ({
   const inputBaseHeight = 50;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textAreaRef = useRef<HTMLDivElement>(null);
-  const editorSelection = useRef<{ start: number; end: number }>();
+  const editorSelection = useRef<{ start: number; end: number }>(undefined);
   const skillPickerRef = useRef<HTMLDivElement | null>(null);
   const filePickerRef = useRef<HTMLDivElement | null>(null);
   const updateTriggerState = useCallback((value: string, cursorPosition: number) => {
@@ -333,14 +340,17 @@ const ChatInput = ({
     const requestedSkills = selectedSkills?.length ? selectedSkills : selectedSkill ? [selectedSkill] : [];
     if (!requestedSkills.some(Boolean)) return;
 
-    setText((current) => {
-      const existing = new Set(Array.from(current.matchAll(skillTokenPattern()), (match) => decodeSkillTokenName(match[1])));
-      const additions = Array.from(new Set(requestedSkills.filter((name) => name && !existing.has(name))), skillToken);
-      if (additions.length === 0) return current;
-      return current + (current && !/\s$/.test(current) ? " " : "") + additions.join(" ") + " ";
+    const frame = requestAnimationFrame(() => {
+      setText((current) => {
+        const existing = new Set(Array.from(current.matchAll(skillTokenPattern()), (match) => decodeSkillTokenName(match[1])));
+        const additions = Array.from(new Set(requestedSkills.filter((name) => name && !existing.has(name))), skillToken);
+        if (additions.length === 0) return current;
+        return current + (current && !/\s$/.test(current) ? " " : "") + additions.join(" ") + " ";
+      });
+      if (onChangeSelectedSkills) onChangeSelectedSkills([]);
+      else onChangeSelectedSkill?.(undefined);
     });
-    if (onChangeSelectedSkills) onChangeSelectedSkills([]);
-    else onChangeSelectedSkill?.(undefined);
+    return () => cancelAnimationFrame(frame);
   }, [draftStorageKey, loadedDraftKey, onChangeSelectedSkill, onChangeSelectedSkills, selectedSkill, selectedSkills]);
 
   const [disabledManagedSkills, setDisabledManagedSkills] = useState<Set<string>>(() => new Set());
@@ -448,32 +458,20 @@ const ChatInput = ({
 
   useEffect(() => {
     if (!prefillVersion || !prefillText?.trim()) return;
-    setText((prev) => {
-      const current = prev.trim();
-      if (!current) return prefillText.trim();
-      return `${prev}\n${prefillText.trim()}`;
-    });
     const frame = requestAnimationFrame(() => {
+      setText((prev) => {
+        const current = prev.trim();
+        if (!current) return prefillText.trim();
+        return `${prev}\n${prefillText.trim()}`;
+      });
       const editor = textAreaRef.current;
       if (editor) focusEditor(editor);
     });
     return () => cancelAnimationFrame(frame);
   }, [prefillText, prefillVersion]);
 
-  useEffect(() => {
-    setActiveSkillIndex(0);
-  }, [skillQuery, showSkillPicker]);
-  useEffect(() => {
-    setActiveFileIndex(0);
-  }, [fileQuery, showFilePicker]);
-  useEffect(() => {
-    if (!showSkillPicker || filteredSkillOptions.length === 0) return;
-    setActiveSkillIndex((prev) => Math.min(prev, filteredSkillOptions.length - 1));
-  }, [filteredSkillOptions.length, showSkillPicker]);
-  useEffect(() => {
-    if (!showFilePicker || filteredFileOptions.length === 0) return;
-    setActiveFileIndex((prev) => Math.min(prev, filteredFileOptions.length - 1));
-  }, [filteredFileOptions.length, showFilePicker]);
+  const [activeSkillIndex, setActiveSkillIndex] = usePickerIndex(showSkillPicker, skillQuery, filteredSkillOptions.length);
+  const [activeFileIndex, setActiveFileIndex] = usePickerIndex(showFilePicker, fileQuery, filteredFileOptions.length);
   useEffect(() => {
     if (!showSkillPicker) return;
     const container = skillPickerRef.current;
@@ -514,6 +512,13 @@ const ChatInput = ({
     },
     [mentionRange, text]
   );
+  function toggleSkill(name: string, checked: boolean) {
+    if (!checked) return applySelectedSkill(name);
+    setText(current => current.replace(skillTokenPattern(), (token, encoded) =>
+      decodeSkillTokenName(encoded) === name ? "" : token
+    ));
+  }
+
   const applySelectedFile = useCallback(
     (filePath: string) => {
       if (!fileRange) return;
@@ -626,7 +631,7 @@ const ChatInput = ({
     },
     [uploadSingleFile]
   );
-  const pendingDraftFocus = useRef<{ key: string | undefined; draftText: string }>();
+  const pendingDraftFocus = useRef<{ key: string | undefined; draftText: string }>(undefined);
   useLayoutEffect(() => {
     const pending = pendingDraftFocus.current;
     const editor = textAreaRef.current;
@@ -641,25 +646,28 @@ const ChatInput = ({
     const draft = workspaceComposer?.libraryDraft;
     if (!draft || consumedLibraryDrafts.current.has(draft) ||
       loadedDraftKey !== draftStorageKey || draftStorageKey !== `aistudio:draft:${workspaceComposer?.projectToken}:${draft.chatId}`) return;
-    consumedLibraryDrafts.current.add(draft);
-    if (draft.imageMode) {
-      setImageModeKey(draftStorageKey);
-      try { sessionStorage.setItem(draftStorageKey+":image-mode","1"); } catch {}
-      requestAnimationFrame(() => textAreaRef.current?.focus());
-    }
-    let draftText = draft.text ?? "";
-    for (const name of new Set(draft.skills)) {
-      const mention = `@${name}`;
-      draftText = draftText.includes(mention)
-        ? draftText.replace(mention, () => skillToken(name))
-        : [skillToken(name), draftText].filter(Boolean).join(" ");
-    }
-    if (draftText) {
-      pendingDraftFocus.current = { key: draftStorageKey, draftText };
-      setText((previous) => previous ? previous + "\n\n" + draftText : draftText);
-    }
-    if (draft.files.length) void onPickFiles(draft.files);
-    workspaceComposer?.onLibraryDraftConsumed?.();
+    const frame = requestAnimationFrame(() => {
+      consumedLibraryDrafts.current.add(draft);
+      if (draft.imageMode) {
+        setImageModeKey(draftStorageKey);
+        try { sessionStorage.setItem(draftStorageKey+":image-mode","1"); } catch {}
+        requestAnimationFrame(() => textAreaRef.current?.focus());
+      }
+      let draftText = draft.text ?? "";
+      for (const name of new Set(draft.skills)) {
+        const mention = `@${name}`;
+        draftText = draftText.includes(mention)
+          ? draftText.replace(mention, () => skillToken(name))
+          : [skillToken(name), draftText].filter(Boolean).join(" ");
+      }
+      if (draftText) {
+        pendingDraftFocus.current = { key: draftStorageKey, draftText };
+        setText((previous) => previous ? previous + "\n\n" + draftText : draftText);
+      }
+      if (draft.files.length) void onPickFiles(draft.files);
+      workspaceComposer?.onLibraryDraftConsumed?.();
+    });
+    return () => cancelAnimationFrame(frame);
   },[workspaceComposer,draftStorageKey,loadedDraftKey,onPickFiles]);
   const getPastedFiles = useCallback((data: DataTransfer | null) => {
     if (!data) return [] as File[];
@@ -718,7 +726,7 @@ const ChatInput = ({
   }, [canSend, imageMode, draftStorageKey, files, onSend, toast, reasoningEffort, selectedFilePaths, selectionQuotes, text, selectedSkillList, thinkingEnabled, showThinkingToggle, workspaceLayout]);
 
   return (
-    <Box px={4} py={3}>
+    <Box px={4} pt={3} pb={{ base: 3, md: 6 }}>
       <Flex
         ref={composerRef}
         bg="white"
@@ -726,18 +734,18 @@ const ChatInput = ({
         borderColor={
           workspaceLayout
             ? isFocused
-              ? "rgba(0,0,0,0.18)"
-              : "rgba(0,0,0,0.09)"
+              ? "rgba(0,0,0,.25)"
+              : "rgba(0,0,0,.13)"
             : isFocused
             ? "rgba(0,0,0,0.24)"
-            : "rgba(0,0,0,0.18)"
+            : "rgba(0,0,0,.25)"
         }
-        borderRadius={workspaceLayout ? "22px" : "26px"}
+        borderRadius={workspaceLayout ? "26px" : "26px"}
         boxShadow={
           workspaceLayout
             ? isFocused
-              ? "0px 4px 18px rgba(0, 0, 0, 0.06)"
-              : "0px 2px 10px rgba(0, 0, 0, 0.035)"
+              ? "0 4px 18px rgba(0,0,0,.065)"
+              : "0 2px 10px rgba(0,0,0,.04)"
             : isFocused
             ? "0px 5px 20px -4px rgba(19, 51, 107, 0.13)"
             : "0px 5px 16px -4px rgba(19, 51, 107, 0.08)"
@@ -796,7 +804,7 @@ const ChatInput = ({
                   }}
                 />
                 <Text
-                  fontSize="12.5px"
+                  fontSize="14px"
                   lineHeight="1.45"
                   color="#3f3f46"
                   noOfLines={4}
@@ -1090,12 +1098,12 @@ const ChatInput = ({
               multiple
             />
             <Menu placement="top-start" matchWidth modifiers={addMenuModifiers} isLazy onOpen={openAddMenu}>
-              <MenuButton as={IconButton} aria-label="添加文件和工具" icon={<Plus size={18} strokeWidth={1.8}/>}
+              <MenuButton as={IconButton} aria-label="添加文件和工具" icon={<Plus size={23} strokeWidth={1.8}/>}
                 isDisabled={isSending || isSubmitting} size="sm" variant="ghost" borderRadius="full"/>
               <Portal>
                 <MenuList w="full" minW={0} maxH="min(440px, 65dvh, var(--composer-menu-height, 440px))" overflowY="auto" overscrollBehavior="contain"
                   borderRadius="16px" p={1.5} borderColor="gray.200" boxShadow="lg"
-                  sx={{ ".chakra-menu__menuitem": { borderRadius: "9px", minHeight: "34px" } }}>
+                  sx={{ ".chakra-menu__menuitem": { borderRadius: "9px", minHeight: "38px" } }}>
                   {showMenuSkills ? (
                     <>
                       <MenuItem ref={skillMenuBackRef} icon={<ArrowLeft size={16} />} closeOnSelect={false} onClick={() => showSkillMenuPage(false)}>
@@ -1107,51 +1115,8 @@ const ChatInput = ({
                           暂无可用技能
                         </MenuItem>
                       ) : (
-                        availableSkillOptions.map((skill) => {
-                          const checked = selectedSkillList.includes(skill.name);
-                          return (
-                            <MenuItem
-                              key={skill.name}
-                              borderRadius="10px"
-                              px={2.5}
-                              py={2}
-                              bg={checked ? "rgba(2, 133, 255, 0.06)" : "transparent"}
-                              _hover={{ bg: checked ? "rgba(2, 133, 255, 0.1)" : "#F4F4F5" }}
-                              onClick={() => {
-                                if (!checked) {
-                                  applySelectedSkill(skill.name);
-                                  return;
-                                }
-                                setText((current) => current.replace(skillTokenPattern(), (token, name) =>
-                                  decodeSkillTokenName(name) === skill.name ? "" : token
-                                ));
-                              }}
-                            >
-                              <HStack justify="space-between" w="full" spacing={2.5}>
-                                <Flex align="center" gap={2} minW={0}>
-                                  <Box color={checked ? "#0285FF" : "#6B7280"} flexShrink={0}>
-                                    <ChatGptSkillsNavIcon size={14} />
-                                  </Box>
-                                  <Box minW={0}>
-                                    <Text fontSize="13px" fontWeight={checked ? "600" : "500"} color="#111827" noOfLines={1}>
-                                      {skill.name}
-                                    </Text>
-                                    {skill.description && (
-                                      <Text fontSize="11px" color="#6B7280" noOfLines={1}>
-                                        {skill.description}
-                                      </Text>
-                                    )}
-                                  </Box>
-                                </Flex>
-                                {checked ? (
-                                  <Box color="#0285FF" flexShrink={0}>
-                                    <Check size={14} />
-                                  </Box>
-                                ) : null}
-                              </HStack>
-                            </MenuItem>
-                          );
-                        })
+                        <ComposerSkillOptions availableSkillOptions={availableSkillOptions}
+                          selectedSkillList={selectedSkillList} toggleSkill={toggleSkill} />
                       )}
                       {workspaceComposer?.onOpenSkills && (
                         <>
@@ -1274,11 +1239,11 @@ const ChatInput = ({
                 {workspaceComposer?.onOpenDeviceManagement && (
                   <Menu onOpen={workspaceComposer.onOpenHostMenu} placement="top-start" gutter={8} isLazy>
                     <MenuButton as={Button} size="xs" h="30px" px={2.5} maxW="150px" variant="ghost"
-                      borderRadius="full" fontSize="12.5px" fontWeight="500" color="#374151"
+                      borderRadius="full" fontSize="14px" fontWeight="500" color="#374151"
                       _hover={{ bg: "#f4f4f5" }}
                       aria-label={`访问设备：${workspaceComposer.deviceAccessLabel}`}
                       isLoading={workspaceComposer.requestingDeviceAccess} loadingText="等待授权"
-                      leftIcon={(workspaceComposer.deviceAccessKind ?? workspaceComposer.projectDeviceKind) === "remote-vm" ? <Cloud size={14} /> : <Laptop size={14} />}
+                      leftIcon={(workspaceComposer.deviceAccessKind ?? workspaceComposer.projectDeviceKind) === "remote-vm" ? <Cloud size={18} /> : <Laptop size={18} />}
                       rightIcon={<ChevronRight size={13} color="#9ca3af" />}>
                       <Text as="span" isTruncated>{workspaceComposer.deviceAccessLabel || "访问设备"}</Text>
                     </MenuButton>
@@ -1427,7 +1392,7 @@ const ChatInput = ({
                 bg: isSending
                   ? "rgba(15, 23, 42, 0.14)"
                   : canSend
-                  ? "#111827"
+                  ? "brand.pressed"
                   : "#e4e4e7",
               }}
               aria-label={
@@ -1435,15 +1400,15 @@ const ChatInput = ({
                   ? t("chat:stop_generating", { defaultValue: "停止生成" })
                   : t("common:Send", { defaultValue: "发送" })
               }
-              bg={isSending ? "#f4f4f5" : canSend ? "#0f172a" : "#f4f4f5"}
+              bg={isSending ? "#f4f4f5" : canSend ? "brand.action" : "#e5e5e7"}
               color={isSending ? "#0f172a" : canSend ? "#ffffff" : "#71717a"}
               borderRadius="full"
-              h="34px"
+              h="38px"
               icon={
                 isSending ? (
                   <Square size={13} fill="currentColor" />
                 ) : (
-                  <ArrowUp size={17} strokeWidth={2.2} />
+                  <ArrowUp size={22} strokeWidth={2.2} />
                 )
               }
               isDisabled={!isSending && !canSend}
@@ -1455,8 +1420,8 @@ const ChatInput = ({
                 handleSend();
               }}
               type="button"
-              w="34px"
-              minW="34px"
+              w="38px"
+              minW="38px"
             />
           </Flex>
         </Flex>

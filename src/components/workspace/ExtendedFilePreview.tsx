@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { LibraryReadError, libraryReadMessage } from "@features/chat/services/libraryAttachment";
 import { redirectedToLogin } from "@features/chat/services/files";
 import InteractiveHtmlPreview from "./InteractiveHtmlPreview";
@@ -60,9 +61,11 @@ export default function ExtendedFilePreview({ url, name, onRetry, viewerRef, onS
     if (state.error && !state.loading) setResult({ error: "无法预览此文件的内容。" });
   }, [onStateChange]);
 
+  if (useInputsChanged(url, name, standalone)) {
+    setResult(undefined);
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setResult(undefined);
     fetch(url, { headers: withAuthHeaders(), signal: controller.signal })
       .then((response) => {
         if (redirectedToLogin(response)) throw new LibraryReadError(401,name);

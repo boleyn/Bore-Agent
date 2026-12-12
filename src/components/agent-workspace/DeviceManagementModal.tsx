@@ -103,13 +103,15 @@ export default function DeviceManagementModal({ isOpen, onClose }: DeviceManagem
 
   useEffect(() => {
     if (!isOpen) return;
-    setEditing(null);
-    setRevokeTarget(null);
-    setPairMessage("");
-    setInviteLink("");
-    void loadDevices();
+    const frame = requestAnimationFrame(() => {
+      setEditing(null);
+      setRevokeTarget(null);
+      setPairMessage("");
+      setInviteLink("");
+      void loadDevices();
+    });
     const timer = window.setInterval(() => { void loadDevices(true); }, 5000);
-    return () => window.clearInterval(timer);
+    return () => { cancelAnimationFrame(frame); window.clearInterval(timer); };
   }, [isOpen]);
 
   const createInvite = async () => {

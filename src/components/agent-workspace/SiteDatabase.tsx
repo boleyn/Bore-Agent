@@ -1,3 +1,4 @@
+import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { Box, Button, Flex, Heading, Text } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { withAuthHeaders } from "@features/auth/client/authClient";
@@ -10,11 +11,14 @@ export default function SiteDatabase({siteId}:{siteId:string}) {
   const [page,setPage] = useState<{rows:{id:string;data:unknown}[];next:string|null}>();
   const [failed,setFailed] = useState(false);
   const [attempt,setAttempt] = useState(0);
-  useEffect(()=>{
-    const controller = new AbortController();
+  if (useInputsChanged(siteId,attempt,table,after)) {
     setTables(undefined);
     setPage(undefined);
     setFailed(false);
+  }
+  useEffect(()=>{
+    const controller = new AbortController();
+
     async function load() {
       try {
         const query = new URLSearchParams();

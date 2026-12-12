@@ -1,4 +1,3 @@
-import type { Collection } from "mongodb";
 import { getMongoDb } from "../db/mongo";
 
 export type DevicePlatform = "darwin" | "linux" | "windows";

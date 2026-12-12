@@ -104,7 +104,7 @@ const RegisterForm = ({ setPageType, onSuccess }: Props) => {
           fontSize="md"
           lineHeight="1"
           fontWeight="medium"
-          bg="var(--ws-text-main)" color="white" borderRadius="12px" _hover={{ bg: "#303a48" }}
+          variant="primary" borderRadius="14px"
           isLoading={requesting}
           type="submit"
         >

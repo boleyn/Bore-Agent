@@ -22,7 +22,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
-  const sessionRequest = useRef<AbortController>();
+  const sessionRequest = useRef<AbortController>(undefined);
   const logoutPending = useRef(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);

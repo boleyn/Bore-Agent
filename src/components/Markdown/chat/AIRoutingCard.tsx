@@ -19,6 +19,7 @@ interface AIRoutingData {
 const AIRoutingCard: React.FC<AIRoutingCardProps> = ({ text }) => {
   const { t } = useTranslation();
 
+  let data: AIRoutingData;
   try {
     // Clean the text to handle potential extra content after JSON
     let cleanText = text.trim();
@@ -57,157 +58,154 @@ const AIRoutingCard: React.FC<AIRoutingCardProps> = ({ text }) => {
       cleanText = jsonLines.join('\n');
     }
 
-    const data: AIRoutingData = JSON.parse(cleanText);
+    data = JSON.parse(cleanText);
 
     // Validate that we have a proper object
     if (!data || typeof data !== 'object') {
       throw new Error('Parsed data is not a valid object');
     }
 
-    const selectedApp = data.selectedApp || t('dashboard_entries:unknown_app_fallback');
-    const reasonText = data.isManualSelection
-      ? t('dashboard_entries:manual_selection')
-      : t('dashboard_entries:intelligent_routing');
+  } catch {
+    return null;
+  }
 
-    if (!selectedApp || selectedApp === t('dashboard_entries:unknown_app_fallback')) return null;
+  const selectedApp = data.selectedApp || t('dashboard_entries:unknown_app_fallback');
+  const reasonText = data.isManualSelection
+    ? t('dashboard_entries:manual_selection')
+    : t('dashboard_entries:intelligent_routing');
 
-    const isError = !!data.error;
+  if (!selectedApp || selectedApp === t('dashboard_entries:unknown_app_fallback')) return null;
 
-    return (
+  const isError = !!data.error;
+
+  return (
+    <Box
+      mb={1.5}
+      position={'relative'}
+      minW={{ base: '320px', md: '500px' }}
+      maxW={'100%'}
+      w={'100%'}
+    >
       <Box
-        mb={1.5}
-        position={'relative'}
-        minW={{ base: '320px', md: '500px' }}
-        maxW={'100%'}
+        bg={'transparent'}
+        borderRadius={'lg'}
+        overflow={'hidden'}
+        border={'1px solid'}
+        borderColor={isError ? 'red.200' : 'green.200'}
+        _hover={{
+          borderColor: isError ? 'red.300' : 'green.300'
+        }}
         w={'100%'}
       >
+        {/* AI Routing Watermark - Bottom Right */}
         <Box
-          bg={'transparent'}
-          borderRadius={'lg'}
-          overflow={'hidden'}
-          border={'1px solid'}
-          borderColor={isError ? 'red.200' : 'green.200'}
+          position={'absolute'}
+          right={2}
+          zIndex={10}
+          opacity={0.6}
+          _hover={{ opacity: 0.9 }}
+          transition={'opacity 0.2s ease'}
+          bg={'rgba(255, 255, 255, 0.8)'}
+          backdropFilter={'blur(4px)'}
+          borderRadius={'md'}
+          px={3}
+          py={1.5}
+        >
+          <Flex align={'center'}>
+            <MyIcon
+              name={data.isManualSelection ? 'common/manualSelect' : 'core/app/simpleMode/ai'}
+              w={'20px'}
+            />
+            <Box
+              ml={1}
+              fontSize={'10px'}
+              color={'myGray.600'}
+              fontWeight={'500'}
+              whiteSpace={'nowrap'}
+            >
+              {data.isManualSelection
+                ? t('dashboard_entries:manual_selection')
+                : t('dashboard_entries:intelligent_routing')}
+            </Box>
+          </Flex>
+        </Box>
+        <Box
+          py={2}
+          px={3}
+          bg={'white'}
+          borderRadius={'0 0 lg lg'}
           _hover={{
-            borderColor: isError ? 'red.300' : 'green.300'
+            bg: 'myGray.25'
           }}
           w={'100%'}
+          maxW={'100%'}
         >
-          {/* AI Routing Watermark - Bottom Right */}
-          <Box
-            position={'absolute'}
-            right={2}
-            zIndex={10}
-            opacity={0.6}
-            _hover={{ opacity: 0.9 }}
-            transition={'opacity 0.2s ease'}
-            bg={'rgba(255, 255, 255, 0.8)'}
-            backdropFilter={'blur(4px)'}
-            borderRadius={'md'}
-            px={3}
-            py={1.5}
-          >
-            <Flex align={'center'}>
-              <MyIcon
-                name={data.isManualSelection ? 'common/manualSelect' : 'core/app/simpleMode/ai'}
-                w={'20px'}
-              />
+          <Flex align={'flex-start'}>
+            <Box
+              position={'relative'}
+              w={'2.5rem'}
+              h={'2.5rem'}
+              borderRadius={'lg'}
+              bg={'myGray.100'}
+              display={'flex'}
+              alignItems={'center'}
+              justifyContent={'center'}
+              flexShrink={0}
+              border={'1px solid'}
+              borderColor={'myGray.200'}
+            >
+              <Avatar src={data.appAvatar} w={'full'} h={'full'} borderRadius={'lg'} />
+              {/* Watermark status icon */}
               <Box
-                ml={1}
-                fontSize={'10px'}
-                color={'myGray.600'}
-                fontWeight={'500'}
-                whiteSpace={'nowrap'}
-              >
-                {data.isManualSelection
-                  ? t('dashboard_entries:manual_selection')
-                  : t('dashboard_entries:intelligent_routing')}
-              </Box>
-            </Flex>
-          </Box>
-          <Box
-            py={2}
-            px={3}
-            bg={'white'}
-            borderRadius={'0 0 lg lg'}
-            _hover={{
-              bg: 'myGray.25'
-            }}
-            w={'100%'}
-            maxW={'100%'}
-          >
-            <Flex align={'flex-start'}>
-              <Box
-                position={'relative'}
-                w={'2.5rem'}
-                h={'2.5rem'}
-                borderRadius={'lg'}
-                bg={'myGray.100'}
+                position={'absolute'}
+                bottom={'-2px'}
+                right={'-2px'}
+                w={'14px'}
+                h={'14px'}
+                bg={'white'}
+                borderRadius={'full'}
                 display={'flex'}
                 alignItems={'center'}
                 justifyContent={'center'}
-                flexShrink={0}
                 border={'1px solid'}
                 borderColor={'myGray.200'}
+                boxShadow={'0 1px 3px rgba(0,0,0,0.1)'}
               >
-                <Avatar src={data.appAvatar} w={'full'} h={'full'} borderRadius={'lg'} />
-                {/* Watermark status icon */}
-                <Box
-                  position={'absolute'}
-                  bottom={'-2px'}
-                  right={'-2px'}
-                  w={'14px'}
-                  h={'14px'}
-                  bg={'white'}
-                  borderRadius={'full'}
-                  display={'flex'}
-                  alignItems={'center'}
-                  justifyContent={'center'}
-                  border={'1px solid'}
-                  borderColor={'myGray.200'}
-                  boxShadow={'0 1px 3px rgba(0,0,0,0.1)'}
-                >
-                  <MyIcon
-                    name={isError ? 'common/closeLight' : 'common/check'}
-                    w={'8px'}
-                    h={'8px'}
-                    color={isError ? 'red.500' : 'green.500'}
-                  />
-                </Box>
+                <MyIcon
+                  name={isError ? 'common/closeLight' : 'common/check'}
+                  w={'8px'}
+                  h={'8px'}
+                  color={isError ? 'red.500' : 'green.500'}
+                />
               </Box>
+            </Box>
+            <Box
+              ml={3}
+              flex={1}
+              minH={'2.5rem'}
+              display={'flex'}
+              flexDirection={'column'}
+              justifyContent={'center'}
+            >
               <Box
-                ml={3}
-                flex={1}
-                minH={'2.5rem'}
-                display={'flex'}
-                flexDirection={'column'}
-                justifyContent={'center'}
+                fontSize={'sm'}
+                color={'myGray.800'}
+                fontWeight={'500'}
+                textAlign={'left'}
+                letterSpacing={'0.01em'}
+                lineHeight={'1.2'}
               >
-                <Box
-                  fontSize={'sm'}
-                  color={'myGray.800'}
-                  fontWeight={'500'}
-                  textAlign={'left'}
-                  letterSpacing={'0.01em'}
-                  lineHeight={'1.2'}
-                >
-                  {selectedApp}
-                </Box>
-                <Box fontSize={'xs'} color={'myGray.500'} mt={1} opacity={0.8} lineHeight={'1.3'}>
-                  {reasonText}
-                </Box>
+                {selectedApp}
               </Box>
-            </Flex>
-          </Box>
+              <Box fontSize={'xs'} color={'myGray.500'} mt={1} opacity={0.8} lineHeight={'1.3'}>
+                {reasonText}
+              </Box>
+            </Box>
+          </Flex>
         </Box>
       </Box>
-    );
-  } catch (e) {
-    console.error('Failed to parse AI routing data:', e);
-    console.error('Raw text data:', text);
-    console.error('Text length:', text.length);
-    console.error('Text preview:', text.substring(0, 200));
-    return null;
-  }
+    </Box>
+  );
 };
 
 export default AIRoutingCard;

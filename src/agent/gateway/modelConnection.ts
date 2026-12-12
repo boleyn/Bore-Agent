@@ -1,3 +1,4 @@
+import type { UserModelConfig } from "@server/auth/userModelConfig";
 import { getContextWindowForModel } from "../app/context";
 import {
   getChatModelCatalog,
@@ -60,4 +61,34 @@ export function getConfiguredContextWindow(model: string): number {
     configured > 0
     ? Math.floor(configured)
     : getContextWindowForModel(model);
+}
+
+/** User profiles must never inherit server credentials or silently switch channels. */
+export function userModelConnection(
+  model: string,
+  channel: string,
+  profiles: readonly UserModelConfig[],
+): AgentModelConnection | undefined {
+  if (channel && channel !== "user") return;
+  const profile = profiles.find((entry) => entry.id === model);
+  if (!profile) {
+    if (channel === "user") throw new Error("所选的用户模型不存在，请重新选择。");
+    return;
+  }
+  const protocol = (profile.protocol || "openai").toLowerCase();
+  if (protocol !== "openai" && protocol !== "anthropic" && protocol !== "google") {
+    throw new Error("模型配置使用了不支持的协议。");
+  }
+  const endpoint = profile.baseUrl && URL.canParse(profile.baseUrl) ? new URL(profile.baseUrl) : null;
+  if (!endpoint || !["http:", "https:"].includes(endpoint.protocol) ||
+      endpoint.username || endpoint.password || endpoint.search || endpoint.hash || !profile.key?.trim()) {
+    throw new Error("请在模型配置中填写有效的 Base URL 和 API Key。");
+  }
+  const { maxContext, maxTemperature, reasoning, vision } = profile;
+  return {
+    protocol,
+    baseURL: endpoint.href.replace(/\/$/, ""),
+    apiKey: profile.key,
+    maxContext, maxTemperature, reasoning, vision,
+  };
 }

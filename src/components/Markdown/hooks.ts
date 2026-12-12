@@ -58,7 +58,7 @@ export const useMarkdownWidth = (options?: { minWidth?: { base?: number; md?: nu
 
   useEffect(() => {
     findMarkdownDom();
-  }, [findMarkdownDom, screenWidth, Ref.current]);
+  }, [findMarkdownDom, screenWidth]);
 
   return {
     Ref,

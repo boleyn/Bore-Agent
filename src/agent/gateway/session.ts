@@ -59,6 +59,7 @@ export type AgentSessionInput = {
   recordBackgroundUsage?: (id: string, usage: { calls: number; totalTokens: number }) => Promise<void>;
   plugins?: PluginPolicy;
   isSubagent?: boolean;
+  nonInteractive?: boolean;
   subagentRole?: string;
   checkpoint?: ContextCheckpoint;
   currentMessages?: ChatCompletionMessageParam[];
@@ -405,7 +406,7 @@ export async function runAgentSession(
       registry: plugins.registry,
       skills,
       emit: (event, data) => input.onEvent(event, data),
-      requestInteraction: input.isSubagent ? async () => null : createWebInteractionTransport(
+      requestInteraction: input.isSubagent || input.nonInteractive ? async () => null : createWebInteractionTransport(
         input.token,
         input.chatId,
       ),
