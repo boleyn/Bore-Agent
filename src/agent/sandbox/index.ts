@@ -1,58 +1,21 @@
 import {
   createConnectorSandbox,
   createHostWorkspace,
-  httpHost,
 } from "./environments/connector";
 import { createLocalDeviceSandbox } from "./environments/localDevice";
 import { HostDirFileSystem } from "./environments/hostDirFs";
 import { openLocalHost } from "./environments/stdio";
-import {
-  applySandboxWorkspaceSnapshot,
-  collectSandboxWorkspaceSnapshot,
-} from "./snapshot";
-import {
-  acquireCloudHost,
-  userWorkspaceKey,
-} from "@server/sandbox/userCloudHostManager";
-import { getExecEndpoint, withWorkspaceLock } from "./environments/remoteVm";
+import { openCloudHost, userWorkspaceKey, withWorkspaceLock } from "./environments/remoteVm";
 import { toReadableProjectDir, toSafeSegment } from "./paths";
 import type { CreateSandboxInput, Sandbox, SandboxKind } from "./types";
 import { prepareAgentSandboxWorkspace } from "./workspace";
 
 export * from "./types";
 export * from "./paths";
-export {
-  collectSystemSkillFiles,
-  excludeProjectOverrides,
-} from "./runtimeFiles";
-
-const delay = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const withRetry = async (
-  fn: () => Promise<void>,
-  attempts = 3,
-  baseDelayMs = 150,
-) => {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      await fn();
-      return;
-    } catch (error) {
-      lastError = error;
-      if (attempt < attempts) await delay(baseDelayMs * attempt);
-    }
-  }
-  throw new Error(
-    `agent_sandbox_persist_failed_after_${attempts}_attempts: ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`,
-  );
-};
+export { excludeProjectOverrides } from "./runtimeFiles";
 
 /** 默认沙盒类型：AGENT_SANDBOX_MODE=remote-vm|local，未配置时生产用 remote-vm，开发用 local */
-const resolveSandboxKind = (requested?: SandboxKind): SandboxKind => {
+export const resolveSandboxKind = (requested?: SandboxKind): SandboxKind => {
   if (requested) return requested;
   const env = (process.env.AGENT_SANDBOX_MODE || "").trim().toLowerCase();
   if (env === "local" || env === "remote-vm" || env === "connector") return env;
@@ -72,7 +35,8 @@ export const createSandbox = async (
     if (
       input.connector?.deviceId &&
       input.connector?.grantId &&
-      input.connector?.userId
+      input.connector?.userId &&
+      (!hostUserId || input.connector.userId === hostUserId)
     ) {
       return createLocalDeviceSandbox({
         workspaceKey: projectKey,
@@ -83,9 +47,9 @@ export const createSandbox = async (
         runtimeFiles: input.runtimeFiles,
       });
     }
-    if (!input.connector?.url)
+    if (hostUserId || !input.connector?.url)
       throw new Error(
-        "connector sandbox requires connector.url or deviceId+grantId",
+        "connector sandbox requires a device grant or a standalone connector URL",
       );
     return createConnectorSandbox({
       workspaceKey: projectKey,
@@ -112,70 +76,27 @@ export const createSandbox = async (
   ) {
     throw new Error("Invalid project directory");
   }
-  const legacy = kind === "remote-vm" ? input.legacyProjectDirectory : undefined;
-  if (legacy !== undefined && (
-    !/^[0-9a-f]{32}$/i.test(projectKey) || /[\\/\0]/.test(legacy) ||
-    (legacy !== projectKey && !legacy.endsWith(`-${projectKey}`)) || legacy === readableDir
-  )) throw new Error("Invalid legacy project directory");
-  // Keep historical backup keys stable. Only the live user volume is renamed,
-  // so an upgrade never needs to copy or delete a project's S3 objects.
-  const projectSubdir = readableDir ? `projects/${legacy ?? readableDir}` : undefined;
-
-  const prepared = await withWorkspaceLock(hostWorkspaceKey, () =>
-    prepareAgentSandboxWorkspace({
-      baseCwd: process.cwd(),
-      workspaceIdentity: hostWorkspaceKey,
-      projectSubdir,
-      projectFiles: input.projectFiles,
-      runtimeFiles: input.runtimeFiles,
-    }),
-  );
-  const fs = new HostDirFileSystem(prepared.projectRoot);
   if (kind === "local") {
-    const local = await createHostWorkspace(
-      openLocalHost(prepared.projectRoot),
-      {
-        workspaceKey: hostWorkspaceKey,
-        local: true,
+    const prepared = await withWorkspaceLock(hostWorkspaceKey, () =>
+      prepareAgentSandboxWorkspace({
+        baseCwd: process.cwd(),
+        workspaceIdentity: hostWorkspaceKey,
+        projectSubdir: readableDir ? "projects/" + readableDir : undefined,
+        projectFiles: input.projectFiles,
         runtimeFiles: input.runtimeFiles,
-      },
+      }),
     );
-    return {
-      ...local,
-      persist: () =>
-        withWorkspaceLock(hostWorkspaceKey, () =>
-          withRetry(prepared.persistToS3),
-        ),
-      exportProjectFiles: () => fs.exportTextFiles(),
-    };
+    const fs = new HostDirFileSystem(prepared.projectRoot);
+    const local = await createHostWorkspace(openLocalHost(prepared.projectRoot), {
+      workspaceKey: hostWorkspaceKey, local: true, runtimeFiles: input.runtimeFiles,
+    });
+    return { ...local, exportProjectFiles: () => fs.exportTextFiles() };
   }
-
-  const { url, token } = getExecEndpoint();
-  if (!readableDir || !token)
-    throw new Error("Missing cloud host directory or credentials");
-  const host = httpHost(url, token, {
-    workspaceKey: hostWorkspaceKey,
-    projectDirectory: readableDir,
-  });
-  const { files } = await withWorkspaceLock(hostWorkspaceKey, () =>
-    collectSandboxWorkspaceSnapshot(prepared.projectRoot),
-  );
+  if (!readableDir) throw new Error("Missing cloud host directory");
+  const host = await openCloudHost(hostUserId, projectKey, readableDir);
   return createHostWorkspace(host, {
     workspaceKey: hostWorkspaceKey,
     runtimeFiles: input.runtimeFiles,
-    cloud: {
-      files,
-      migration: legacy ? { legacyProjectDirectory: legacy, projectToken: projectKey } : undefined,
-      release: await acquireCloudHost(hostUserId),
-      async checkpoint(snapshot) {
-        await withWorkspaceLock(hostWorkspaceKey, async () => {
-          await applySandboxWorkspaceSnapshot(prepared.projectRoot, snapshot, {
-            preserveExcludedPaths: true,
-          });
-          await withRetry(prepared.persistToS3);
-        });
-      },
-      exportFiles: () => fs.exportTextFiles(),
-    },
+    cloud: { directory: readableDir, projectFiles: input.projectFiles },
   });
 };

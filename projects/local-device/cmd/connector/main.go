@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,8 +32,8 @@ func main() {
 	if err := executor.CaptureHostModel(); err != nil {
 		log.Fatal("cannot isolate host model settings")
 	}
-	if native.IsBrowserLaunch(os.Args[1:]) {
-		if err := native.RunHost(); err != nil {
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "chrome-extension://") {
+		if err := native.Forward(os.Args[1:]...); err != nil {
 			log.Fatal("browser native session ended")
 		}
 		return
@@ -65,17 +66,13 @@ func main() {
 		if *unregisterBrowser != "" {
 			log.Fatal("register and unregister are mutually exclusive")
 		}
-		executable, err := os.Executable()
-		if err == nil {
-			err = native.Register(*registerBrowser, executable, *extensionID)
-		}
-		if err != nil {
+		if err := native.Register(*registerBrowser, *extensionID); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
 	if *unregisterBrowser != "" {
-		if err := native.Unregister(*unregisterBrowser); err != nil {
+		if err := native.Forward("unregister", *unregisterBrowser); err != nil {
 			log.Fatal(err)
 		}
 		return

@@ -5,8 +5,6 @@ import { useRouter } from "next/router";
 import { theme } from "../styles/theme";
 import { AuthProvider } from "../contexts/AuthContext";
 
-// Import polyfill - it runs immediately on import
-import "@shared/polyfills/crypto";
 import "@xterm/xterm/css/xterm.css";
 import "../styles/globals.css";
 import "../styles/chat.css";

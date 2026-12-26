@@ -182,4 +182,24 @@ curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18367/
 
 Windows 使用 `伯仁连接器.exe`，Edge 使用 `--register-browser edge`。在目标页面点击扩展按钮，发送「操作我共享的标签页」，并在本机确认授权。共享授权只覆盖选中的标签页和站点。
 
+### 共享标签页的进程与权限
+
+[浏览器宿主](../../crates/bore-host/src/native.rs)使用已打包的 `bore-host browser-native-host`。旧版 `browser-native-host` 文件名继续作为同一 Rust 程序的别名，交叉编译仍只需提供与源码匹配的 `--bore-host`。已有注册指向连接器时，客户端继续将浏览器的输入输出转交给 Rust。便携版每次启动会先验证内嵌程序。解除注册可运行 `./伯仁连接器 --unregister-browser chrome`，Edge 的注册互不影响。
+
+注册只允许一个明确的扩展 ID。消息使用本机字节序的 4 字节长度前缀，单帧最多 1 MiB。macOS 和 Linux 通过当前用户的 `~/.aistudio-browser/connector.sock` 连接，目录权限须为 `0700`。Windows 仅写入当前用户的注册表，使用以该用户 SID 命名的本地管道。宿主不启动智能体，也不处理授权。共享前仍需本机确认，连接器会检查账号和授权版本。
+
+在仓库根目录运行 `cargo test --locked -p bore-host native`，可以验证注册和协议。macOS 和 Linux 的进程测试使用临时目录。若有支持加载本地扩展的 Chrome for Testing 或 Chromium，可继续用临时配置验证从扩展发起共享、读取测试按钮、点击并重新读取的完整流程。
+
+```sh
+cargo build --locked -p bore-host
+export BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host"
+export FASTGPT_TEST_CHROMIUM="/absolute/path/to/chromium"
+export FASTGPT_TEST_EXTENSION="$PWD/.aistudio/browser-extension-test"
+cd projects/local-device
+node browser-extension/build.mjs "$FASTGPT_TEST_EXTENSION"
+go test -count=1 ./internal/browser/... -run 'TestChromiumLoadsConnectorExtension|TestNativeHostDelegates'
+```
+
+### 内置浏览器
+
 构建内置浏览器包时，在现有打包命令中添加 `--embedded-runtime <Electron 发行目录>`。macOS 参数指向 `Electron.app`，Windows 指向解压的 Electron 目录并使用 NSIS 构建安装器。本机 Docker 的开发 DMG 使用上文所示的只读下载目录。

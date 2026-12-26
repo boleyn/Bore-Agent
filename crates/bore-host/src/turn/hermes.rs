@@ -169,11 +169,7 @@ async fn tool(
     // ExitPlanMode must be approved through the real gateway interaction.
     if frame.get("mode").is_some_and(|m| m != mode.as_str())
         || effective == "call_dynamic_tool"
-        || (subagent
-            && matches!(
-                effective,
-                "Agent" | "AgentTask" | "AskUserQuestion" | "ExitPlanMode" | "update_goal"
-            ))
+        || (subagent && bore_agent::parent_only_tool(effective))
         || (mode == "plan"
             && matches!(
                 effective,
@@ -293,6 +289,33 @@ mod tests {
         let snapshot = root.snapshot(false).unwrap();
         assert_eq!(snapshot["files"].as_array().unwrap().len(), 1);
         assert_eq!(snapshot["files"][0]["path"], "projects/测试/ok");
+    }
+
+    #[tokio::test]
+    async fn general_children_cannot_relay_parent_connections() {
+        let (_dir, host, mut rx) = fixture();
+        let mut mode = "default".to_owned();
+        for name in [
+            "DeviceBash",
+            "LocalBrowser",
+            "mcp__books__list",
+            "MCP__BOOKS__LIST",
+        ] {
+            for frame in [
+                json!({"name":name,"id":"direct","input":{}}),
+                json!({"name":"call_dynamic_tool","id":"dynamic","input":{"tool_name":name,"arguments":{}}}),
+            ] {
+                let blocked = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    tool(&host, &frame, &mut mode, true),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert_eq!(blocked["isError"], true);
+                assert!(rx.try_recv().is_err());
+            }
+        }
     }
 
     #[tokio::test]

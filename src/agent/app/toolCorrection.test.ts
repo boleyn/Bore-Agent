@@ -26,9 +26,6 @@ test("a rejected argument reaches the model before a corrected invocation runs e
   });
   let turns = 0;
   const client: AgentModelClient = {
-    complete: async () => {
-      throw new Error("unexpected compaction");
-    },
     async stream(body) {
       const turn = ++turns;
       if (turn === 2) {

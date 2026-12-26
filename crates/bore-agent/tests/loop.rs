@@ -465,3 +465,47 @@ async fn long_unicode_request_is_archived_and_keeps_both_ends() {
     assert!(h.archives.lock().unwrap()[0].contains(&message));
     assert_eq!(h.requests.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn native_signature_survives_tool_replay_without_entering_the_tool() {
+    let h = Script::default();
+    let mut event = call("Bash", "native", json!({"command":"one"}));
+    event["choices"][0]["delta"]["tool_calls"][0]["extra_content"]["google"]["thought_signature"] =
+        json!("opaque-signature");
+    h.reply(vec![event]);
+    h.reply(vec![answer("done")]);
+    run(model_input(&["Bash"]), &h).await.unwrap();
+    let requests = h.requests.lock().unwrap();
+    assert_eq!(
+        requests[1]["messages"][2]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+        "opaque-signature"
+    );
+    assert_eq!(h.tools.lock().unwrap()[0]["args"], json!({"command":"one"}));
+    assert!(
+        !json!(*h.events.lock().unwrap())
+            .to_string()
+            .contains("opaque-signature")
+    );
+}
+
+#[tokio::test]
+async fn general_children_can_edit_the_workspace_but_cannot_use_parent_connections() {
+    for subagent in [true, false] {
+        let h = Script::default();
+        h.reply(vec![call("DeviceBash", "device", json!({}))]);
+        h.reply(vec![call("LocalBrowser", "browser", json!({}))]);
+        h.reply(vec![call(
+            "call_dynamic_tool",
+            "external",
+            json!({"tool_name":"mcp__books__list","arguments":{}}),
+        )]);
+        h.reply(vec![call("Write", "file", json!({}))]);
+        h.reply(vec![answer("done")]);
+        let mut input = model_input(&["DeviceBash", "LocalBrowser", "call_dynamic_tool", "Write"]);
+        input["isSubagent"] = json!(subagent);
+        run(input, &h).await.unwrap();
+        let tools = h.tools.lock().unwrap();
+        assert_eq!(tools.len(), if subagent { 1 } else { 4 });
+        assert_eq!(tools.last().unwrap()["name"], "Write");
+    }
+}

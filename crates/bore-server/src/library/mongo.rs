@@ -26,11 +26,8 @@ async fn library_mongo_round_trip() {
     };
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/api/library", socket.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        axum::serve(socket, routes().with_state(state))
-            .await
-            .unwrap()
-    });
+    let app = routes().with_state(state.clone());
+    let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
     db.collection::<Document>("users")
         .insert_many([
             doc! {"_id":me,"username":"owner"},
@@ -118,7 +115,9 @@ async fn library_mongo_round_trip() {
     call(me, Method::POST, "", json!({"openedId":page["id"]}), 204).await;
     let root = format!("/pages?id={}", string(&space, "id"));
     call(me, Method::PATCH, &root, json!({"deleted":true}), 200).await;
+    expire(&state).await.unwrap();
     let rows = call(me, Method::GET, "", Value::Null, 200).await;
+    assert_eq!(rows.as_array().unwrap().len(), 2);
     assert!(
         rows.as_array()
             .unwrap()
@@ -133,7 +132,23 @@ async fn library_mongo_round_trip() {
         409,
     )
     .await;
+    // A restore after the sweep read its cursor must beat the pending purge.
+    let old = "2020-01-01T00:00:00.000Z";
+    col(&state, PAGES)
+        .update_many(
+            doc! {"trashRoot":string(&space,"id")},
+            doc! {"$set":{"deletedAt":old}},
+        )
+        .await
+        .unwrap();
     call(me, Method::PATCH, &root, json!({"deleted":false}), 200).await;
+    let owner = me.to_hex();
+    let stale = || pages::purge_before(&state, &owner, string(&page, "id"), Some(old));
+    assert_eq!(stale().await.unwrap_err().0, 404);
+    call(me, Method::PATCH, &root, json!({"deleted":true}), 200).await;
+    assert_eq!(stale().await.unwrap_err().0, 404);
+    call(me, Method::PATCH, &root, json!({"deleted":false}), 200).await;
+    expire(&state).await.unwrap();
     let rows = call(me, Method::GET, "", Value::Null, 200).await;
     assert_eq!(rows.as_array().unwrap().len(), 2);
     assert!(
@@ -253,7 +268,140 @@ async fn library_mongo_round_trip() {
         assert_eq!(retry["id"], saved["id"]);
         let restored = store.get(&key).await.unwrap().bytes().await.unwrap();
         assert_eq!(restored, "previous");
+        agent_tools(
+            &state,
+            &me.to_hex(),
+            &other.to_hex(),
+            string(&f, "id"),
+            string(versions[1], "id"),
+        )
+        .await;
     }
+    trash::check_expiry(&state, &owner).await;
     server.abort();
     db.drop().await.unwrap();
+}
+
+async fn agent_tools(s: &AppState, me: &str, other: &str, upload: &str, version: &str) {
+    let headers = |user: &str| {
+        let mut h = HeaderMap::new();
+        h.insert("x-bore-internal", s.internal.parse().unwrap());
+        h.insert("x-bore-user", user.parse().unwrap());
+        h
+    };
+    let call = |name: &str, input: Value| {
+        tool(
+            State(s.clone()),
+            headers(me),
+            Json(json!({"token":"p","chatId":"c","toolUseId":"fixture","name":name,"input":input})),
+        )
+    };
+    let read = |key: &str| call("ReadLibraryPage", json!({"pageId":key}));
+    let space = call("CreateLibrarySpace", json!({"name":"Space"}))
+        .await
+        .unwrap()
+        .0;
+    let create = || {
+        call(
+            "CreateLibraryPage",
+            json!({"name":"Demo","body":format!("{}尾","📝".repeat(8000)),"spaceId":space["id"]}),
+        )
+    };
+    let page = create().await.unwrap().0;
+    let key = string(&page, "id");
+    assert_eq!(create().await.unwrap().0, page);
+    assert!(string(&page, "url").ends_with(string(&space, "id")));
+    let found = call(
+        "FindLibraryPages",
+        json!({"title":"Demo.md","parentId":space["id"]}),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(found["pages"][0]["id"], key);
+    assert_eq!(found["pages"][0]["parentName"], "Space");
+    let first = read(key).await.unwrap().0;
+    assert_eq!(first["nextOffset"], 8000);
+    assert_eq!(first["revision"], 0);
+    let last = call(
+        "ReadLibraryPage",
+        json!({"pageId":key,"offset":8000,"revision":0}),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(last["body"], "尾");
+    let edit = || {
+        call(
+            "EditLibraryPage",
+            json!({"pageId":key,"original":"尾","replacement":"！","revision":0}),
+        )
+    };
+    assert_eq!(edit().await.unwrap().0["revision"], 1);
+    assert_eq!(edit().await.unwrap_err().0, 409);
+    for _ in 0..2 {
+        let _ = call("RenameLibraryPage", json!({"pageId":key,"name":"Renamed"}))
+            .await
+            .unwrap();
+    }
+    assert_eq!(read(key).await.unwrap().0["revision"], 2);
+    assert_eq!(read(upload).await.unwrap().0["body"], "ok");
+    assert_eq!(read(version).await.unwrap().0["body"], "previous");
+    let args = json!({"token":"p","name":"ReadLibraryPage","input":{"pageId":key}});
+    assert_eq!(
+        tool(State(s.clone()), HeaderMap::new(), Json(args.clone()))
+            .await
+            .unwrap_err()
+            .0,
+        401
+    );
+    assert_eq!(
+        tool(State(s.clone()), headers(other), Json(args))
+            .await
+            .unwrap_err()
+            .0,
+        403
+    );
+
+    col(s, "skills")
+        .insert_one(doc! {"userId":me,"token":"skill"})
+        .await
+        .unwrap();
+    let args = json!({"token":"skill","chatId":"c","messageId":"msg","reply":"[file](sandbox:/mnt/data/reference.txt)",
+        "files":{"reference.txt":{"code":"data:text/plain;base64,YWJj"},"secret.txt":{"code":"never"}}});
+    for _ in 0..2 {
+        assert!(
+            deliverables(State(s.clone()), headers(me), Json(args.clone()))
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        deliverables(State(s.clone()), headers(other), Json(args))
+            .await
+            .unwrap_err()
+            .0,
+        403
+    );
+    let files = call(
+        "FindLibraryPages",
+        json!({"origin":"生成","title":"reference.txt"}),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(files["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        read(string(&files["pages"][0], "id")).await.unwrap().0["body"],
+        "abc"
+    );
+    assert_eq!(
+        col(s, PAGES)
+            .count_documents(doc! {"name":"secret.txt"})
+            .await
+            .unwrap(),
+        0
+    );
 }

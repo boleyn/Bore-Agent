@@ -1,4 +1,5 @@
 mod cli;
+mod native;
 mod project;
 #[cfg(unix)]
 mod pty;
@@ -18,7 +19,7 @@ use axum::{
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    env, fs,
+    env,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -267,7 +268,7 @@ fn app(server: Arc<Server>) -> Router {
 }
 #[cfg(unix)]
 async fn worker() -> Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::{fs, os::unix::fs::DirBuilderExt};
 
     let owner = env::var("BORE_WORKSPACE_KEY")?;
     ensure!(
@@ -362,8 +363,15 @@ async fn serve_lines(server: Arc<Server>) -> Result<()> {
     }
     Ok(())
 }
+fn main() -> Result<()> {
+    if let Some(result) = native::dispatch() {
+        return result;
+    }
+    agent()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn agent() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref().unwrap_or("connector") {
         #[cfg(unix)]

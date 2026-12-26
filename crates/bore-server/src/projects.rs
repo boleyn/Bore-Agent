@@ -3,8 +3,13 @@ use axum::extract::Query;
 use futures_util::TryStreamExt;
 use mongodb::bson::{self, doc};
 use std::collections::HashMap;
-mod directories;
+mod agent;
+pub(crate) mod code;
+pub(crate) use agent::bridge;
+pub(crate) mod directories;
+mod sources;
 pub use directories::prepare_directories;
+pub(crate) use sources::{files, outputs, refresh_count};
 
 type Params = Query<HashMap<String, String>>;
 pub fn routes() -> Router<AppState> {
@@ -13,12 +18,22 @@ pub fn routes() -> Router<AppState> {
             "/api/projects",
             get(list).post(create).patch(edit).delete(remove),
         )
+        .route(
+            "/api/code",
+            get(code::read)
+                .put(code::write)
+                .patch(code::write)
+                .layer(DefaultBodyLimit::max(50 << 20)),
+        )
         .route("/api/auth/avatar/presign-upload", post(storage::avatar))
 }
 fn projects(s: &AppState) -> mongodb::Collection<Document> {
     s.db.collection("projects")
 }
 pub async fn access(s: &AppState, uid: &str, token: &str) -> Result<(), Error> {
+    kind(s, uid, token).await.map(|_| ())
+}
+pub async fn kind(s: &AppState, uid: &str, token: &str) -> Result<&'static str, Error> {
     let owner = projects(s)
         .find_one(doc! {"token":token})
         .projection(doc! {"userId":1})
@@ -27,7 +42,7 @@ pub async fn access(s: &AppState, uid: &str, token: &str) -> Result<(), Error> {
         .as_ref()
         .is_some_and(|d| d.get_str("userId") == Ok(uid))
     {
-        return Ok(());
+        return Ok("project");
     }
     if s.db
         .collection::<Document>("skills")
@@ -36,7 +51,7 @@ pub async fn access(s: &AppState, uid: &str, token: &str) -> Result<(), Error> {
         .await?
         .is_some()
     {
-        return Ok(());
+        return Ok("skill");
     }
     Err(if owner.is_some() {
         Error::forbidden()
@@ -238,7 +253,16 @@ async fn remove(
     )
     .await?;
     shares.delete_many(doc! {"projectToken":token}).await?;
-    for collection in ["conversations", "conversation_items", "agent_contexts"] {
+    for collection in [
+        "conversations",
+        "conversation_items",
+        "conversation_side_chats",
+        "agent_context_checkpoints",
+        "agent_tasks",
+        "agent_contexts",
+        "chat_file_snapshots",
+        "conversation_schedules",
+    ] {
         s.db.collection::<Document>(collection)
             .delete_many(doc! {"token":token})
             .await?;

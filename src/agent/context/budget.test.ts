@@ -32,9 +32,6 @@ async function prepareContext(messages: ChatCompletionMessageParam[]) {
       },
       requestInteraction: async () => null,
       client: {
-        async complete() {
-          throw Error("unexpected request");
-        },
         async stream(body) {
           if (!body.tools) throw Error("summary unavailable");
           prompt = body.messages.slice(1);

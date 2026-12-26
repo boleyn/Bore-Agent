@@ -1,11 +1,11 @@
-import { defineTool } from "../types";
+import { defineHostTool } from "../types";
 import type { Sandbox } from "../../sandbox/types";
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.AGENT_BASH_TIMEOUT_MS || 120_000);
 const MAX_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** 终端工具（Hermes terminal_tool）：命令在当前工作空间沙盒内执行。 */
-export const BashTool = defineTool<{ command: string; timeout?: number; cwd?: string; description?: string }>({
+export const BashTool = defineHostTool({
   name: "Bash",
   toolset: "terminal",
   description: [
@@ -25,7 +25,6 @@ export const BashTool = defineTool<{ command: string; timeout?: number; cwd?: st
     },
     required: ["command"],
   },
-  handler: (input, { sandbox, signal }) => runTerminalCommand(input, sandbox.exec, signal),
 });
 
 export async function runTerminalCommand(

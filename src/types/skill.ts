@@ -17,3 +17,10 @@ export type SkillDetail = SkillListItem & {
   content: string;
   files?: Record<string, { code: string }>;
 };
+
+export type ManagedSkillItem = SkillListItem & {
+  enabled: boolean;
+  category: "builtin" | "custom";
+};
+
+export type ManagedSkillDetail = ManagedSkillItem & SkillDetail;

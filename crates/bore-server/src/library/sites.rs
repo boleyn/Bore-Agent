@@ -1,7 +1,7 @@
 use super::*;
 use mongodb::{IndexModel, options::IndexOptions};
 
-pub(super) fn key(token: &str) -> String {
+pub(crate) fn key(token: &str) -> String {
     digest(json!(["site", token]))
 }
 fn slug(s: &str) -> bool {
@@ -61,29 +61,44 @@ async fn mutation(s: &AppState, owner: &str, method: Method, q: &Params, v: &Val
             return Err(e.into());
         }
     } else {
-        settings
-            .update_one(
-                pref,
-                doc! {"$unset":{"siteSlug":"","siteProjectToken":"","siteShareId":""}},
-            )
-            .await?;
-        let mut filter = doc! {"projectToken":token,"ownerUserId":owner,"mode":"preview"};
-        let ids = links.distinct("shareId", filter.clone()).await?;
-        col(s, "site_domains")
-            .delete_many(doc! {"shareId":{"$in":&ids}})
-            .await?;
-        filter.insert("shareId", doc! {"$in":&ids});
-        links.delete_many(filter).await?;
-        for share in ids
-            .iter()
-            .filter_map(Bson::as_str)
-            .filter(|v| v.len() >= 4 && valid_key(v))
-        {
-            let _ =
-                tokio::fs::remove_dir_all(s.root.join("data/published-sites").join(share)).await;
-        }
+        unpublish(s, owner, token).await?;
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub(crate) async fn unpublish(
+    s: &AppState,
+    owner: &str,
+    token: &str,
+) -> Result<Vec<String>, Error> {
+    let links = col(s, "share_links");
+    let settings = col(s, SETTINGS);
+    let pref = doc! {"_id":format!("{owner}/{}",key(token)), "owner":owner};
+    settings
+        .update_one(
+            pref,
+            doc! {"$unset":{"siteSlug":"","siteProjectToken":"","siteShareId":""}},
+        )
+        .await?;
+    let mut filter = doc! {"projectToken":token,"ownerUserId":owner,"mode":"preview"};
+    let ids = links.distinct("shareId", filter.clone()).await?;
+    col(s, "site_domains")
+        .delete_many(doc! {"shareId":{"$in":&ids}})
+        .await?;
+    filter.insert("shareId", doc! {"$in":&ids});
+    links.delete_many(filter).await?;
+    let removed = ids
+        .into_iter()
+        .filter_map(|v| {
+            v.as_str()
+                .filter(|v| v.len() >= 4 && valid_key(v))
+                .map(str::to_owned)
+        })
+        .collect::<Vec<_>>();
+    for share in &removed {
+        let _ = tokio::fs::remove_dir_all(s.root.join("data/published-sites").join(share)).await;
+    }
+    Ok(removed)
 }
 
 // An invitation on an older link still grants the latest publication for this

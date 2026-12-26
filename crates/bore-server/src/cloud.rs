@@ -1,10 +1,17 @@
 use super::*;
-use axum::{body::Bytes, extract::Path};
+use axum::body::Bytes;
+mod agent;
+pub(crate) use agent::bridge;
+mod workspace;
+pub(crate) use workspace::Workspace;
 
 #[derive(Clone)]
 pub struct Cloud {
     url: url::Url,
     token: Arc<str>,
+    pub(crate) terminals: Arc<terminal::Registry>,
+    mirrors: Arc<workspace::Locks>,
+    agents: Arc<agent::Sessions>,
 }
 impl Cloud {
     pub fn new() -> anyhow::Result<Self> {
@@ -17,6 +24,9 @@ impl Cloud {
         Ok(Self {
             url,
             token: token.into(),
+            terminals: Default::default(),
+            mirrors: Default::default(),
+            agents: Default::default(),
         })
     }
 }
@@ -42,24 +52,19 @@ async fn send(s: &AppState, action: &str, bytes: Bytes) -> Result<reqwest::Respo
         .await
         .map_err(|_| Error::new(StatusCode::SERVICE_UNAVAILABLE, "云电脑管理服务暂不可用"))
 }
-pub async fn bridge(
-    State(s): State<AppState>,
-    Path(action): Path<String>,
-    h: HeaderMap,
-    data: Bytes,
-) -> Result<Response, Error> {
-    let token = h
-        .get("x-fastgpt-exec-token")
-        .map(|v| v.as_bytes())
-        .unwrap_or_default();
-    if !bool::from(s.internal.as_bytes().ct_eq(token)) {
-        return Err(Error::unauthorized());
-    }
-    let r = send(&s, &action, data).await?;
-    Ok(gateway::stream(r))
-}
 pub async fn control(s: &AppState, uid: &str, action: &str) -> Result<Value, Error> {
-    let request = json!({"protocolVersion":2,"workspaceKey":format!("user-{uid}")});
+    control_with_lease(s, uid, action, None).await
+}
+async fn control_with_lease(
+    s: &AppState,
+    uid: &str,
+    action: &str,
+    lease: Option<&str>,
+) -> Result<Value, Error> {
+    let mut request = json!({"protocolVersion":2,"workspaceKey":format!("user-{uid}")});
+    if let Some(lease) = lease {
+        request["lease"] = json!(lease);
+    }
     let r = send(s, action, serde_json::to_vec(&request)?.into()).await?;
     if !r.status().is_success() {
         return Err(Error::new(
@@ -110,4 +115,18 @@ async fn status(State(s): State<AppState>, h: HeaderMap) -> Result<Json<Value>, 
 async fn wake(State(s): State<AppState>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let uid = id(&auth::user(&s, &h).await?)?;
     Ok(Json(json!({"host":control(&s,&uid,"ensure").await?})))
+}
+
+pub(crate) fn encode_file(bytes: &[u8]) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    if !bytes[..bytes.len().min(8000)].contains(&0)
+        && let Ok(value) = std::str::from_utf8(bytes)
+        // A file whose literal contents are a data URL would otherwise be
+        // decoded a second time by the project storage API.
+        && !(value.trim_start().starts_with("data:") && value.contains(";base64,"))
+    {
+        value.to_owned()
+    } else {
+        format!("data:application/octet-stream;base64,{}", B64.encode(bytes))
+    }
 }

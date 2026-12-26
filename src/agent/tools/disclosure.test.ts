@@ -66,3 +66,42 @@ test("overview stays offline and parallel scoped searches load one source once",
   expect(connections).toBe(1);
   for (const result of results) expect(JSON.parse(result.content).matches[0].name).toBe("mcp__books__find");
 });
+
+test("foreground and background children cannot discover or dispatch parent connections", async () => {
+  const names = ["DeviceBash", "LocalBrowser", "mcp__fixture__read"];
+  const calls: string[] = [];
+  const registry = new ToolRegistry();
+  const register = (name: string, toolset: string) => registry.register({
+    name, toolset, description: name, readOnly: true,
+    parameters: { type: "object", properties: {} },
+    handler: async () => { calls.push(name); return { content: "ok" }; },
+  });
+  register("DeviceBash", "terminal");
+  register("LocalBrowser", "browser");
+  register("Bash", "terminal");
+  let loads = 0;
+  registry.registerSource("fixture", "External", async () => {
+    loads++;
+    register("mcp__fixture__read", "mcp");
+  });
+  // A fresh background session must not load a source. Foreground children
+  // must still be denied after their parent has loaded it in the same registry.
+  for (const loaded of [false, true]) {
+    if (loaded) await registry.loadSource("fixture");
+    const child = { ...context, isSubagent: true };
+    const exposed = createToolDisclosure(registry, child);
+    expect(registry.available(child).map(tool => tool.name)).toEqual(["Bash"]);
+    expect(JSON.parse((await exposed.dispatch("search_tools", { query: "" }, child)).content).sources).toEqual([]);
+    const result = await exposed.dispatch("search_tools", { query: "", toolset: "fixture" }, child);
+    expect(JSON.parse(result.content).matches).toEqual([]);
+    for (const name of names) {
+      expect(exposed.get(name)).toBeUndefined();
+      expect((await registry.dispatch(name.toUpperCase(), {}, child)).isError).toBe(true);
+      expect((await exposed.dispatch("call_dynamic_tool", { tool_name: name, arguments: {} }, child)).isError).toBe(true);
+    }
+    expect(loads).toBe(Number(loaded));
+    expect(calls).toEqual([]);
+  }
+  for (const name of names) expect((await registry.dispatch(name, {}, context)).content).toBe("ok");
+  expect(calls).toEqual(names);
+});

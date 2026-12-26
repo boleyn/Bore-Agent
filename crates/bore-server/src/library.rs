@@ -1,9 +1,15 @@
 //! Private library. All persistent references are owner-scoped. A share grants
 //! access only to the specific live resource checked in the current request.
 mod content;
-mod files;
+mod deliverables;
+mod tools;
+pub(crate) use deliverables::deliverables;
+pub(crate) use tools::tool;
+pub(crate) mod files;
 mod pages;
-mod sites;
+mod trash;
+pub(crate) use trash::expire;
+pub(crate) mod sites;
 mod spaces;
 
 use crate::{AppState, Error, auth, id, param, storage};
@@ -90,7 +96,7 @@ fn display(d: &Document) -> &str {
 fn digest(value: Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
-fn hex_id(s: &str, size: usize) -> bool {
+pub(crate) fn hex_id(s: &str, size: usize) -> bool {
     s.len() == size
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -140,7 +146,7 @@ fn copy_fields(out: &mut Value, input: &Value, keys: &[&str]) {
         }
     }
 }
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 128
         && key

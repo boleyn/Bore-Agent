@@ -1,15 +1,24 @@
 //! An owner's preview publications share one set of project-level permissions
 //! and data. Never derive the owner or project from a request body.
+mod artifact;
+mod build;
+mod publish;
+mod tools;
+pub(crate) use publish::{clone_project, preview, record_visit};
+pub(crate) use tools::tool;
 mod database;
 mod domains;
 mod members;
+#[cfg(test)]
+mod tests;
 
-use crate::{AppState, Error, auth, id};
+use crate::{AppState, Error, auth, id, library, param, projects, storage};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, Query},
-    http::{StatusCode, request::Parts},
-    routing::get,
+    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State},
+    http::{HeaderMap, StatusCode, request::Parts},
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -22,6 +31,19 @@ use serde_json::{Value, json};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/share", post(publish::create))
+        .route("/api/share/{shareId}", get(publish::show))
+        .route("/api/share/{shareId}/clone", post(publish::clone))
+        .route("/api/share/{shareId}/cover", get(publish::cover))
+        .route("/api/sites/{shareId}", get(publish::asset))
+        .route("/api/sites/{shareId}/", get(publish::asset))
+        .route("/api/sites/{shareId}/{*assetPath}", get(publish::asset))
+        .route(
+            "/api/artifact-share",
+            get(artifact::show)
+                .post(artifact::create)
+                .patch(artifact::update),
+        )
         .route(
             "/api/share/{shareId}/members",
             get(members::list).patch(members::update),
@@ -43,6 +65,36 @@ pub fn routes() -> Router<AppState> {
                 .put(database::put)
                 .layer(DefaultBodyLimit::max(256 * 1024)),
         )
+}
+
+// Sharing is a distinct boundary. A project can contain runtime memory,
+// mirrored private attachments, Git metadata and local credentials.
+fn shareable(path: &str) -> bool {
+    path.split(['/', '\\']).all(|part| {
+        let part = part.trim().to_ascii_lowercase();
+        !matches!(part.as_str(), ".git" | ".aistudio" | ".files" | ".env")
+            && (!part.starts_with(".env.") || part == ".env.example")
+    })
+}
+
+async fn public_files(s: &AppState, project: &Document) -> Result<Value, Error> {
+    let mut files = projects::files(s, project).await?;
+    if let Some(entries) = files.as_object_mut() {
+        entries.retain(|path, _| shareable(path));
+    }
+    Ok(files)
+}
+
+fn settings_id(owner: &str, project: &str) -> String {
+    format!("{owner}/{}", library::sites::key(project))
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn collection(state: &AppState, name: &str) -> Collection<Document> {
+    state.db.collection(name)
 }
 
 struct Site {

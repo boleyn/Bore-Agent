@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -23,14 +24,7 @@ func SocketPath() (string, error) {
 	return filepath.Join(home, ".aistudio-browser", "connector.sock"), nil
 }
 
-// Dial opens the connector's current-user Unix socket.
-func Dial() (net.Conn, error) {
-	path, err := SocketPath()
-	if err != nil {
-		return nil, err
-	}
-	return net.Dial("unix", path)
-}
+func configureHost(*exec.Cmd) {}
 
 // Listen opens the user-private endpoint. The lock remains held until Close,
 // so a second connector cannot unlink a live listener.

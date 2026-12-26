@@ -5,10 +5,6 @@ import {
   isExportableProjectPath,
 } from "../paths";
 import type { HostChannel, HostFrame, ProjectFiles } from "../types";
-import type {
-  SandboxSnapshotFile,
-  SandboxWorkspaceSnapshot,
-} from "../snapshot";
 import { normalizeVirtualPath } from "../paths";
 import type {
   Sandbox,
@@ -20,19 +16,9 @@ import type {
 
 export const CONNECTOR_PROTOCOL_VERSION = 2;
 
-type CloudScope = { workspaceKey: string; projectDirectory: string };
-type CloudMirror = {
-  files: SandboxSnapshotFile[];
-  migration?: { legacyProjectDirectory: string; projectToken: string };
-  checkpoint(snapshot: SandboxWorkspaceSnapshot): Promise<void>;
-  exportFiles: Sandbox["exportProjectFiles"];
-  release(): Promise<void>;
-};
-
-export function httpHost(
+function httpHost(
   url: string,
   token?: string,
-  scope?: CloudScope,
 ): HostChannel {
   const endpoint = new URL(url);
   endpoint.pathname = endpoint.pathname.replace(/\/(exec)?$/, "") + "/agent";
@@ -52,16 +38,10 @@ export function httpHost(
         signal: AbortSignal.timeout(timeout),
         headers: {
           "content-type": "application/json",
-          ...(token
-            ? {
-                [scope ? "x-fastgpt-exec-token" : "x-aistudio-connector-token"]:
-                  token,
-              }
-            : {}),
+          ...(token ? { "x-aistudio-connector-token": token } : {}),
         },
         body: JSON.stringify({
           ...frame,
-          ...scope,
           protocolVersion: CONNECTOR_PROTOCOL_VERSION,
         }),
       });
@@ -108,10 +88,7 @@ export function hostChannel(raw: HostChannel): HostChannel {
 }
 
 export class ConnectorClient {
-  private readonly host: HostChannel;
-  constructor(host: HostChannel | string, token?: string) {
-    this.host = typeof host === "string" ? httpHost(host, token) : host;
-  }
+  constructor(private readonly host: HostChannel) {}
   async call(op: string, payload: HostFrame = {}) {
     const data = await this.host.exchange({
       runId: randomUUID(),
@@ -184,7 +161,7 @@ export async function createHostWorkspace(
   params: {
     workspaceKey: string;
     runtimeFiles?: ProjectFiles;
-    cloud?: CloudMirror;
+    cloud?: { directory: string; projectFiles?: ProjectFiles };
     local?: boolean;
   },
 ): Promise<Sandbox> {
@@ -192,6 +169,7 @@ export async function createHostWorkspace(
   const client = new ConnectorClient(host);
   const fs = new ConnectorFileSystem(client);
   const cloud = params.cloud;
+  let exported: Record<string, { code: string }> = {};
   const manifest = async () => {
     const data = await client.call("manifest");
     if (!Array.isArray(data.files)) throw new Error("invalid_manifest");
@@ -200,13 +178,7 @@ export async function createHostWorkspace(
       data.files.map(({ path, hash }) => [path, hash]),
     );
   };
-  const dispose = async () => {
-    try {
-      await host.close();
-    } finally {
-      await cloud?.release();
-    }
-  };
+  const dispose = () => host.close();
   let projectRoot: string | undefined;
   let before: Awaited<ReturnType<typeof manifest>> = null;
   try {
@@ -221,12 +193,12 @@ export async function createHostWorkspace(
         };
       },
     );
-    const seeded = await client.call("seed", { files: cloud?.files || [], runtime, ...cloud?.migration });
+    const seeded = await client.call("seed", { files: cloud ? (cloud.projectFiles ?? {}) : [], runtime });
     if (cloud && seeded.runtime !== "hermes") {
       throw new Error("云电脑未加载 Hermes Agent，请更新沙盒镜像。");
     }
     if (cloud) {
-      if (typeof seeded.projectRoot !== "string" || !seeded.projectRoot.startsWith("/home/user/projects/"))
+      if (seeded.projectRoot !== `/home/user/projects/${cloud.directory}`)
         throw new Error("云电脑未返回有效项目路径，请更新沙盒镜像。");
       projectRoot = seeded.projectRoot;
     } else before = await manifest();
@@ -282,12 +254,10 @@ export async function createHostWorkspace(
     async persist() {
       if (!cloud) return;
       const snapshot = await client.call("dump");
-      await cloud.checkpoint({
-        files: snapshot.files as SandboxSnapshotFile[],
-      });
+      exported = snapshot.files as Record<string, { code: string }>;
     },
     async exportProjectFiles() {
-      if (cloud) return cloud.exportFiles();
+      if (cloud) return exported;
       const files: Record<string, { code: string }> = {};
       if (!before) return files;
       const after = await manifest();

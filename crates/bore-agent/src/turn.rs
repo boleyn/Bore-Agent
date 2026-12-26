@@ -93,6 +93,7 @@ struct Call {
     id: String,
     name: String,
     arguments: String,
+    google_signature: Option<String>,
     started: bool,
 }
 impl Call {
@@ -113,7 +114,11 @@ impl Call {
         (&self.name, input)
     }
     fn message(&self) -> Value {
-        json!({"id":self.id,"type":"function","function":{"name":self.name,"arguments":if self.arguments.is_empty(){"{}"}else{&self.arguments}}})
+        let mut message = json!({"id":self.id,"type":"function","function":{"name":self.name,"arguments":if self.arguments.is_empty(){"{}"}else{&self.arguments}}});
+        if let Some(signature) = &self.google_signature {
+            message["extra_content"]["google"]["thought_signature"] = json!(signature);
+        }
+        message
     }
 
     async fn emit<H: Host + ?Sized>(
@@ -150,6 +155,11 @@ impl Call {
                 return Err("model_changed_tool_id".into());
             }
             self.id = id.into();
+        }
+        // Gemini associates its opaque signature with the exact tool call.
+        // Keep it in model history only, out of tool arguments and UI events.
+        if let Some(signature) = fragment["extra_content"]["google"]["thought_signature"].as_str() {
+            self.google_signature = Some(signature.to_owned());
         }
         let f = &fragment["function"];
         if let Some(name) = f["name"].as_str().filter(|s| !s.is_empty()) {
@@ -301,13 +311,26 @@ async fn infer<H: Host + ?Sized>(host: &H, run: &Input, output: usize) -> Result
     Ok(turn)
 }
 
-fn permission_error(input: &Input, mode: &str, name: &str) -> Option<String> {
-    if input.is_subagent
-        && matches!(
-            name,
-            "Agent" | "AgentTask" | "AskUserQuestion" | "ExitPlanMode" | "update_goal"
+/// Apply the same boundary to direct calls and dynamic tool dispatch in
+/// desktop turns and in the cloud Hermes bridge.
+pub fn parent_only_tool(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("mcp__")
+        || matches!(
+            lower.as_str(),
+            "agent"
+                | "agenttask"
+                | "askuserquestion"
+                | "exitplanmode"
+                | "update_goal"
+                | "session_search"
+                | "devicebash"
+                | "localbrowser"
         )
-    {
+}
+
+fn permission_error(input: &Input, mode: &str, name: &str) -> Option<String> {
+    if input.is_subagent && parent_only_tool(name) {
         return Some(format!("{name} requires the parent agent."));
     }
     if input.is_subagent

@@ -15,6 +15,7 @@ const conversationId = randomUUID();
 const manual = "Manual-" + randomUUID();
 let expectedOwner;
 let step = 0;
+let scheduledRuns = 0;
 const failures = [];
 const provider = createServer(async (req, res) => {
   try {
@@ -22,8 +23,34 @@ const provider = createServer(async (req, res) => {
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
     assert.equal(body.model, model);
+    if (body.messages[0].content.startsWith("Complete the scheduled instruction")) {
+      assert.equal(body.stream, false);
+      assert.equal(body.messages.at(-1).content, "Fixture scheduled request");
+      assert(body.messages.some(m => m.content.includes(history)));
+      assert(!body.tools);
+      scheduledRuns++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Scheduled reply" } }] }));
+      return;
+    }
     assert.equal(body.stream, true);
     const last = body.messages.at(-1);
+    if (body.messages[0].content.includes("Side Chat")) {
+      assert(!body.tools, "side discussion must not have execution tools");
+      assert(body.messages[0].content.includes(history), "missing main context");
+      assert(body.messages[0].content.includes("quoted excerpt"), "missing quote");
+      if (last.content === "follow up") {
+        assert.equal(body.messages.at(-2).content, "Side answer");
+        assert.equal(body.messages.at(-3).content, "side question");
+      }
+      const partial = last.content === "stop early";
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const content of partial ? ["Partial"] : ["Side ", "answer"]) {
+        res.write("data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\r\n\r\n");
+      }
+      if (!partial) res.end("data: [DONE]\n\n");
+      return;
+    }
     const delta = {};
     const tool = (name, args) => {
       delta.tool_calls = [
@@ -139,6 +166,18 @@ const provider = createServer(async (req, res) => {
         assert.deepEqual(JSON.parse(last.content).results, []);
         delta.content = "Current thread excluded";
         break;
+      case 20:
+      case 22:
+      case 23:
+        tool("call_dynamic_tool", {
+          tool_name: "AskUserQuestion",
+          arguments: { questions: [{ id: "choice", question: "Which file?" }] },
+        });
+        break;
+      case 21:
+        assert(last.content.includes("confirmed"), last.content);
+        delta.content = "Interaction verified";
+        break;
       default:
         throw Error("unexpected model call");
     }
@@ -210,6 +249,17 @@ try {
   const again = await api("auth/login", null, login);
   assert.equal(again.user.id, a.user.id);
   if (a.host.status === "ready") assert.equal(again.host.sandboxId, a.host.sandboxId);
+  for (const [port, path, expected] of [[8093, "/tasks", 401], [8093, "/mcp", 401]]) {
+    const res = await fetch("http://127.0.0.1:" + port + path, {
+      method: "POST", body: "{}", headers: { "content-type": "application/json", "x-bore-user": a.user.id },
+    });
+    assert.equal(res.status, expected, "untrusted caller of " + path);
+  }
+  const untrusted = new WebSocket("ws://127.0.0.1:8093/worker");
+  await new Promise((resolve, reject) => {
+    untrusted.onopen = () => { untrusted.close(); reject(new Error("untrusted worker accepted")); };
+    untrusted.onerror = resolve;
+  });
   const session = { cookie: "auth_token=" + again.token };
   const ready = await fetch(origin + "/health/ready");
   assert.equal((await ready.json()).runtime, "bore-server");
@@ -223,6 +273,66 @@ try {
   assert((await api("v1/models", a.token)).data.some(entry => entry.id === model));
   assert(!JSON.stringify(await api("chat/models", a.token)).includes("local-fixture"));
   console.log("PASS Rust login, warm-up, cookie SSR, redirects, private routes and model list");
+  {
+    const sample = await api("projects", a.token, { name: "文件验收", template: "react" });
+    const path = "code?token=" + sample.token;
+    const starter = (await api(path, a.token)).files;
+    assert(Object.keys(starter).length > 0);
+    assert(!Object.keys(starter).some(k => k.startsWith("/skills/")));
+    assert.deepEqual((await api(path + "&action=outputs", a.token)).files, {});
+    await api(path, b.token, null, {}, 403);
+    const put = async (action, data, status = 200) => {
+      const r = await fetch(origin + "/api/" + path + "&action=" + action, {
+        method: "PUT", headers: { ...session, "content-type": "application/json" }, body: JSON.stringify(data),
+      });
+      assert.equal(r.status, status, await r.text());
+    };
+    await put("file", { path: "/../outside", code: "x" }, 400);
+    await put("file", { path: "/文本.txt", code: "SSR-result" });
+    await put("merge-files", { files: { "/image.bin": { code: "data:application/octet-stream;base64,AP8=" } } });
+    const merged = (await api(path, a.token)).files;
+    assert.equal(Object.keys(merged).length, Object.keys(starter).length + 2);
+    assert.equal(merged["/文本.txt"].code, "SSR-result");
+    const view = path + "&path=image.bin";
+    const binary = await fetch(origin + "/api/" + view + "&action=view", { headers: session });
+    assert.deepEqual(Buffer.from(await binary.arrayBuffer()), Buffer.of(0, 255));
+    assert.deepEqual((await api(view + "&action=versions", a.token)).versions, []);
+    const signed = await api(view + "&action=view-url", a.token);
+    assert(new URL(signed.url).searchParams.has("X-Amz-Signature"));
+    const zip = await fetch(origin + "/api/" + path + "&action=download", { headers: session });
+    assert.equal(Buffer.from(await zip.arrayBuffer()).subarray(0, 2).toString(), "PK");
+    const url = origin + "/project/" + sample.token;
+    assert.match(await (await fetch(url, { headers: session })).text(), /SSR-result/);
+    assert.equal((await fetch(url, { headers: { cookie: "auth_token=" + b.token } })).status, 404);
+    await put("files", { files: { "/only.txt": { code: "only" } } });
+    assert.deepEqual(Object.keys((await api(path, a.token)).files), ["/only.txt"]);
+    console.log("PASS Rust template, scoped files, merge, replace, binary view, ZIP, signing and project SSR");
+  }
+  {
+    const connector = createServer(async (req, res) => {
+      let data = "";
+      for await (const chunk of req) data += chunk;
+      const query = JSON.parse(data);
+      if (req.url !== "/agent" || req.headers["x-aistudio-connector-token"] !== marker ||
+          query.frame.op !== "stat" || req.headers.cookie || req.headers.authorization) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.end(JSON.stringify({ protocolVersion: 1, ok: true, exists: true }));
+    });
+    connector.listen(0, "127.0.0.1");
+    await once(connector, "listening");
+    try {
+      const url = "http://127.0.0.1:" + connector.address().port + "/exec";
+      const probe = await api("agent/connector/test", a.token, { url, token: marker });
+      assert(probe.rootExists);
+      await api("agent/connector/test", a.token, { url, token: "wrong" }, {}, 502);
+    } finally {
+      connector.close();
+      connector.closeAllConnections();
+    }
+    console.log("PASS authenticated connector stat and rejected credential");
+  }
   const project = await api("projects", a.token, {
     name: projectName,
     files: {},
@@ -255,7 +365,64 @@ try {
   }
   assert(expectedOwner);
   console.log("PASS independent cloud hosts and cross-account denial");
-  const events = await api("v2/chat/completions", a.token, msg, headers);
+  {
+    const term = "core/sandbox/terminal";
+    const target = await api("projects", a.token, {
+      name: "交互终端", files: { "/before.txt": { code: "seed" } },
+    });
+    const scope = { "x-project-token": target.token };
+    const size = { cols: 100, rows: 28 };
+    const open = { op: "open", ...size };
+    await api(term, a.token, { ...open, cwd: "/tmp" }, scope, 400);
+    await api(term, a.token, open, { ...scope, "sec-fetch-site": "cross-site" }, 403);
+    await api(term, b.token, open, scope, 403);
+    const { sessionId } = await api(term, a.token, open, scope);
+    const call = (op, args = {}, status = 200) => api(term, a.token, { op, sessionId, ...args }, scope, status);
+    await api(term, a.token, { op: "close", sessionId }, headers, 404);
+    await call("read", { cursor: 1 }, 400);
+    await call("resize", { cols: 120, rows: 35 });
+    const write = (text) => call("write", { data: Buffer.from(text + "\r").toString("base64") });
+    let cursor = 0;
+    const chunks = [];
+    async function until(pattern) {
+      for (let i = 0; i < 20; i++) {
+        const result = await call("read", { cursor });
+        const chunk = Buffer.from(result.data, "base64");
+        assert.equal(result.cursor, cursor + chunk.length);
+        chunks.push(chunk);
+        cursor = result.cursor;
+        if (pattern.test(Buffer.concat(chunks).toString())) return;
+        assert(!result.exited && chunk.length > 0, "terminal stopped before marker");
+      }
+      assert.fail("did not receive PTY marker");
+    }
+    await until(/bore@bore-cloud/);
+    assert.deepEqual(await call("sync"), {});
+    await write("export CHECK=continued; cat before.txt > after.txt; rm before.txt; printf '\\000\\377' > data.bin; printf 'cwd=%s size=%s\\n' \"$PWD\" \"$(stty size)\"");
+    await until(/cwd=\/home\/user\/projects\/交互终端 size=35 120/);
+    const changes = await call("sync");
+    assert.equal(changes.files?.["/after.txt"]?.code, "seed");
+    assert.equal(changes.files?.["/data.bin"]?.code, "data:application/octet-stream;base64,AP8=");
+    assert.deepEqual(changes.removed, ["/before.txt"]);
+    assert.deepEqual(await call("sync"), {});
+    const saved = await api("code?token=" + target.token, a.token);
+    assert.equal(saved.files["/after.txt"].code, "seed");
+    assert(!saved.files["/before.txt"]);
+    const resume = await call("resume", size);
+    assert.equal(resume.sessionId, sessionId);
+    assert.equal(resume.cursor, cursor);
+    assert.equal(resume.data, Buffer.concat(chunks).toString("base64"));
+    const oldPoll = call("read", { cursor });
+    const newPoll = call("read", { cursor });
+    await write("printf 'state=%s\\n' \"$CHECK\"");
+    const [oldReply, newReply] = await Promise.all([oldPoll, newPoll]);
+    assert.deepEqual(oldReply, newReply);
+    await until(/state=continued/);
+    await call("close");
+    await call("resume", size, 404);
+    console.log("PASS Rust PTY access, durable text/binary changes, deletion, joined reads and refresh");
+  }
+  const events = await api("v2/chat/completions", a.token, { ...msg, conversationId: randomUUID() }, headers);
   for (const key of [
     "host_connected",
     '"runtime":"hermes"',
@@ -266,7 +433,13 @@ try {
   ]) {
     assert(events.includes(key), "missing " + key + ": " + events.slice(-600));
   }
-  console.log("PASS authenticated web SSE, multi-round host Bash/Read, export");
+  const artifact = "code?token=" + project.token + "&path=result.txt";
+  const versions = (await api(artifact + "&action=versions", a.token)).versions;
+  assert.equal(versions.length, 1);
+  const saved = await fetch(origin + "/api/" + artifact + "&action=view&version=" + versions[0].id, { headers: session });
+  assert.equal(await saved.text(), marker);
+  await api(artifact + "&action=versions", b.token, null, {}, 403);
+  console.log("PASS authenticated web SSE, multi-round host Bash/Read, versioned export");
   const result = await api(
     "v1/chat/completions",
     a.token,
@@ -295,6 +468,53 @@ try {
     conversationId, selectedSkills: ["bore-notes"],
     messages: [{ role: "user", content: "Record this test " + history }],
   }, "Memory saved");
+  {
+    const route = "v2/chat/side-completions";
+    const list = "v2/chat/side-chats?conversationId=" + conversationId;
+    const threadId = randomUUID();
+    const ask = {
+      model, conversationId, threadId, sourceMessageId: "source",
+      quoteText: "quoted excerpt", userMessageId: "asked", prompt: "side question",
+    };
+    await api(route, b.token, ask, headers, 403);
+    await api(route, a.token, { ...ask, prompt: " " }, headers, 400);
+    const stream = await api(route, a.token, ask, headers);
+    assert.equal((stream.match(/event: delta/g) || []).length, 2, stream);
+    assert.match(stream, /event: done/);
+    const follow = await api(route, a.token, {
+      model, conversation_id: conversationId, threadId, prompt: "follow up",
+      messages: [{ role: "user", content: "ignored" }],
+    }, headers);
+    assert.match(follow, /event: done/);
+    const [saved] = (await api(list, a.token, null, headers)).threads;
+    assert.equal(saved.sourceMessageId, "source");
+    assert.equal(saved.messages[0].id, "asked");
+    assert.deepEqual(saved.messages.map(m => m.content), ["side question", "Side answer", "follow up", "Side answer"]);
+    const stopped = randomUUID();
+    const controller = new AbortController();
+    const output = await fetch(origin + "/api/" + route, {
+      method: "POST",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      headers: { ...headers, "content-type": "application/json", authorization: "Bearer " + a.token },
+      body: JSON.stringify({ ...ask, threadId: stopped, prompt: "stop early" }),
+    });
+    assert(output.ok);
+    const reader = output.body.getReader();
+    let received = "";
+    while (!received.includes("Partial")) {
+      const { value, done } = await reader.read();
+      assert(!done, received);
+      received += Buffer.from(value).toString();
+    }
+    controller.abort();
+    let partial;
+    for (let i = 0; i < 30 && !partial; i++) {
+      await wait(100);
+      partial = (await api(list, a.token, null, headers)).threads.find(row => row.id === stopped);
+    }
+    assert.equal(partial?.messages.at(-1).content, "Partial");
+    console.log("PASS Rust side chat SSE, protected history, follow-up and cancellation");
+  }
   await turn(a, project.token, {}, "Recall verified");
   console.log("PASS native skill discovery, loading, memory and project conversation recall");
   const other = await api("projects", a.token, { name: projectName, files: {} });
@@ -305,6 +525,80 @@ try {
   await turn(b, foreign.token, {}, "Account boundary verified");
   await turn(a, project.token, { conversationId }, "Current thread excluded");
   assert.equal(step, 19);
+  const scheduled = await api("schedules", a.token, {
+    action: "create", token: project.token, chatId: conversationId,
+    spec: { model, title: "Run once", prompt: "Fixture scheduled request", repeat: "once",
+      timezone: "UTC", firstAt: new Date(Date.now() + 1500).toISOString() },
+  }, {}, 201);
+  let resultTask;
+  for (let i = 0; i < 60; i++) {
+    await wait(250);
+    resultTask = (await api("schedules", a.token)).tasks.find(t => t._id === scheduled.id);
+    if (["completed", "paused"].includes(resultTask?.state)) break;
+  }
+  assert.equal(resultTask?.state, "completed", JSON.stringify(resultTask));
+  assert.equal(scheduledRuns, 1);
+  const records = await api("core/chat/record/getRecords_v2", a.token, { token: project.token, chatId: conversationId });
+  assert.match(records.list.at(-1).content, /Scheduled reply/);
+  console.log("PASS single scheduled run uses scoped context and writes reply to history");
+  {
+    const ask = async (mode) => {
+      const chatId = randomUUID();
+      const body = { ...msg, conversationId: chatId, messages: [{ role: "user", content: "Ask for a choice" }] };
+      const controller = new AbortController();
+      const send = mode === "disconnect"
+        ? fetch(origin + "/api/v2/chat/completions", {
+            method: "POST", headers: { ...headers, ...session, "content-type": "application/json" },
+            signal: controller.signal, body: JSON.stringify(body),
+          })
+        : api("v2/chat/completions", a.token, body, headers);
+      const pending = "v2/chat/pending-interactions?token=" + project.token + "&chatId=" + chatId;
+      let question;
+      for (let i = 0; i < 120 && !question; i++) {
+        await wait(250);
+        question = (await api(pending, a.token)).interactions[0];
+      }
+      assert.equal(question?.kind, "plan_question", "missing pending question");
+      if (mode === "approve") {
+        // A turn waiting for input must not monopolize the plugin process.
+        assert.equal((await fetch(origin + "/health/ready")).status, 200);
+        const invalid = await api("v2/chat/completions", a.token,
+          { ...msg, conversationId: randomUUID(), messages: [] }, headers, 400);
+        assert.match(invalid.error, /messages/);
+        assert.equal((await api(pending, a.token)).interactions[0]?.requestId, question.requestId);
+      }
+      const decision = { token: project.token, chatId, requestId: question.requestId,
+        decision: "approve", answers: { choice: "confirmed" } };
+      const resolve = "v2/chat/resolve-interaction";
+      await api(resolve, b.token, decision, {}, 403);
+      if (mode === "disconnect") {
+        const response = await send;
+        assert.equal(response.status, 200);
+        controller.abort();
+        for (let retry = 0; retry < 40; retry++) {
+          if (!(await api(pending, a.token)).interactions.length) break;
+          await wait(100);
+        }
+        assert.deepEqual((await api(pending, a.token)).interactions, [], "orphaned approval");
+      } else if (mode === "stop") {
+        const stop = "v2/chat/stop";
+        const scope = { token: project.token, chatId };
+        assert.equal((await api(stop, a.token, scope)).stopped, true);
+        assert.equal((await api(stop, a.token, scope)).stopped, false);
+        await send;
+      } else {
+        assert.equal((await api(resolve, a.token, decision)).resolved, true);
+        assert.match(await send, /Interaction verified/);
+      }
+      assert.equal((await api(resolve, a.token, decision)).resolved, false);
+      assert.deepEqual((await api(pending, a.token)).interactions, []);
+    };
+    await ask("approve");
+    await ask("stop");
+    await ask("disconnect");
+    assert.equal(step, 23);
+    console.log("PASS scoped one-shot interactions, tool resume, stop and disconnect during approval");
+  }
   assert.deepEqual(failures, []);
   console.log("PASS preference sharing and project/account isolation");
 } finally {

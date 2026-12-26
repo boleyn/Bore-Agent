@@ -9,17 +9,22 @@ test("hybrid search recovers a semantic match and survives provider failure", as
   } satisfies ToolDefinition));
   let failing = false;
   let requests = 0;
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request: Request) {
+  const original = globalThis.fetch;
+  const saved = process.env.BORE_TOOL_EMBEDDINGS_ENABLED;
+  const token = process.env.BORE_INTERNAL_TOKEN;
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(url, init);
+    expect(request.url).toBe("http://127.0.0.1:8093/model/embeddings");
+    expect(request.headers.get("x-bore-internal")).toBe("fixture");
+    expect(request.headers.has("authorization")).toBe(false);
     requests++;
     if (failing) return new Response("", { status: 503 });
     const { input } = await request.json() as { input: string[] };
     return Response.json({ data: input.map((text, index) => ({ index, embedding: text.includes("warehouse") ? [0, 1] : [1, 0] })) });
-  } });
-  const url = process.env.BORE_TOOL_EMBEDDINGS_URL;
-  const model = process.env.BORE_TOOL_EMBEDDINGS_MODEL;
+  }) as typeof fetch;
   try {
-    process.env.BORE_TOOL_EMBEDDINGS_URL = server.url.toString();
-    process.env.BORE_TOOL_EMBEDDINGS_MODEL = "test";
+    process.env.BORE_TOOL_EMBEDDINGS_ENABLED = "1";
+    process.env.BORE_INTERNAL_TOKEN = "fixture";
     expect((await searchTools(tools, "财务账本"))[0].tool.name).toBe("ledger");
     expect(requests).toBe(2);
     await searchTools(tools, "查看账目");
@@ -27,10 +32,10 @@ test("hybrid search recovers a semantic match and survives provider failure", as
     failing = true;
     expect((await searchTools(tools, "warehouse inventory"))[0].tool.name).toBe("warehouse");
   } finally {
-    server.stop(true);
-    if (url === undefined) delete process.env.BORE_TOOL_EMBEDDINGS_URL;
-    else process.env.BORE_TOOL_EMBEDDINGS_URL = url;
-    if (model === undefined) delete process.env.BORE_TOOL_EMBEDDINGS_MODEL;
-    else process.env.BORE_TOOL_EMBEDDINGS_MODEL = model;
+    globalThis.fetch = original;
+    if (saved === undefined) delete process.env.BORE_TOOL_EMBEDDINGS_ENABLED;
+    else process.env.BORE_TOOL_EMBEDDINGS_ENABLED = saved;
+    if (token === undefined) delete process.env.BORE_INTERNAL_TOKEN;
+    else process.env.BORE_INTERNAL_TOKEN = token;
   }
 });

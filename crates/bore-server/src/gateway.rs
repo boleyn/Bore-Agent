@@ -1,6 +1,5 @@
 //! Public API boundary. Native routes own authentication and access checks.
-//! The extension worker handles tool providers, SDK event formatting and legacy
-//! data transforms. It cannot pick another user's cloud or desktop connection.
+//! The extension process connects to Rust to receive turns for TypeScript plugins.
 use super::*;
 use axum::{
     body::{Body, to_bytes},
@@ -8,6 +7,11 @@ use axum::{
     routing::any,
 };
 use std::collections::BTreeSet;
+mod completion;
+mod connector;
+mod runs;
+pub(crate) mod worker;
+pub(crate) use runs::interaction;
 mod web_preview;
 
 pub fn routes() -> Router<AppState> {
@@ -25,11 +29,15 @@ pub fn routes() -> Router<AppState> {
                 )
             }),
         )
+        .route("/api/agent/connector/test", post(connector::test))
         .route("/api/v1/models", get(models_list))
         .route("/api/v1/chat/completions", post(conversation))
         .route("/api/v2/chat/completions", post(conversation))
         .route("/api/v2/chat/side-completions", post(conversation))
-        .route("/api/core/sandbox/terminal", post(conversation))
+        .route(
+            "/api/core/sandbox/terminal",
+            post(terminal::handle).layer(DefaultBodyLimit::max(96 << 10)),
+        )
         .route(
             "/api/core/web-preview",
             post(web_preview::policy).layer(DefaultBodyLimit::max(8192)),
@@ -79,7 +87,7 @@ fn query(uri: &Uri, key: &str) -> Option<String> {
         .map(|(_, v)| v.into_owned())
 }
 async fn conversation(State(s): State<AppState>, req: Request) -> Result<Response, Error> {
-    let (mut parts, data) = req.into_parts();
+    let (parts, data) = req.into_parts();
     let hermes = matches!(
         parts.uri.path(),
         "/api/v1/chat/completions" | "/v1/chat/completions"
@@ -94,10 +102,11 @@ async fn conversation(State(s): State<AppState>, req: Request) -> Result<Respons
     }
     let u = auth::user(&s, &parts.headers).await?;
     let uid = id(&u)?;
-    let bytes = to_bytes(data, 16 << 20)
+    let side = parts.uri.path() == "/api/v2/chat/side-completions";
+    let bytes = to_bytes(data, if side { 2 << 20 } else { 16 << 20 })
         .await
         .map_err(|_| Error::new(StatusCode::PAYLOAD_TOO_LARGE, "请求过大"))?;
-    let b: Value = if bytes.is_empty() {
+    let mut b: Value = if bytes.is_empty() {
         json!({})
     } else {
         serde_json::from_slice(&bytes).map_err(|_| Error::bad("JSON 格式无效"))?
@@ -119,21 +128,61 @@ async fn conversation(State(s): State<AppState>, req: Request) -> Result<Respons
     {
         return Err(Error::bad("项目标识不一致"));
     }
-    projects::access(&s, &uid, token).await?;
-    if hermes {
-        parts.uri = Uri::from_static("/api/v1/chat/completions");
+    let kind = projects::kind(&s, &uid, token).await?;
+    if side {
+        return side_chat::handle(s, u, token, &b).await;
     }
-    parts.headers.insert(
-        "x-project-token",
-        token.parse().map_err(|_| Error::bad("项目标识无效"))?,
-    );
-    let mut req = Request::from_parts(parts, Body::from(bytes));
-    req.extensions_mut().insert(Owner(uid));
-    forward(&s, req, true).await
+    let token = token.to_owned();
+    let path = parts.uri.path();
+    if !hermes && path != "/api/v2/chat/completions" {
+        let chat = query(&parts.uri, "chatId")
+            .or_else(|| query(&parts.uri, "conversationId"))
+            .or_else(|| {
+                b["chatId"]
+                    .as_str()
+                    .or_else(|| b["conversationId"].as_str())
+                    .map(str::to_owned)
+            })
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| Error::bad("缺少 chatId"))?;
+        return runs::control(
+            &s,
+            &u,
+            runs::Scope {
+                user: uid,
+                token,
+                chat,
+            },
+            path,
+            &b,
+        )
+        .await;
+    }
+    let chat = if hermes {
+        if let Err(e) = completion::validate(&mut b, &parts.headers) {
+            return Ok(e);
+        }
+        history::new_id()
+    } else {
+        if b["stream"] == false {
+            return Err(Error::bad("v2 chat requires stream=true"));
+        }
+        b["conversation_id"]
+            .as_str()
+            .or_else(|| b["conversationId"].as_str())
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{kind}-{token}"))
+    };
+    let profile = models::profile(&s, &u, &b).await?;
+    let run = runs::Run::start(runs::Scope {
+        user: uid,
+        token,
+        chat,
+    });
+    worker::execute(run, b, hermes, profile).await
 }
-#[derive(Clone)]
-struct Owner(String);
-pub async fn forward(s: &AppState, req: Request, api: bool) -> Result<Response, Error> {
+pub async fn render(s: &AppState, req: Request) -> Result<Response, Error> {
     let (mut parts, body) = req.into_parts();
     let path = parts
         .uri
@@ -144,9 +193,8 @@ pub async fn forward(s: &AppState, req: Request, api: bool) -> Result<Response, 
         return Err(Error::missing());
     }
     strip_hop(&mut parts.headers);
-    let port = if api { 3002 } else { 3001 };
     let url =
-        url::Url::parse(&format!("http://127.0.0.1:{port}{path}")).map_err(|_| Error::missing())?;
+        url::Url::parse(&format!("http://127.0.0.1:3001{path}")).map_err(|_| Error::missing())?;
     if url.path() != parts.uri.path() {
         return Err(Error::missing());
     }
@@ -154,12 +202,6 @@ pub async fn forward(s: &AppState, req: Request, api: bool) -> Result<Response, 
         .proxy
         .request(parts.method.clone(), url)
         .headers(parts.headers);
-    if api {
-        upstream = upstream.header("x-bore-internal", &*s.internal);
-        if let Some(Owner(uid)) = parts.extensions.get::<Owner>() {
-            upstream = upstream.header("x-bore-user", uid)
-        }
-    }
     if parts.method != Method::GET && parts.method != Method::HEAD {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }

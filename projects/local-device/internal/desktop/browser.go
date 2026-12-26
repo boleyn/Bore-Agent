@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -21,14 +20,9 @@ var ChromeExtensionID string
 var EdgeExtensionID string
 
 func registerDistributedBrowserHosts() {
-	executable, err := os.Executable()
-	if err != nil {
-		log.Print("browser host executable unavailable")
-		return
-	}
 	for name, id := range map[string]string{"chrome": ChromeExtensionID, "edge": EdgeExtensionID} {
 		if id != "" {
-			if err := native.Register(name, executable, id); err != nil {
+			if err := native.Register(name, id); err != nil {
 				log.Printf("browser host registration failed browser=%s", name)
 			}
 		}

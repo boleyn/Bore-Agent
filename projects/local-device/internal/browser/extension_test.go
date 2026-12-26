@@ -78,11 +78,15 @@ func TestChromiumLoadsConnectorExtension(t *testing.T) {
 		for _, target := range reply.Targets {
 			if target.Type == "service_worker" && strings.HasPrefix(target.URL, "chrome-extension://") &&
 				strings.HasSuffix(target.URL, "/background.js") {
+				session := extensionWorker(t, ctx, pipe, target.ID)
+				if session == "" {
+					continue
+				}
 				var sharedResult <-chan error
 				if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 					sharedResult = registerExtensionTestHost(t, ctx, profile, strings.Split(target.URL, "/")[2], server.URL)
 				}
-				checkExtensionPageActions(t, ctx, pipe, target.ID, server.URL, sharedResult != nil)
+				checkExtensionPageActions(t, ctx, pipe, session, server.URL, sharedResult != nil)
 				if sharedResult != nil {
 					select {
 					case err := <-sharedResult:
@@ -104,11 +108,25 @@ func TestChromiumLoadsConnectorExtension(t *testing.T) {
 	}
 }
 
-// Register an isolated Native Messaging host backed by the production relay.
-// The fixture connector accepts one offer over a temporary loopback connection.
+// Register the Rust relay in an isolated profile. A short temporary HOME
+// keeps the production Unix socket path below macOS and Linux limits.
 func registerExtensionTestHost(t *testing.T, ctx context.Context, profile, extensionID, origin string) <-chan error {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	executable := os.Getenv("BORE_HOST_TEST_BINARY")
+	if executable == "" {
+		t.Log("testing extension actions only; set BORE_HOST_TEST_BINARY to include the native host")
+		return nil
+	}
+	if !filepath.IsAbs(executable) {
+		t.Fatal("BORE_HOST_TEST_BINARY must be an absolute path")
+	}
+	home, err := os.MkdirTemp("/tmp", "bore-ext-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	listener, err := native.Listen()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,18 +141,27 @@ func registerExtensionTestHost(t *testing.T, ctx context.Context, profile, exten
 		defer conn.Close()
 		result <- checkActionsOverNativeRelay(ctx, conn, origin)
 	}()
-	executable, err := os.Executable()
+	// Launch from the isolated fixture directory, like the packaged app.
+	// The browser does not need filesystem access to a developer's checkout.
+	contents, err := os.ReadFile(executable)
 	if err != nil {
+		t.Fatal(err)
+	}
+	executable = filepath.Join(home, "bore-host")
+	if err := os.WriteFile(executable, contents, 0700); err != nil {
 		t.Fatal(err)
 	}
 	host := filepath.Join(profile, "fixture-native-host")
 	quotedExecutable := "'" + strings.ReplaceAll(executable, "'", "'\"'\"'") + "'"
-	script := "#!/bin/sh\nFASTGPT_TEST_NATIVE_RELAY=" + listener.Addr().String() +
-		" exec " + quotedExecutable + " -test.run='^TestChromiumNativeRelayHelper$'\n"
+	script := "#!/bin/sh\nHOME=" + home + " exec " + quotedExecutable + " browser-native-host \"$@\"\n"
 	if err := os.WriteFile(host, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := native.Manifest(host, []string{extensionID})
+	const hostName = "ai.studio.browser"
+	manifest, err := json.Marshal(map[string]any{
+		"name": hostName, "description": "test fixture", "path": host, "type": "stdio",
+		"allowed_origins": []string{"chrome-extension://" + extensionID + "/"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +169,7 @@ func registerExtensionTestHost(t *testing.T, ctx context.Context, profile, exten
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, native.HostName+".json"), manifest, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, hostName+".json"), manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
 	return result
@@ -190,24 +217,9 @@ func checkActionsOverNativeRelay(ctx context.Context, conn net.Conn, origin stri
 	return fmt.Errorf("shared page did not contain the fixture button: %s", snapshot)
 }
 
-// TestChromiumNativeRelayHelper runs as the browser's native host subprocess.
-func TestChromiumNativeRelayHelper(t *testing.T) {
-	address := os.Getenv("FASTGPT_TEST_NATIVE_RELAY")
-	if address == "" {
-		t.Skip("helper process only")
-	}
-	conn, err := net.DialTimeout("tcp4", address, 5*time.Second)
-	if err != nil {
-		os.Exit(1)
-	}
-	_ = native.Relay(os.Stdin, os.Stdout, conn)
-	// Go test writes its final status to stdout, which is reserved for frames.
-	os.Exit(0)
-}
-
-// Bind a synthetic offer inside the isolated worker to exercise actual Chrome
-// debugger calls without installing a global native host on the developer's Mac.
-func checkExtensionPageActions(t *testing.T, ctx context.Context, pipe *cdpPipe, worker, origin string, useNativeRelay bool) {
+// Chromium may also run built-in extensions named background.js. Identify
+// the fixture before registering its origin or sending any tab actions.
+func extensionWorker(t *testing.T, ctx context.Context, pipe *cdpPipe, worker string) string {
 	t.Helper()
 	attached, err := pipe.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": worker, "flatten": true})
 	if err != nil {
@@ -223,6 +235,21 @@ func checkExtensionPageActions(t *testing.T, ctx context.Context, pipe *cdpPipe,
 	if _, err := pipe.call(ctx, target.Session, "Runtime.runIfWaitingForDebugger", nil); err != nil {
 		t.Fatalf("resume extension worker: %v", err)
 	}
+	result, err := pipe.call(ctx, target.Session, "Runtime.evaluate", map[string]any{
+		"expression":    "typeof shareActiveTab === 'function' && !!globalThis.chrome?.debugger",
+		"returnByValue": true,
+	})
+	var ready struct{ Result struct{ Value bool } }
+	if err == nil && json.Unmarshal(result, &ready) == nil && ready.Result.Value {
+		return target.Session
+	}
+	_, _ = pipe.call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": target.Session})
+	return ""
+}
+
+// Bind a synthetic offer inside the isolated worker to exercise actual Chrome
+// debugger calls without installing a global native host on the developer's Mac.
+func checkExtensionPageActions(t *testing.T, ctx context.Context, pipe *cdpPipe, session, origin string, useNativeRelay bool) {
 	encodedOrigin, err := json.Marshal(origin)
 	if err != nil {
 		t.Fatal(err)
@@ -274,13 +301,13 @@ func checkExtensionPageActions(t *testing.T, ctx context.Context, pipe *cdpPipe,
 		value => { self.connectorTestResult = value },
 		error => { self.connectorTestResult = String(error) }
 	)`
-	if _, err := pipe.call(ctx, target.Session, "Runtime.evaluate", map[string]any{
+	if _, err := pipe.call(ctx, session, "Runtime.evaluate", map[string]any{
 		"expression": expression,
 	}); err != nil {
 		t.Fatalf("start extension action sequence: %v", err)
 	}
 	for {
-		result, err := pipe.call(ctx, target.Session, "Runtime.evaluate", map[string]any{
+		result, err := pipe.call(ctx, session, "Runtime.evaluate", map[string]any{
 			"expression": "self.connectorTestResult", "returnByValue": true,
 		})
 		if err != nil {

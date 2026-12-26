@@ -1,5 +1,8 @@
 pub(crate) mod archive;
+mod config;
 mod mcp;
+pub(crate) use config::runtime;
+pub(crate) use mcp::tool as mcp_tool;
 pub(crate) mod network;
 pub(crate) mod store;
 
@@ -84,10 +87,7 @@ async fn list(State(state): State<AppState>, h: HeaderMap) -> Result<Response, E
         .chain(builtins())
         .map(view)
         .collect();
-    let policy: Value = env::var("AGENT_PLUGINS")
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Value::Null);
+    let policy = config::policy()?;
     let allowed = |name: &str| {
         !policy["disabled"]
             .as_array()

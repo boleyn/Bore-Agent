@@ -72,7 +72,7 @@ pub(super) fn normalize(raw: &str) -> Result<Path, Error> {
     }
     Path::parse(key).map_err(|_| Error::bad("文件路径非法"))
 }
-pub(super) fn scoped(raw: &str, token: &str, chat: Option<&str>) -> Result<Path, Error> {
+pub(crate) fn scoped(raw: &str, token: &str, chat: Option<&str>) -> Result<Path, Error> {
     let key = normalize(raw)?;
     let prefix = if let Some(chat) = chat {
         format!("{}/", root(token, chat))
@@ -84,7 +84,7 @@ pub(super) fn scoped(raw: &str, token: &str, chat: Option<&str>) -> Result<Path,
     }
     Ok(key)
 }
-pub(super) fn mirror(token: &str, location: &Path, name: &str) -> Result<Path, Error> {
+pub(crate) fn mirror(token: &str, location: &Path, name: &str) -> Result<Path, Error> {
     let mut name = filename(name);
     if name == "file" {
         name = filename(location.filename().unwrap_or("file"))

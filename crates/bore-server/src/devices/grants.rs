@@ -1,6 +1,6 @@
 use super::*;
 
-fn wire(d: &Document) -> Result<Value> {
+pub(super) fn wire(d: &Document) -> Result<Value> {
     let mut v = json!({
         "grantId":text(d,"grantId")?, "version":number(d,"version")?,
         "appId":text(d,"appId")?, "chatId":text(d,"chatId")?, "sourceTarget":text(d,"sourceTarget")?,
@@ -14,7 +14,7 @@ fn wire(d: &Document) -> Result<Value> {
     Ok(v)
 }
 
-async fn renew(peer: &socket::Peer, grant: &Value) -> Result<()> {
+pub(super) async fn renew(peer: &socket::Peer, grant: &Value) -> Result<()> {
     let expiry = grant["expiresAt"].as_i64().ok_or_else(invalid)?;
     let lease = now() + 50000;
     let lease = if expiry > 0 { expiry.min(lease) } else { lease };

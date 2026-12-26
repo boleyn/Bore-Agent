@@ -1,33 +1,14 @@
-import { createHermesOutput, hermesRequest } from "./hermes";
+import { bridge } from "@server/bridge";
+import type { ProjectWorkspace } from "@/types/projectWorkspace";
+import type { ContextCheckpoint } from "@/agent/context/transcript";
+import type { SessionGoal } from "@/agent/app/goal";
 import { saveLinkedSkillFiles } from "@server/library/skillDeliverables";
-import { chatAttachmentMirrorPath } from "@shared/chat/attachmentPath";
 import { z } from "zod";
-import { loadConversationGoal, saveConversationGoal, loadAgentContext, saveAgentContext } from "@server/conversations/agentContextStorage";
-import { randomBytes } from "node:crypto";
-import path from "node:path";
-import { getAgentRuntimeConfig } from "@/agent/app/config";
-import { userModelConnection } from "@/agent/gateway/modelConnection";
-import { toTokenBudget } from "@/agent/app/context";
-import { getUserModelConfigsFromUser } from "@server/auth/userModelConfig";
-import { requireAuth } from "@server/auth/session";
-import { getChatTokenAccessState } from "@server/chat/tokenAccess";
-import { getProject, updateFile, updateBinaryFile, saveProjectArtifactVersion } from "@server/projects/projectStorage";
-import { getUserSkill, updateUserSkill } from "@server/skills/skillStorage";
+import type { AgentModelProfile } from "@/agent/app/modelClient";
 import {
   toPublicSkillRuntimeFiles,
   toStoredSkillRuntimeFiles,
 } from "@server/skills/runtimeFilePaths";
-import { saveChatFileSnapshot } from "@server/chat/fileSnapshotStorage";
-import {
-  appendConversationMessages,
-  getConversation,
-  type ConversationMessage,
-} from "@server/conversations/conversationStorage";
-import {
-  registerActiveConversationRun,
-  unregisterActiveConversationRun,
-} from "@server/chat/activeRuns";
-import { bindAgentAbortToConnection } from "@server/chat/completions/agentConnectionLifecycle";
 import { runAgentGateway } from "@/agent/gateway";
 import { createDataId } from "@shared/chat/ids";
 import { extractText } from "@shared/chat/messages";
@@ -39,14 +20,10 @@ import {
   type SdkMessagePayload,
 } from "@shared/chat/sdkMessages";
 import { SdkStreamEventEnum, type SdkStreamEventName } from "@shared/network/sdkStreamEvents";
-import { sendSseEvent, startSse, startSseHeartbeat } from "@server/http/sse";
-import { getObjectFromStorage, normalizeStorageKey } from "@server/storage/s3";
-import { saveBackgroundUsage } from "@server/usage/modelUsageEventStorage";
 import {
   formatSelectionQuotesForPrompt,
   normalizeSelectionQuotes,
 } from "@features/chat/types/selectionChat";
-import type { NextApiRequest, NextApiResponse } from "next";
 
 type RequestBodyMessage = {
   type?: string;
@@ -62,12 +39,6 @@ type RequestBodyMessage = {
   additional_kwargs?: Record<string, unknown>;
 };
 
-type ImageInputPart = {
-  type: "image_url";
-  image_url: { url: string };
-  key?: string;
-};
-
 const deviceAccessSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("remote-vm") }).strict(),
   z.object({
@@ -76,114 +47,6 @@ const deviceAccessSchema = z.discriminatedUnion("kind", [
     grantId: z.string().uuid(),
   }).strict(),
 ]).optional();
-
-const IMAGE_MEDIA_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-] as const);
-
-const normalizeImageMediaType = (
-  value: unknown
-): "image/jpeg" | "image/png" | "image/gif" | "image/webp" | null => {
-  if (typeof value !== "string") return null;
-  const normalized = value.toLowerCase().split(";")[0].trim();
-  if (normalized === "image/jpg") return "image/jpeg";
-  if (IMAGE_MEDIA_TYPES.has(normalized as "image/jpeg")) {
-    return normalized as "image/jpeg" | "image/png" | "image/gif" | "image/webp";
-  }
-  return null;
-};
-
-const isImageInputPart = (value: unknown): value is ImageInputPart => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  if (record.type !== "image_url") return false;
-  const imageUrl = record.image_url;
-  if (!imageUrl || typeof imageUrl !== "object" || Array.isArray(imageUrl)) return false;
-  const url = (imageUrl as Record<string, unknown>).url;
-  if (typeof url !== "string") return false;
-  if (typeof record.key !== "undefined" && typeof record.key !== "string") return false;
-  return true;
-};
-
-const extractImageInputParts = (messages: unknown): ImageInputPart[] => {
-  if (!Array.isArray(messages)) return [];
-  const output: ImageInputPart[] = [];
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const item = messages[index];
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const msg = item as RequestBodyMessage;
-    const role = (msg.type || msg.role || msg.message?.role || "").trim();
-    if (role !== "user") continue;
-    const kwargs =
-      msg.additional_kwargs && typeof msg.additional_kwargs === "object" && !Array.isArray(msg.additional_kwargs)
-        ? (msg.additional_kwargs as Record<string, unknown>)
-        : null;
-    if (!kwargs) break;
-    const raw = kwargs.imageInputParts;
-    if (!Array.isArray(raw)) break;
-    for (const candidate of raw) {
-      if (!isImageInputPart(candidate)) continue;
-      output.push(candidate);
-    }
-    break;
-  }
-  return output;
-};
-
-const toStorageKeyFromImagePart = (token: string, part: ImageInputPart): string | null => {
-  const key = typeof part.key === "string" ? part.key.trim() : "";
-  if (!key) return null;
-  try {
-    const normalized = normalizeStorageKey(key);
-    if (!normalized.startsWith(`chat_uploads/${token}/`)) return null;
-    return normalized;
-  } catch {
-    return null;
-  }
-};
-
-const materializeImageBlocksFromInputParts = async ({
-  token,
-  parts,
-}: {
-  token: string;
-  parts: ImageInputPart[];
-}): Promise<SdkContentBlock[]> => {
-  const output: SdkContentBlock[] = [];
-  const seen = new Set<string>();
-
-  for (const part of parts) {
-    const storageKey = toStorageKeyFromImagePart(token, part);
-    if (!storageKey || seen.has(storageKey)) continue;
-    seen.add(storageKey);
-    try {
-      const object = await getObjectFromStorage({
-        key: storageKey,
-        bucketType: "private",
-      });
-      const mediaType = normalizeImageMediaType(object.contentType);
-      if (!mediaType) continue;
-      output.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: mediaType,
-          data: object.buffer.toString("base64"),
-        },
-      });
-    } catch (error) {
-      console.warn("[v2/chat] materialize image part failed", {
-        key: storageKey,
-        error: error instanceof Error ? error.message : String(error ?? ""),
-      });
-    }
-    if (output.length >= 4) break;
-  }
-  return output;
-};
 
 const mergeImageBlocksIntoMessages = ({
   messages,
@@ -226,16 +89,6 @@ const mergeImageBlocksIntoMessages = ({
     break;
   }
   return cloned;
-};
-
-const getToken = (req: NextApiRequest): string | null => {
-  const headerToken =
-    typeof req.headers["x-project-token"] === "string"
-      ? req.headers["x-project-token"]
-      : null;
-  const queryToken = typeof req.query.token === "string" ? req.query.token : null;
-  const bodyToken = typeof req.body?.token === "string" ? req.body.token : null;
-  return headerToken ?? bodyToken ?? queryToken;
 };
 
 const toSdkMessages = (messages: unknown): SdkMessage[] => {
@@ -329,38 +182,6 @@ const toAgentMessages = (messages: SdkMessage[]): SdkMessagePayload[] =>
     })
     .filter((item): item is SdkMessagePayload => Boolean(item));
 
-const toConversationMessage = (message: SdkMessage): ConversationMessage => {
-  const role = message.message?.role || "assistant";
-  const content = message.message?.content ?? "";
-  const selectionQuotes = normalizeSelectionQuotes(message.meta?.selectionQuotes);
-  const usage = message.message?.usage as { input_tokens?: unknown; output_tokens?: unknown } | undefined;
-  const model = message.message?.model;
-  const promptTokens = usage?.input_tokens;
-  const completionTokens = usage?.output_tokens;
-  const contextWindow = role === "assistant" && typeof model === "string" && model.trim()
-    && typeof promptTokens === "number" && Number.isFinite(promptTokens) && promptTokens >= 0
-    && typeof completionTokens === "number" && Number.isFinite(completionTokens) && completionTokens >= 0
-    && promptTokens + completionTokens > 0
-    ? toTokenBudget({ model, promptTokens, completionTokens, maxContext: typeof message.message?.maxContext === "number" ? message.message.maxContext : undefined })
-    : undefined;
-  return {
-    type: message.type,
-    role: role === "tool" ? "assistant" : (role as ConversationMessage["role"]),
-    content,
-    id: message.uuid,
-    time: new Date(message.timestamp),
-    uuid: message.uuid,
-    timestamp: message.timestamp,
-    message: message.message,
-    meta: message.meta,
-    additional_kwargs: {
-      sdkMessage: message,
-      ...(contextWindow ? { contextWindow } : {}),
-      ...(selectionQuotes.length > 0 ? { selectionQuotes } : {}),
-    },
-  };
-};
-
 const normalizeUpdatedFiles = (
   value: unknown
 ): Record<string, { code: string }> => {
@@ -379,258 +200,69 @@ const normalizeUpdatedFiles = (
   return output;
 };
 
-const normalizeSnapshotFiles = (
-  files: Record<string, { code?: string }>
-): Record<string, { code: string }> => {
-  const output: Record<string, { code: string }> = {};
-  for (const [rawPath, entry] of Object.entries(files || {})) {
-    const code = typeof entry?.code === "string" ? entry.code : "";
-    const normalizedPath = rawPath.trim().replace(/\\/g, "/");
-    if (!normalizedPath) continue;
-    const workspacePath = normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
-    output[workspacePath] = { code };
-  }
-  return output;
-};
-
-const isLikelyTextContentType = (contentType?: string) => {
-  const normalized = (contentType || "").toLowerCase().split(";")[0].trim();
-  if (!normalized) return false;
-  if (normalized.startsWith("text/")) return true;
-  return [
-    "application/json",
-    "application/ld+json",
-    "application/xml",
-    "application/javascript",
-    "application/x-javascript",
-    "application/typescript",
-    "application/x-typescript",
-    "application/ecmascript",
-    "application/x-www-form-urlencoded",
-    "application/graphql",
-    "application/yaml",
-    "application/x-yaml",
-    "application/toml",
-    "image/svg+xml",
-  ].includes(normalized);
-};
-
-const toSafeFileName = (value: string) => {
-  const base = path.posix.basename((value || "file").trim());
-  const withoutControlChars = base.replace(/[\u0000-\u001f\u007f]/g, "");
-  const sanitized = withoutControlChars
-    .replace(/[\\/:"*?<>|]/g, "_")
-    .replace(/\s+/g, " ")
-    .trim();
-  const normalized = sanitized.replace(/^\.+/, "").slice(0, 180);
-  return normalized || "file";
-};
-
-const normalizeAttachmentRuntimePath = (rawPath: string, name: string): string => {
-  const normalized = rawPath.replace(/\\/g, "/").trim();
-  if (!normalized) return `/.files/${toSafeFileName(name)}`;
-  if (normalized === ".files" || normalized === "/.files") return "/.files";
-  if (normalized.startsWith(".files/")) return `/${normalized}`;
-  if (normalized.startsWith("/.files/")) return normalized;
-  if (normalized.startsWith("chat_uploads/") || normalized.startsWith("/chat_uploads/")) {
-    return chatAttachmentMirrorPath(normalized, toSafeFileName(name || normalized));
-  }
-  return normalized.startsWith("/") ? normalized : `/${normalized}`;
-};
-
-const extractAttachmentBlocks = (messages: SdkMessage[]) => {
-  const output: Array<{ name: string; runtimePath: string; sourceStoragePath?: string }> = [];
-  for (const message of messages) {
-    if ((message.message?.role || "user") !== "user") continue;
-    const content = message.message?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      if (!block || typeof block !== "object") continue;
-      const record = block as Record<string, unknown>;
-      if (record.type !== "attachment") continue;
-      const name = typeof record.name === "string" ? record.name.trim() : "";
-      const storagePath = typeof record.storage_path === "string" ? record.storage_path.trim() : "";
-      const sourceStoragePathRaw =
-        typeof record.source_storage_path === "string" ? record.source_storage_path.trim() : "";
-      const sourceStoragePath =
-        sourceStoragePathRaw ||
-        (storagePath.startsWith("chat_uploads/") || storagePath.startsWith("/chat_uploads/")
-          ? storagePath
-          : "");
-      const runtimePath = normalizeAttachmentRuntimePath(storagePath || sourceStoragePath, name);
-      if (!runtimePath.startsWith("/.files/")) continue;
-      output.push({
-        name,
-        runtimePath,
-        ...(sourceStoragePath ? { sourceStoragePath } : {}),
-      });
-    }
-  }
-  return output;
-};
-
-const materializeAttachmentRuntimeFiles = async ({
-  token,
-  projectFiles,
-  messages,
-}: {
+type RunRequest = {
   token: string;
-  projectFiles: Record<string, { code?: string }>;
-  messages: SdkMessage[];
-}): Promise<Record<string, { code?: string }>> => {
-  const merged: Record<string, { code?: string }> = { ...projectFiles };
-  const attachments = extractAttachmentBlocks(messages);
-  if (attachments.length === 0) return merged;
-
-  for (const attachment of attachments) {
-    if (merged[attachment.runtimePath]?.code) continue;
-    const source = (attachment.sourceStoragePath || "").trim();
-    if (!source) continue;
-    let normalizedSource = "";
-    try {
-      normalizedSource = normalizeStorageKey(source);
-    } catch {
-      continue;
-    }
-    if (!normalizedSource.startsWith(`chat_uploads/${token}/`)) continue;
-    try {
-      const object = await getObjectFromStorage({
-        key: normalizedSource,
-        bucketType: "private",
-      });
-      const mime =
-        (object.contentType || "application/octet-stream").split(";")[0].trim() || "application/octet-stream";
-      const code = isLikelyTextContentType(object.contentType)
-        ? object.buffer.toString("utf8")
-        : `data:${mime};base64,${object.buffer.toString("base64")}`;
-      merged[attachment.runtimePath] = { code };
-    } catch (error) {
-      console.warn("[v2/chat] materialize attachment failed", {
-        runtimePath: attachment.runtimePath,
-        sourceStoragePath: normalizedSource,
-        error: error instanceof Error ? error.message : String(error ?? ""),
-      });
-    }
-  }
-
-  return merged;
+  chatId: string;
+  runId: string;
+  modelProfile: AgentModelProfile;
+  hermes: boolean;
+  body: Record<string, unknown>;
 };
 
-export async function handleChat(req: NextApiRequest, res: NextApiResponse, protocol: "workspace" | "hermes") {
-  const hermes = protocol === "hermes";
-  if (req.method !== "POST") {
-    res.setHeader("Allow", ["POST"]);
-    res.status(405).json({ error: `方法 ${req.method} 不被允许` });
-    return;
-  }
-
-  if (hermes && !req.headers.authorization?.match(/^Bearer \S+$/)) {
-    res.status(401).json({ error: { type: "authentication_error", message: "Bearer token required" } });
-    return;
-  }
-  const auth = await requireAuth(req, res);
-  if (!auth) return;
-
-  if (hermes) {
-    const parsed = hermesRequest.safeParse(req.body);
-    if (!parsed.success || req.headers["x-hermes-session-id"] !== undefined ||
-        req.headers["x-hermes-session-key"] !== undefined) {
-      res.status(400).json({ error: { type: "invalid_request_error", message: "Expected stateless text messages, model and optional stream" } });
-      return;
-    }
-    req.body = parsed.data;
-  }
-  const token = hermes ? req.headers["x-project-token"] : getToken(req);
-  if (typeof token !== "string" || !token) {
-    res.status(400).json({ error: "缺少项目或技能 token" });
-    return;
-  }
-
-  const access = await getChatTokenAccessState(token, String(auth.user._id));
-  if (access === "not_found") {
-    res.status(404).json({ error: "项目或技能不存在" });
-    return;
-  }
-  if (access === "forbidden") {
-    res.status(403).json({ error: "无权访问该项目或技能" });
-    return;
-  }
-  const isProjectToken = access === "ok_project";
-  const project = isProjectToken ? await getProject(token) : null;
-  const skill = !isProjectToken ? await getUserSkill({ token, userId: String(auth.user._id) }) : null;
-  if (isProjectToken && !project) {
-    res.status(404).json({ error: "项目不存在" });
-    return;
-  }
-  if (!isProjectToken && !skill) {
-    res.status(404).json({ error: "技能不存在" });
-    return;
-  }
-
+export async function handleChat(
+  { token, chatId, runId, hermes, modelProfile, body }: RunRequest, userId: string, signal: AbortSignal,
+  start: () => void, emit: (event: SdkStreamEventName, data: Record<string, unknown>) => void,
+): Promise<string | void> {
+  const target = await bridge<{
+    kind: "project" | "skill";
+    name: string;
+    workspace?: ProjectWorkspace;
+    files?: Record<string, { code: string }>;
+    attachments: Record<string, { code: string }>;
+    imageBlocks: SdkContentBlock[];
+  }>("/project", userId, { action: "load", token, messages: body.messages }, signal);
+  const isProjectToken = target.kind === "project";
+  const project = isProjectToken ? target : null;
+  const skill = isProjectToken ? null : target;
   const workspace = project?.workspace;
   const deviceAccess = project
-    ? deviceAccessSchema.safeParse(req.body?.deviceAccess)
+    ? deviceAccessSchema.safeParse(body?.deviceAccess)
     : undefined;
   if (deviceAccess && !deviceAccess.success) {
-    res.status(400).json({ error: "设备访问配置无效" });
-    return;
+    return "设备访问配置无效";
   }
 
-  const rawMessages = req.body?.messages;
-  const imageInputParts = extractImageInputParts(rawMessages);
-  const imageBlocks = await materializeImageBlocksFromInputParts({
-    token,
-    parts: imageInputParts,
-  });
   const messagesWithImages = mergeImageBlocksIntoMessages({
-    messages: rawMessages,
-    imageBlocks,
+    messages: body.messages,
+    imageBlocks: target.imageBlocks,
   });
   const sdkMessages = toSdkMessages(messagesWithImages);
   if (sdkMessages.length === 0) {
-    res.status(400).json({ error: "缺少 messages" });
-    return;
+    return "缺少 messages";
   }
 
-  const stream = req.body?.stream !== false;
   const conversationId =
-    typeof req.body?.conversation_id === "string"
-      ? req.body.conversation_id
-      : typeof req.body?.conversationId === "string"
-      ? req.body.conversationId
+    typeof body?.conversation_id === "string"
+      ? body.conversation_id
+      : typeof body?.conversationId === "string"
+      ? body.conversationId
       : undefined;
-  const selectedModel =
-    typeof req.body?.model === "string" && req.body.model.trim()
-      ? req.body.model.trim()
-      : getAgentRuntimeConfig().toolCallModel;
-  const channel = typeof req.body?.channel === "string" ? req.body.channel.trim() : "";
-  let modelConnection;
-  try {
-    modelConnection = userModelConnection(selectedModel, channel, getUserModelConfigsFromUser(auth.user));
-  } catch (error) {
-    res.status(400).json({ error: error instanceof Error ? error.message : "模型连接配置无效" });
-    return;
-  }
+  const selectedModel = modelProfile.id;
 
-  const selectedSkills = Array.isArray(req.body?.selectedSkills)
-    ? req.body.selectedSkills
+  const selectedSkills = Array.isArray(body?.selectedSkills)
+    ? body.selectedSkills
         .filter((item: unknown): item is string => typeof item === "string")
         .map((item: string) => item.trim())
         .filter(Boolean)
-    : typeof req.body?.selectedSkill === "string" && req.body.selectedSkill.trim()
-    ? [req.body.selectedSkill.trim()]
+    : typeof body?.selectedSkill === "string" && body.selectedSkill.trim()
+    ? [body.selectedSkill.trim()]
     : [];
   const permissionMode =
-    typeof req.body?.permissionMode === "string" && req.body.permissionMode.trim()
-      ? req.body.permissionMode.trim()
-      : typeof req.body?.mode === "string" && req.body.mode.trim()
-      ? req.body.mode.trim()
+    typeof body?.permissionMode === "string" && body.permissionMode.trim()
+      ? body.permissionMode.trim()
+      : typeof body?.mode === "string" && body.mode.trim()
+      ? body.mode.trim()
       : undefined;
-
-  if (!hermes && !stream) {
-    res.status(400).json({ error: "v2 chat requires stream=true" });
-    return;
-  }
 
   const lastIncomingUserMessage = (() => {
     for (let i = sdkMessages.length - 1; i >= 0; i -= 1) {
@@ -642,34 +274,22 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
     return null;
   })();
   if (!lastIncomingUserMessage) {
-    res.status(400).json({ error: "缺少用户消息" });
-    return;
+    return "缺少用户消息";
   }
   const incomingUserMessages = [lastIncomingUserMessage];
 
-  const persistedHistoryMessages: ConversationMessage[] = conversationId
-    ? ((await getConversation(token, conversationId))?.messages || [])
-    : [];
+  const state = <T>(action: string, fields?: Record<string, unknown>) =>
+    bridge<T>("/conversation", userId, { token, chatId, action, ...fields });
+  const transcript = conversationId
+    ? await state<{ messages: unknown[]; checkpoint: ContextCheckpoint | null }>("read")
+    : undefined;
+  const persistedHistoryMessages = transcript?.messages ?? [];
   const historySdkMessages = hermes ? sdkMessages.slice(0, -1) : toSdkMessages(persistedHistoryMessages);
   const historyAgentMessages = toAgentMessages(historySdkMessages);
   const incomingAgentMessages = toAgentMessages(incomingUserMessages);
 
-  if (stream) startSse(res);
-  const stopHeartbeat = stream ? startSseHeartbeat(res) : undefined;
-  const emit = hermes
-    ? createHermesOutput(res, selectedModel, stream)
-    : (event: SdkStreamEventName, data: Record<string, unknown>) => sendSseEvent(res, event, JSON.stringify(data));
-
-  const abortController = new AbortController();
-  const unbind = bindAgentAbortToConnection({
-    req,
-    res,
-    controller: abortController,
-    scope: protocol,
-  });
-
-  const chatId = hermes ? createDataId() : conversationId || `${isProjectToken ? "project" : "skill"}-${token}`;
-  registerActiveConversationRun({ token, chatId, controller: abortController });
+  signal.throwIfAborted();
+  start();
 
   try {
     const streamedUpdatedFiles: Record<string, { code: string }> = {};
@@ -680,17 +300,14 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
           (skill?.files || {}) as Record<string, { code: string }>,
           skill?.name || ""
         );
-    const projectFilesForRun = await materializeAttachmentRuntimeFiles({
-      token,
-      projectFiles: baseFiles,
-      messages: incomingUserMessages,
-    });
+    // Attachments are inputs for this run only. Rollback uses baseFiles.
+    const projectFilesForRun = { ...target.attachments, ...baseFiles };
 
     const rawReasoningEffort =
-      typeof req.body?.reasoningEffort === "string"
-        ? req.body.reasoningEffort.trim().toLowerCase()
-        : typeof req.body?.reasoning_effort === "string"
-        ? req.body.reasoning_effort.trim().toLowerCase()
+      typeof body?.reasoningEffort === "string"
+        ? body.reasoningEffort.trim().toLowerCase()
+        : typeof body?.reasoning_effort === "string"
+        ? body.reasoning_effort.trim().toLowerCase()
         : "";
     const reasoningEffort =
       rawReasoningEffort === "low" ||
@@ -700,22 +317,20 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
         ? rawReasoningEffort
         : undefined;
 
-    const checkpoint = conversationId ? await loadAgentContext(token, conversationId, persistedHistoryMessages) : undefined;
     const runResult = await runAgentGateway({
       nonInteractive: hermes,
-      checkpoint,
-      previousGoal: permissionMode === "goal" && conversationId ? await loadConversationGoal(token, conversationId) : undefined,
-      persistGoal: conversationId ? goal => saveConversationGoal(token, conversationId, goal) : undefined,
-      recordBackgroundUsage: (id, usage) => saveBackgroundUsage({ id, token, chatId, modelId: selectedModel, ...usage }),
+      runId,
+      checkpoint: transcript?.checkpoint ?? undefined,
+      previousGoal: permissionMode === "goal" && conversationId ? (await state<SessionGoal | null>("goal")) ?? undefined : undefined,
+      persistGoal: conversationId ? goal => state<void>("goal", { value: goal }) : undefined,
+      recordBackgroundUsage: (id, usage) => state<void>("usage", { id, modelId: selectedModel, ...usage }),
       currentMessages: incomingAgentMessages,
       token,
       projectName: isProjectToken ? project?.name : skill?.name,
       projectDirectory: workspace?.kind === "remote-vm" ? workspace.directoryName : undefined,
-      legacyProjectDirectory: workspace?.kind === "remote-vm" ? workspace.legacyDirectoryName : undefined,
-      userId: String(auth.user._id),
+      userId,
       chatId,
-      selectedModel,
-      modelConnection,
+      modelProfile,
       reasoningEffort,
       selectedSkills,
       historyMessages: persistedHistoryMessages,
@@ -723,11 +338,11 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
       permissionMode,
       sandboxKind: workspace?.kind === "connector" ? "connector" : "remote-vm",
       connector: workspace?.kind === "connector"
-        ? { ...workspace, userId: String(auth.user._id) }
+        ? { ...workspace, userId }
         : undefined,
       deviceAccess: deviceAccess?.data,
       messages: [...historyAgentMessages, ...incomingAgentMessages],
-      abortSignal: abortController.signal,
+      abortSignal: signal,
       onEvent: (event, data) => {
         if (event === SdkStreamEventEnum.streamEvent && data.subtype === "files_updated") {
           const normalizedRaw = normalizeUpdatedFiles(data.files);
@@ -756,46 +371,20 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
     };
 
     const artifactSizes = new Map<string,number>();
-    const artifactVersion = isProjectToken && conversationId && Object.keys(updatedFiles).length > 0
-      ? randomBytes(16).toString("hex")
-      : undefined;
+    let artifactVersion: string | undefined;
     if (Object.keys(updatedFiles).length > 0) {
-      const assistantMessageIdForSnapshot =
-        typeof runResult.assistantMessage?.uuid === "string" && runResult.assistantMessage.uuid.trim()
-          ? runResult.assistantMessage.uuid.trim()
-          : createDataId();
-      await saveChatFileSnapshot({
-        token,
-        chatId,
-        assistantMessageId: assistantMessageIdForSnapshot,
-        files: normalizeSnapshotFiles(baseFiles),
+      const result = await bridge<{ version?: string | null }>("/project", userId, {
+        action: "commit", token, chatId, kind: target.kind,
+        assistantMessageId: runResult.assistantMessage?.uuid?.trim() || createDataId(),
+        before: normalizeUpdatedFiles(baseFiles), files: updatedFiles,
+        versioned: Boolean(conversationId),
       });
+      artifactVersion = result.version ?? undefined;
       if (isProjectToken) {
-        await Promise.all(
-          Object.entries(updatedFiles).map(async ([filePath, file]) => {
-            const encoded = /^data:application\/octet-stream;base64,([A-Za-z0-9+/=]+)$/.exec(file.code);
-            const bytes = encoded ? Buffer.from(encoded[1], "base64") : null;
-            artifactSizes.set(filePath, bytes?.byteLength ?? Buffer.byteLength(file.code));
-            if (artifactVersion) await saveProjectArtifactVersion(token, artifactVersion, filePath, bytes ?? file.code);
-            if (bytes) return updateBinaryFile(token, filePath, bytes);
-            return updateFile(token, filePath, file.code);
-          })
-        );
-      } else {
-        const nextSkillFiles: Record<string, { code: string }> = {
-          ...toStoredSkillRuntimeFiles(
-            (skill?.files || {}) as Record<string, { code: string }>,
-            skill?.name || ""
-          ),
-          ...updatedFiles,
-        };
-        await updateUserSkill({
-          token,
-          userId: String(auth.user._id),
-          updates: {
-            files: nextSkillFiles,
-          },
-        });
+        for (const [path, file] of Object.entries(updatedFiles)) {
+          const binary = /^data:[^,]*;base64,(.*)$/.exec(file.code);
+          artifactSizes.set(path, binary ? Buffer.byteLength(binary[1], "base64") : Buffer.byteLength(file.code));
+        }
       }
       emit(SdkStreamEventEnum.streamEvent, {
         subtype: "files_updated",
@@ -817,40 +406,23 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
     });
 
     if (conversationId) {
-      const incomingMessages = incomingUserMessages
-        .filter((message) => (message.message?.role || "user") === "user")
-        .map(toConversationMessage);
-      const assistantStored = toConversationMessage(runResult.assistantMessage);
-      const savedMode = (runResult.assistantMessage.message as { permissionMode?: string })?.permissionMode;
-      assistantStored.additional_kwargs = { ...assistantStored.additional_kwargs, chatMode: savedMode, planModeState: savedMode === "plan" };
-      if (isProjectToken && Object.keys(updatedFiles).length > 0) {
-        assistantStored.additional_kwargs = {
-          ...assistantStored.additional_kwargs,
-          workspaceArtifactPaths: Object.keys(updatedFiles).sort(),
-          workspaceArtifactSizes: [...artifactSizes].map(([path,size]) => ({path,size})),
-          workspaceArtifactVersion: artifactVersion,
-        };
-      }
-      await appendConversationMessages(token, conversationId, [
-        ...incomingMessages,
-        assistantStored,
-      ]);
+      await state<void>("turn", {
+        user: lastIncomingUserMessage, assistant: runResult.assistantMessage,
+        checkpoint: runResult.checkpoint,
+        artifacts: artifactVersion ? {
+          version: artifactVersion, sizes: [...artifactSizes].map(([path, size]) => ({ path, size })),
+        } : undefined,
+      });
       if (!isProjectToken && Object.keys(updatedFiles).length) {
         const reply = runResult.assistantMessage.message?.content;
         try {
-          const failed = await saveLinkedSkillFiles(String(auth.user._id), token, conversationId, assistantStored.uuid || createDataId(),
+          const failed = await saveLinkedSkillFiles(userId, token, conversationId, runResult.assistantMessage.uuid || createDataId(),
             typeof reply === "string" ? reply : sdkContentToText(reply ?? []), toPublicSkillRuntimeFiles(updatedFiles));
           if (failed.length) emit(SdkStreamEventEnum.status, {phase:"library_save_failed", failed});
         } catch (error) {
           console.warn("[library] skill file save failed", error instanceof Error ? error.name : "unknown");
           emit(SdkStreamEventEnum.status, {phase:"library_save_failed"});
         }
-      }
-      if (runResult.checkpoint) {
-        const committed = await getConversation(token, conversationId);
-        if (committed) await saveAgentContext(token, conversationId, committed.messages, runResult.checkpoint).catch(error => {
-          console.warn("[agent-context] checkpoint save failed", error instanceof Error ? error.message : "unknown");
-        });
       }
     }
 
@@ -861,10 +433,5 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
     emit(SdkStreamEventEnum.error, {
       message: error instanceof Error ? error.message : String(error ?? "未知错误"),
     });
-  } finally {
-    unregisterActiveConversationRun({ token, chatId, controller: abortController });
-    unbind();
-    stopHeartbeat?.();
-    if (!res.writableEnded) res.end();
   }
 }

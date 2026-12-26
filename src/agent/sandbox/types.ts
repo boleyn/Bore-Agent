@@ -74,7 +74,6 @@ export type CreateSandboxInput = {
   /** 可读项目名称：在用户云主机下优先使用可读项目目录名（如 /home/user/projects/测试） */
   projectName?: string;
   projectDirectory?: string;
-  legacyProjectDirectory?: string;
   /** 绑定所属用户 ID：提供时云主机按 user-<hostUserId> 复用，项目文件存放在 projects/<项目目录> 文件夹下 */
   hostUserId?: string;
   kind?: SandboxKind;

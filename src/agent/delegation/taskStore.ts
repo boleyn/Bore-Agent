@@ -1,11 +1,7 @@
-import { promises as fs } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { contextIdentity } from "../context/transcript";
+import { bridge } from "@server/bridge";
 
-const workerLeaseMs = 60_000;
-
+type Usage = { calls: number; totalTokens: number };
 type AgentTaskRecord = {
   id: string;
   prompt: string;
@@ -13,186 +9,119 @@ type AgentTaskRecord = {
   createdAt: number;
   updatedAt: number;
   leaseUntil?: number;
-  usage?: { calls: number; totalTokens: number };
+  usage?: Usage;
   result?: string;
 };
-const runtime = globalThis as typeof globalThis & {
-  __agentTaskControllers?: Map<string, AbortController>;
-};
-const controllers = (runtime.__agentTaskControllers ??= new Map<
-  string,
-  AbortController
->());
 
-/** Durable status, bounded local workers. Never retry a side-effecting task after
- * process loss: surface interrupted status and let a subsequent turn decide. */
+// Only active abort handles live here. Rust owns scope checks, admission,
+// leases, cancellation across workers and durable task records.
+const controllers = new Map<string, AbortController>();
+
 export class AgentTaskStore {
-  private readonly directory: string;
   constructor(
-    scope: string,
-    root = path.join(process.cwd(), ".aistudio", "agent-tasks"),
-  ) {
-    this.directory = path.join(root, contextIdentity(scope));
-  }
-  private filename(id: string) {
-    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("invalid_task_id");
-    return path.join(this.directory, `${id}.json`);
-  }
-  private async save(record: AgentTaskRecord) {
-    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const target = this.filename(record.id);
-    const temporary = `${target}.${randomUUID()}.tmp`;
-    await fs.writeFile(temporary, JSON.stringify(record), { mode: 0o600 });
-    await fs.rename(temporary, target);
-  }
-  async get(id: string): Promise<AgentTaskRecord | undefined> {
-    let record: AgentTaskRecord;
-    try {
-      record = JSON.parse(await fs.readFile(this.filename(id), "utf8"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    if (
-      record.status === "running" &&
-      !controllers.has(this.filename(id)) &&
-      (record.leaseUntil ?? 0) < Date.now()
-    ) {
-      record = {
-        ...record,
-        status: "interrupted",
-        updatedAt: record.leaseUntil ?? record.updatedAt,
-        result:
-          "Worker process ended; operation outcome may be partial. Inspect workspace before retrying.",
-      };
-      // Derive the observed state without overwriting a concurrent owner update.
-    }
-    return record;
-  }
-  async list(): Promise<AgentTaskRecord[]> {
-    let entries: string[];
-    try {
-      entries = await fs.readdir(this.directory);
-    } catch {
-      return [];
-    }
-    const records = await Promise.all(
-      entries
-        .filter((name) => name.endsWith(".json"))
-        .map((name) => this.get(name.slice(0, -5))),
+    private readonly owner: string,
+    private readonly token: string,
+    private readonly chatId: string,
+    private readonly request = bridge,
+  ) {}
+
+  private call<T>(action: string, fields: object = {}, signal?: AbortSignal) {
+    return this.request<T>(
+      "/tasks",
+      this.owner,
+      { token: this.token, chatId: this.chatId, action, ...fields },
+      signal,
     );
-    return records
-      .filter((record): record is AgentTaskRecord => Boolean(record))
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, 20);
   }
+
+  async get(id: string) {
+    return (await this.call<AgentTaskRecord | null>("get", { id })) ?? undefined;
+  }
+
+  list() {
+    return this.call<AgentTaskRecord[]>("list");
+  }
+
   async start(
     prompt: string,
-    runner: (signal: AbortSignal, onUsage: (tokens: number) => void) => Promise<string | { text: string; usage: NonNullable<AgentTaskRecord["usage"]> }>,
-    recordUsage?: (id: string, usage: NonNullable<AgentTaskRecord["usage"]>) => Promise<void>,
+    runner: (
+      signal: AbortSignal,
+      onUsage: (tokens: number) => void,
+    ) => Promise<string | { text: string; usage: Usage }>,
+    recordUsage?: (id: string, usage: Usage) => Promise<void>,
   ): Promise<AgentTaskRecord> {
-    if (
-      controllers.size >= 8 ||
-      [...controllers.keys()].filter((key) =>
-        key.startsWith(this.directory + path.sep),
-      ).length >= 2
-    )
-      throw new Error("background_task_capacity_reached");
-    const record: AgentTaskRecord = {
-      id: randomUUID(),
-      prompt: prompt.slice(0, 4000),
-      leaseUntil: Date.now() + workerLeaseMs,
-      status: "running",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    const key = this.filename(record.id);
+    const { task, lease } = await this.call<{ task: AgentTaskRecord; lease: string }>("start", { prompt });
+    const { id } = task;
     const controller = new AbortController();
-    controllers.set(key, controller);
-    try {
-      await this.save(record);
-    } catch (error) {
-      controllers.delete(key);
-      throw error;
-    }
+    controllers.set(id, controller);
     const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
     const heartbeatStop = new AbortController();
-    let finishing = false;
     const heartbeat = (async () => {
-      while (!finishing) {
+      while (!controller.signal.aborted) {
         await delay(1000, undefined, { signal: heartbeatStop.signal });
-        if (finishing) break;
-        try {
-          await fs.access(key + ".cancel");
-          controller.abort();
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-        if ((record.leaseUntil ?? 0) - Date.now() < workerLeaseMs / 2) {
-          record.leaseUntil = Date.now() + workerLeaseMs;
-          await this.save(record);
-        }
+        const signal = AbortSignal.any([heartbeatStop.signal, AbortSignal.timeout(5000)]);
+        const { stop } = await this.call<{ stop: boolean }>("heartbeat", { id, lease }, signal);
+        if (stop) controller.abort();
       }
     })().catch((error) => {
-      if (!finishing) {
+      if (!heartbeatStop.signal.aborted) {
         console.error("agent_task_heartbeat_failed", error);
         controller.abort();
       }
     });
-    // All task errors become durable terminal states. The parent request owns no
-    // worker resources, so its response can finish without disposing this worker.
+
+    // This worker survives the parent request. Never re-run it to recover a
+    // missing response, since a tool can have already written project files.
     void (async () => {
+      let status: AgentTaskRecord["status"] = "completed";
+      let usage: Usage | undefined;
+      let result: string;
       try {
-        const result = await runner(controller.signal, tokens => {
-          record.usage ??= { calls: 0, totalTokens: 0 };
-          record.usage.calls++;
-          record.usage.totalTokens += tokens;
+        const output = await runner(controller.signal, (tokens) => {
+          usage ??= { calls: 0, totalTokens: 0 };
+          usage.calls++;
+          usage.totalTokens += tokens;
         });
-        record.status = controller.signal.aborted ? "cancelled" : "completed";
-        if (typeof result !== "string") record.usage = result.usage;
-        record.result = (typeof result === "string" ? result : result.text).slice(0, 6000);
+        if (typeof output !== "string") usage = output.usage;
+        result = typeof output === "string" ? output : output.text;
       } catch (error) {
-        record.status = controller.signal.aborted ? "cancelled" : "failed";
-        record.result = error instanceof Error ? error.message : String(error);
-      } finally {
-        finishing = true;
-        heartbeatStop.abort();
-        await heartbeat;
-        clearTimeout(timer);
-        delete record.leaseUntil;
-        record.updatedAt = Date.now();
+        status = "failed";
+        result = error instanceof Error ? error.message : String(error);
+      }
+      heartbeatStop.abort();
+      await heartbeat;
+      clearTimeout(timer);
+      controllers.delete(id);
+      if (controller.signal.aborted) status = "cancelled";
+      try {
+        await this.call("finish", { id, lease, status, usage, result: result.slice(0, 6000).toWellFormed() });
+      } catch (error) {
+        console.error("agent_task_persist_failed", error);
+      }
+      if (usage && recordUsage) {
         try {
-          await this.save(record);
+          await recordUsage(id, usage);
         } catch (error) {
-          console.error("agent_task_persist_failed", error);
+          console.error("background_usage_event_failed", id, error);
         }
-        if (record.usage && recordUsage) {
-          try { await recordUsage(record.id, record.usage); }
-          catch (error) { console.error("background_usage_event_failed", record.id, error); }
-        }
-        controllers.delete(key);
-        await fs.rm(key + ".cancel", { force: true }).catch(() => {});
       }
     })();
-    return { ...record };
+    return task;
   }
+
   async wait(id: string, signal?: AbortSignal) {
     for (;;) {
       signal?.throwIfAborted();
-      const task = await this.get(id);
+      const task = await this.call<AgentTaskRecord | null>("get", { id }, signal);
       if (!task) throw new Error("task_not_found");
       if (task.status !== "running") return task;
       await delay(300, undefined, { signal });
     }
   }
+
   async cancel(id: string) {
-    const task = await this.get(id);
-    if (!task) throw new Error("task_not_found");
-    if (task.status !== "running") return task;
-    const key = this.filename(id);
-    const local = controllers.get(key);
-    if (local) local.abort();
-    else await fs.writeFile(key + ".cancel", "", { mode: 0o600 });
+    const task = await this.call<AgentTaskRecord>("cancel", { id });
+    if (task.status === "running") controllers.get(id)?.abort();
     return task;
   }
 }

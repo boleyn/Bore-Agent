@@ -1,5 +1,7 @@
 import type { AgentPlugin } from "@/agent/plugins/types";
-import { createSchedule, type Scope } from "./store";
+import { bridge } from "@server/bridge";
+
+type Scope = { owner: string; token: string; chatId: string };
 
 export function schedulePlugin(scope?: Scope): AgentPlugin {
   return {
@@ -37,10 +39,13 @@ export function schedulePlugin(scope?: Scope): AgentPlugin {
               isError: true,
               content: "Scheduling requires the main conversation.",
             };
-          const task = await createSchedule(scope, input, true);
+          const task = await bridge<{ id: string; nextAt: number }>(
+            "/schedule", scope.owner,
+            { token: scope.token, chatId: scope.chatId, spec: input }, ctx.signal,
+          );
           return {
             content: JSON.stringify({
-              id: task._id,
+              id: task.id,
               state: "paused",
               nextAt: new Date(task.nextAt).toISOString(),
               message: "任务已保存，请在定时任务页启用。",

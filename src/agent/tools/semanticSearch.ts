@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { requestToolService } from "./toolService";
 import { rankTools } from "./search";
 import type { ToolDefinition } from "./types";
 
@@ -8,22 +9,15 @@ const vectors = new Map<string, number[]>();
  * metadata goes to the configured embedding provider, never execution results. */
 export async function searchTools(candidates: ToolDefinition<any>[], query: string, signal?: AbortSignal) {
   const lexical = rankTools(candidates, query);
-  const endpoint = process.env.BORE_TOOL_EMBEDDINGS_URL;
-  const model = process.env.BORE_TOOL_EMBEDDINGS_MODEL;
-  if (!endpoint || !model || !candidates.length || lexical[0]?.tool.name.toLowerCase() === query.trim().toLowerCase()) return lexical;
+  if (process.env.BORE_TOOL_EMBEDDINGS_ENABLED !== "1" || !candidates.length || lexical[0]?.tool.name.toLowerCase() === query.trim().toLowerCase()) return lexical;
 
   const timeout = AbortSignal.timeout(3000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const documents = candidates.map(tool => [tool.name, tool.toolset, tool.description, ...Object.keys(tool.parameters.properties || {})].join(" ").slice(0, 2000));
-  const keys = documents.map(doc => createHash("sha256").update(JSON.stringify([endpoint, model, doc])).digest("hex"));
+  const keys = documents.map(doc => createHash("sha256").update(doc).digest("hex"));
   const batchSize = 64;
   const request = async (input: string[]) => {
-    const key = process.env.BORE_TOOL_EMBEDDINGS_API_KEY;
-    const response = await fetch(endpoint, {
-      method: "POST", redirect: "error", signal: requestSignal,
-      headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model, input }),
-    });
+    const response = await requestToolService("embeddings", { input }, requestSignal);
     if (!response.ok) throw new Error("Embedding service unavailable");
     const result = await response.json() as { data: { index: number; embedding: number[] }[] };
     const rows = result.data.sort((a, b) => a.index - b.index);

@@ -13,6 +13,8 @@ README.md
 .aistudio
 data/sandboxes
 data/sandboxes/**
+/data/projects/
+/data/published-sites/
 
 public/file-viewer/
 

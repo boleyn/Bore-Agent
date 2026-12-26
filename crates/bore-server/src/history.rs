@@ -2,6 +2,9 @@
 //! boundary. Only the project/skill token is persisted on conversation rows.
 mod edit;
 mod read;
+mod transcript;
+mod write;
+pub(crate) use write::{bridge, recent, save_side, scheduled, side_context, submitted};
 
 use crate::{AppState, Error, auth, id, param, projects};
 use axum::{
@@ -20,6 +23,8 @@ use mongodb::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+pub(crate) use edit::new_id;
+pub(crate) use read::extract_text;
 pub use read::list;
 
 const META: &str = "conversations";
@@ -29,6 +34,21 @@ const DEFAULT_TITLE: &str = "历史记录";
 
 pub async fn ensure_indexes(db: &Database) -> anyhow::Result<()> {
     for (name, keys, unique) in [
+        (
+            "chat_file_snapshots",
+            doc! {"token":1,"chatId":1,"assistantMessageId":1},
+            true,
+        ),
+        (
+            "chat_file_snapshots",
+            doc! {"token":1,"chatId":1,"createdAt":-1},
+            false,
+        ),
+        (
+            "agent_context_checkpoints",
+            doc! {"token":1,"chatId":1},
+            false,
+        ),
         (META, doc! {"token":1, "chatId":1}, false),
         (
             META,

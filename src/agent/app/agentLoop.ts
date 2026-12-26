@@ -54,6 +54,7 @@ type AgentLoopInput = {
   skills?: import("../skills/catalog").SkillCatalog;
   emit: ToolEventEmitter;
   requestInteraction: InteractionTransport;
+  userId?: string;
   projectToken?: string;
   permissionMode: string;
   inputProjectPaths: Set<string>;
@@ -222,6 +223,7 @@ export async function runAgentLoop(
       signal: input.signal,
       emit: input.emit,
       projectToken: input.projectToken,
+      userId: input.userId,
       permissionMode: input.permissionMode,
       isSubagent: input.isSubagent,
       async requestInteraction(kind, payload) {

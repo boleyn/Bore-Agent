@@ -1,6 +1,6 @@
 import { builtinTools } from "../tools/builtins";
-import { McpClientManager, type McpServerConfig } from "../mcp";
-import { ToolRegistry } from "../tools/registry";
+import { bridge } from "@server/bridge";
+import type { JsonSchema, ToolResult } from "../tools/types";
 import type { AgentPlugin } from "./types";
 
 /** Static imports allow Next.js to trace every bundled implementation. */
@@ -24,22 +24,38 @@ export const builtinPlugins: AgentPlugin[] = [
   },
 }));
 
-export const createMcpPlugin = (configs: McpServerConfig[]): AgentPlugin => ({
+export type McpServerConfig = { name: string; displayName?: string };
+type McpSource = {
+  handle: string;
+  tools: { name: string; description: string; readOnly: boolean; parameters: JsonSchema }[];
+};
+
+/** The worker knows only the source labels and opaque per-run handles. */
+export const createMcpPlugin = (configs: McpServerConfig[], userId: string): AgentPlugin => ({
   manifest: {
     id: "mcp",
     version: "1.0.0",
     description: "Configured MCP servers",
     defaultEnabled: true,
   },
-  async setup(context) {
-    const manager = new McpClientManager();
-    context.onDispose(() => manager.closeAll());
-    for (const config of configs) {
-      const label = config.transport === "stdio" ? config.name : config.displayName || config.name;
-      context.registerSource(config.name, label, async () => {
-        const registry = new ToolRegistry();
-        await manager.connect(config, registry);
-        for (const tool of registry.list()) context.registerTool(tool);
+  setup(context) {
+    for (const { name, displayName } of configs) {
+      context.registerSource(name, displayName || name, async () => {
+        const { handle, tools } = await bridge<McpSource>("/mcp", userId, { op: "open", plugin: name });
+        context.onDispose(() => bridge<void>("/mcp", userId, { op: "close", handle }));
+        for (const tool of tools) {
+          context.registerTool({
+            ...tool,
+            name: `mcp__${name}__${tool.name}`,
+            toolset: "mcp",
+            description: tool.description || `MCP tool ${tool.name} from ${name}`,
+            handler(input, ctx) {
+              return bridge<ToolResult>("/mcp", userId, {
+                op: "call", handle, tool: tool.name, arguments: input, plan: ctx.permissionMode === "plan",
+              }, ctx.signal);
+            },
+          });
+        }
       });
     }
   },

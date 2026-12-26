@@ -2,7 +2,8 @@ package native
 
 import (
 	"net"
-	"time"
+	"os/exec"
+	"syscall"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -29,12 +30,6 @@ func Listen() (net.Listener, error) {
 	})
 }
 
-// Dial opens the current user's connector endpoint with bounded startup time.
-func Dial() (net.Conn, error) {
-	path, _, err := endpoint()
-	if err != nil {
-		return nil, err
-	}
-	timeout := 2 * time.Second
-	return winio.DialPipe(path, &timeout)
+func configureHost(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 }

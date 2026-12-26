@@ -37,7 +37,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/build/target,sharing=locked \
-    touch crates/bore-server/src/main.rs && cargo build --locked --profile server -p bore-server && \
+    touch crates/bore-agent/src/lib.rs crates/bore-server/src/main.rs && cargo build --locked --profile server -p bore-server && \
     cp target/server/bore-server /usr/local/bin/
 
 FROM base AS deps
@@ -57,13 +57,12 @@ ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/dist ./dist
-COPY scripts/serve.mjs ./scripts/serve.mjs
 COPY --from=server-builder /usr/local/bin/bore-server /usr/local/bin/
 COPY --from=build /app/public ./public
 COPY package.json next.config.js ./
 COPY skills ./skills
 COPY data/project-templates ./data/project-templates
 COPY config ./config
-RUN mkdir -p .aistudio/runtime .aistudio/sandboxes && chown -R node:node data .aistudio
+RUN mkdir -p .aistudio/projects .aistudio/sandboxes && chown -R node:node data .aistudio
 USER node
-CMD ["node", "scripts/serve.mjs"]
+CMD ["bore-server", "serve"]

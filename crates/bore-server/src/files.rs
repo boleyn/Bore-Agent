@@ -1,6 +1,6 @@
 //! Private chat uploads. The browser either sends a direct signed S3 PUT or
 //! uses a short-lived application ticket when storage is reached via proxy.
-mod path;
+pub(crate) mod path;
 mod ticket;
 use crate::{AppState, Error, auth, id, projects, storage};
 use axum::{
@@ -11,7 +11,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use futures_util::TryStreamExt;
 use mongodb::bson::{Document, doc};
 use object_store::{
     Attribute, Attributes, ObjectStore, PutOptions, aws::AmazonS3, path::Path, signer::Signer,
@@ -20,13 +19,13 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, env, time::Duration};
 use uuid::Uuid;
 
-const FILENAME_ESCAPE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+pub(crate) const FILENAME_ESCAPE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'-')
     .remove(b'_')
     .remove(b'~');
 const BINARY: &str = "application/octet-stream";
-const LIMIT: usize = 10 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 10 * 1024 * 1024;
 type Params = Query<HashMap<String, String>>;
 type JsonResult = Result<Json<Value>, Error>;
 
@@ -159,7 +158,7 @@ async fn put_file(Query(q): Params, body: Body) -> Result<StatusCode, Error> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn storage_error(err: object_store::Error) -> Error {
+pub(crate) fn storage_error(err: object_store::Error) -> Error {
     if matches!(err, object_store::Error::NotFound { .. }) {
         Error::new(StatusCode::NOT_FOUND, "文件不存在")
     } else {
@@ -247,27 +246,6 @@ fn inferred(name: &str) -> &'static str {
         _ => BINARY,
     }
 }
-async fn refresh_count(
-    s: &AppState,
-    db: &AmazonS3,
-    owner: Document,
-    token: &str,
-) -> Result<(), Error> {
-    let prefix = Path::parse(format!("projects/{token}/files")).map_err(Error::internal)?;
-    let mut objects = db.list(Some(&prefix));
-    let mut count = 0_i64;
-    while objects.try_next().await?.is_some() {
-        count += 1
-    }
-    let updated = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    s.db.collection::<Document>("projects")
-        .update_one(
-            owner,
-            doc! {"$set":{"fileCount":count,"filesPath":prefix.as_ref(),"updatedAt":updated}},
-        )
-        .await?;
-    Ok(())
-}
 async fn upload(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -> JsonResult {
     let token = required(&v, "token")?;
     let chat = required(&v, "chatId")?;
@@ -283,9 +261,13 @@ async fn upload(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -
     let project =
         s.db.collection::<Document>("projects")
             .find_one(owner.clone())
-            .projection(doc! {"_id":1})
-            .await?
-            .is_some();
+            .await?;
+    if let Some(doc) = project
+        .as_ref()
+        .filter(|d| d.contains_key("files") || !d.contains_key("filesPath"))
+    {
+        projects::files(&s, doc).await?;
+    }
     let db = storage::store(false)?;
     let mut results = Vec::new();
     let mut changed = false;
@@ -320,7 +302,7 @@ async fn upload(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -
             item["id"] = json!(id)
         }
         results.push(item);
-        if project {
+        if project.is_some() {
             let dest = path::mirror(token, &key, name)?;
             let mime = if mime.eq_ignore_ascii_case(BINARY) {
                 inferred(name)
@@ -335,7 +317,7 @@ async fn upload(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -
             }
         }
     }
-    if changed && refresh_count(&s, &db, owner, token).await.is_err() {
+    if changed && projects::refresh_count(&s, token, owner).await.is_err() {
         eprintln!("chat upload: file count update failed")
     }
     Ok(Json(json!({"files":results})))

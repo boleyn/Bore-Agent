@@ -1,5 +1,6 @@
 //! Built-ins and legacy shared templates are read-only. Custom skills and
 //! enablement changes belong to the account authenticated by the server.
+mod config;
 mod hub;
 mod runtime;
 use crate::{
@@ -13,6 +14,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
+pub(crate) use config::runtime_config;
 use mongodb::bson::Document;
 use serde_json::{Value, json};
 use tokio::{fs, sync::Mutex};
@@ -50,7 +52,7 @@ fn frontmatter(content: &str) -> Value {
     }
     Value::Null
 }
-fn metadata(content: &str) -> (String, String) {
+pub(crate) fn metadata(content: &str) -> (String, String) {
     let front = frontmatter(content);
     let field = |k: &str| front[k].as_str().unwrap_or("").trim().to_owned();
     (field("name"), field("description"))

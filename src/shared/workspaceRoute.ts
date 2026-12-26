@@ -97,26 +97,6 @@ export function parseWorkspaceRoute(
   };
 }
 
-/** Recover the public URL when Pages Router resolves a workspace rewrite to "/". */
-export function getWorkspaceReturnPath(resolvedUrl: string, query: ParsedUrlQuery): string {
-  const view = query.__workspaceView;
-  const conversation = getSingleQuery(query, "__workspaceConversation");
-  const search = new URL(resolvedUrl, "http://localhost").search;
-
-  if (conversation) return `/c/${encodeURIComponent(decodePathSegment(conversation))}${search}`;
-  if (
-    view === "library" ||
-    view === "projects" ||
-    view === "schedules" ||
-    view === "plugins" ||
-    view === "skills" ||
-    view === "devices"
-  ) {
-    return `/${view}${search}`;
-  }
-  return resolvedUrl;
-}
-
 function serializeQuery(params: Record<string, string | string[]>): string {
   const sp = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {

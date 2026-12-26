@@ -34,7 +34,6 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      RIPGREP_PATH: /usr/bin/rg
       NPM_REGISTRY: https://registry.npmmirror.com
       NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
       CHAT_MODEL_CONFIG_FILE: config/config.json
@@ -58,6 +57,7 @@ services:
       - ./data/projects:/app/data/projects
       - ./data/customization:/app/data/customization
       - ./data/sandboxes:/app/.aistudio/sandboxes
+      - project-memory:/app/.aistudio/projects
 
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
@@ -71,4 +71,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  project-memory:
   worker-control:

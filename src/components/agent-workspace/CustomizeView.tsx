@@ -26,7 +26,7 @@ import { PluginIcon } from "@components/customize/PluginIcon";
 import { ChatGptPluginsNavIcon, ChatGptSkillsNavIcon } from "@components/customize/CustomizeIcons";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 import type { PluginCategory, PluginItem, PluginKind } from "@/types/plugin";
-import type { ManagedSkillDetail, ManagedSkillItem } from "@server/skills/store";
+import type { ManagedSkillDetail, ManagedSkillItem } from "@/types/skill";
 
 export type PluginAddMode = "upload" | "mcp";
 

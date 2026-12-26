@@ -2,29 +2,37 @@ package native
 
 import (
 	"errors"
-	"io"
 	"os"
-	"strings"
+	"os/exec"
+
+	"fastgpt.local/local-device/internal/executor"
 )
 
-// IsBrowserLaunch recognizes the origin argument Chromium passes to its host.
-func IsBrowserLaunch(args []string) bool {
-	if len(args) == 0 {
-		return false
+// Forward preserves connector-based manifests, including single-file packages.
+// Only the Rust native messaging subcommand receives Chromium's binary pipes.
+func Forward(args ...string) error {
+	binary := executor.AgentBinary()
+	if binary == "" {
+		return errors.New("browser native host unavailable")
 	}
-	id, ok := strings.CutPrefix(args[0], "chrome-extension://")
-	return ok && strings.HasSuffix(id, "/") && extensionIDPattern.MatchString(strings.TrimSuffix(id, "/"))
+	cmd := exec.Command(binary, append([]string{"browser-native-host"}, args...)...)
+	if len(args) > 0 && args[0] != "register" && args[0] != "unregister" {
+		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	}
+	cmd.Env = []string{}
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	configureHost(cmd)
+	return cmd.Run()
 }
 
-// RunHost connects browser stdio to the private current-user connector.
-func RunHost() error {
-	connector, err := Dial()
+func Register(browser, id string) error {
+	executable, err := os.Executable()
 	if err != nil {
-		return errors.New("browser connector unavailable")
+		return err
 	}
-	err = Relay(os.Stdin, os.Stdout, connector)
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	return err
+	return Forward("register", browser, id, "--launcher", executable)
 }

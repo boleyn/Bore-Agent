@@ -1,7 +1,9 @@
 use super::*;
+mod worker;
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::Deserialize;
+pub(crate) use worker::tick;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -156,6 +158,64 @@ fn spec_fields(body: &Value) -> Result<(Document, Spec), Error> {
     }
     Ok((fields, spec))
 }
+fn stored_spec(record: &Document) -> Document {
+    record
+        .iter()
+        .filter(|(k, v)| {
+            !matches!(v, Bson::Null)
+                && matches!(
+                    k.as_str(),
+                    "title"
+                        | "prompt"
+                        | "firstAt"
+                        | "repeat"
+                        | "timezone"
+                        | "interval"
+                        | "weekdays"
+                        | "endDate"
+                        | "model"
+                        | "reasoningEffort"
+                        | "newChatEachRun"
+                )
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+pub(crate) async fn draft(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    let uid = id(&crate::internal_user(&s, &headers).await?)?;
+    let token = param(&body, "token")?;
+    let chat = param(&body, "chatId")?;
+    if !check(token, 128) || !check(chat, 128) {
+        return Err(invalid());
+    }
+    // The tool may run before the first messages are persisted. Activation checks the conversation.
+    projects::code::load(&s, &uid, token, false).await?;
+    let key = insert(&s, &uid, token, chat, &body["spec"], "paused").await?;
+    Ok(Json(key))
+}
+async fn insert(
+    s: &AppState,
+    uid: &str,
+    token: &str,
+    chat: &str,
+    input: &Value,
+    state: &str,
+) -> Result<Value, Error> {
+    let (mut fields, spec) = spec_fields(input)?;
+    let next = spec
+        .next(Utc::now().timestamp_millis())
+        .ok_or_else(|| Error::bad("请选择未来的执行时间"))?;
+    let key = Uuid::new_v4().to_string();
+    fields.extend(
+        doc! {"owner":uid,"token":token,"chatId":chat,"_id":&key,"state":state,"nextAt":next},
+    );
+    tasks(s).insert_one(fields).await?;
+    Ok(json!({"id":key,"state":state,"nextAt":next}))
+}
 async fn scope(s: &AppState, uid: &str, token: &str, chat: &str) -> Result<(), Error> {
     if !check(token, 128) || !check(chat, 128) {
         return Err(invalid());
@@ -252,13 +312,9 @@ pub(super) async fn change(
     if action == "create" {
         let token = param(&body, "token")?;
         let chat = param(&body, "chatId")?;
-        let (mut fields, spec) = spec_fields(&body["spec"])?;
-        let next = spec.next(now).ok_or_else(future)?;
         scope(&s, &uid, token, chat).await?;
-        let key = Uuid::new_v4().to_string();
-        fields.extend(doc!{"owner":uid,"token":token,"chatId":chat,"_id":&key,"state":"active","nextAt":next});
-        table.insert_one(fields).await?;
-        return Ok((StatusCode::CREATED, Json(json!({"id":key}))));
+        let task = insert(&s, &uid, token, chat, &body["spec"], "active").await?;
+        return Ok((StatusCode::CREATED, Json(json!({"id":task["id"]}))));
     }
     let mut filter = doc! {"_id":uuid(&body,"id")?,"owner":&uid};
     let record = table
@@ -295,27 +351,7 @@ pub(super) async fn change(
             .await?;
             // The compact editor only submits title, prompt and the basic recurrence.
             // Derive nextAt from the full task so site-specific settings survive that edit.
-            let mut fields: Document = record
-                .iter()
-                .filter(|(k, v)| {
-                    !matches!(v, Bson::Null)
-                        && matches!(
-                            k.as_str(),
-                            "title"
-                                | "prompt"
-                                | "firstAt"
-                                | "repeat"
-                                | "timezone"
-                                | "interval"
-                                | "weekdays"
-                                | "endDate"
-                                | "model"
-                                | "reasoningEffort"
-                                | "newChatEachRun"
-                        )
-                })
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
+            let mut fields = stored_spec(&record);
             if action == "edit" {
                 patch = spec_fields(&body["spec"])?.0;
                 fields.extend(patch.clone());
@@ -349,6 +385,13 @@ mod tests {
             spec.next(ms("2026-03-07T16:00:00Z")),
             Some(ms("2026-03-08T09:00:00-04:00"))
         );
+        spec.repeat = "weekly".into();
+        assert_eq!(
+            spec.next(ms("2026-03-14T14:00:00Z")),
+            Some(ms("2026-03-21T13:00:00Z"))
+        );
+        spec.repeat = "once".into();
+        assert_eq!(spec.next(ms("2026-03-09T14:00:00Z")), None);
         spec.repeat = "monthly".into();
         spec.first_at = DateTime::parse_from_rfc3339("2026-01-31T09:00:00-05:00").unwrap();
         assert_eq!(
@@ -357,6 +400,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rejects_ambiguous_dates_unknown_zones_and_forged_identity() {
+        for (key, v) in [
+            ("owner", "another"),
+            ("firstAt", "2026-11-19T16:00"),
+            ("timezone", "bad-zone"),
+        ] {
+            let mut input = json!({"title":"x","prompt":"x","timezone":"America/New_York","repeat":"daily","firstAt":"2026-03-07T09:00:00-05:00"});
+            input[key] = json!(v);
+            assert!(validate(&input).is_err());
+        }
+    }
     #[test]
     fn weekly_days_and_deadline_follow_original_schedule() {
         let mut input = json!({"title":"x","prompt":"x","timezone":"Asia/Shanghai","repeat":"weekly","interval":2,"weekdays":[1,3],

@@ -51,6 +51,12 @@ pub async fn openai(base_url: &str, api_key: &str, mut body: Value) -> Result<Mo
     if !response.status().is_success() {
         return Err(format!("model_http_{}", response.status().as_u16()));
     }
+    Ok(model_stream(response))
+}
+
+/// Parse an authenticated OpenAI-compatible HTTP response. Dropping the
+/// receiver closes the upstream connection, including a silent one.
+pub fn model_stream(response: Response) -> ModelStream {
     let (tx, rx) = mpsc::channel(16);
     tokio::spawn(async move {
         // A dropped run must also stop reading a silent upstream connection.
@@ -63,7 +69,7 @@ pub async fn openai(base_url: &str, api_key: &str, mut body: Value) -> Result<Mo
             }
         }
     });
-    Ok(rx)
+    rx
 }
 
 async fn pump(mut response: Response, tx: &Sender) -> Result<(), String> {
@@ -100,7 +106,7 @@ async fn pump(mut response: Response, tx: &Sender) -> Result<(), String> {
         return Ok(());
     }
     // A broken HTTP stream must never commit a partially streamed tool call.
-    if !finished || !parser.data.is_empty() || !parser.line.is_empty() {
+    if !finished || !parser.is_empty() {
         return Err("model_stream_interrupted".into());
     }
     Ok(())
@@ -108,13 +114,17 @@ async fn pump(mut response: Response, tx: &Sender) -> Result<(), String> {
 
 /// Incremental SSE framing. Network chunks may split JSON, CRLF or UTF-8 scalars.
 #[derive(Default)]
-struct Events {
+pub struct Events {
     line: Vec<u8>,
     data: Vec<u8>,
 }
 
 impl Events {
-    fn push(&mut self, bytes: &[u8]) -> Result<Vec<Option<Value>>, String> {
+    pub fn is_empty(&self) -> bool {
+        self.line.is_empty() && self.data.is_empty()
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Option<Value>>, String> {
         let mut out = Vec::new();
         for part in bytes.split_inclusive(|b| *b == b'\n') {
             if self.line.len() + self.data.len() + part.len() > FRAME_LIMIT {

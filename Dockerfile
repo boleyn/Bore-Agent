@@ -11,7 +11,6 @@ RUN ALPINE_VERSION="$(cut -d. -f1,2 /etc/alpine-release)" \
     make \
     g++ \
     linux-headers \
-    ripgrep \
     tini \
     shadow \
     util-linux
@@ -19,7 +18,6 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com
 ENV NPM_REGISTRY=${NPM_REGISTRY}
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 ENV NPM_CONFIG_NODEDIR=/usr/local
-ENV RIPGREP_PATH=/usr/bin/rg
 # Pin the build tools used by native dependencies.
 RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi \
   && npm install -g bun@1.3.10 node-gyp@10.3.1
@@ -31,7 +29,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/build/target,sharing=locked \
-    touch crates/bore-server/src/main.rs && cargo build --locked --profile server -p bore-server && \
+    touch crates/bore-agent/src/lib.rs crates/bore-server/src/main.rs && cargo build --locked --profile server -p bore-server && \
     cp target/server/bore-server /usr/local/bin/
 
 FROM base AS deps
@@ -60,7 +58,6 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/dist ./dist
-COPY scripts/serve.mjs ./scripts/serve.mjs
 COPY --from=server-builder /usr/local/bin/bore-server /usr/local/bin/
 COPY data/project-templates ./data/project-templates
 COPY config ./config
@@ -68,9 +65,9 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.js ./next.config.js
 COPY skills ./skills
 
-RUN mkdir -p /app/.aistudio/sandboxes /app/.aistudio/runtime \
+RUN mkdir -p /app/.aistudio/sandboxes /app/.aistudio/projects \
   && chmod -R 775 /app/.aistudio
 
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "scripts/serve.mjs"]
+CMD ["bore-server", "serve"]

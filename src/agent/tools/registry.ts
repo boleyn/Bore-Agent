@@ -53,6 +53,10 @@ export class ToolRegistry {
 
   private accessError(tool: ToolDefinition<any>, ctx: ToolAccessContext): string | undefined {
     if (tool.name === "ExitPlanMode" && ctx.permissionMode !== "plan") return "Plan mode required.";
+    // Foreground children share their parent's registry. Registration-time
+    // checks alone cannot fence off an already loaded MCP source or device.
+    if (ctx.isSubagent && (tool.toolset === "mcp" || tool.name === "DeviceBash" || tool.name === "LocalBrowser"))
+      return "Only the parent can use external plugins and additional devices.";
     if (tool.name === "session_search" && ctx.isSubagent) return "Only the parent can search prior conversations.";
     if (tool.name === "update_goal" && ctx.isSubagent) return "Only the parent can close a goal.";
     if (ctx.isSubagent && ctx.permissionMode === "plan" && !researchTools.has(tool.name)) return "Research subagents can only use read-only research tools.";

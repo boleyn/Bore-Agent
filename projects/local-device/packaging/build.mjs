@@ -262,15 +262,10 @@ export async function build(options) {
     dirname(binary),
     options.platform === 'windows' ? 'browser-native-host.exe' : 'browser-native-host'
   );
-  run(options.go, [
-    'build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w',
-    '-o', browserHost, './cmd/browser-native-host'
-  ], {
-    ...process.env,
-    GOOS: options.platform,
-    GOARCH: options.arch,
-    CGO_ENABLED: '0'
-  });
+  // Keep the historical native-host entry point without a second build.
+  // Portable packages embed bore-host, so the standalone alias needs its own file.
+  if (options.platform === 'darwin') await symlink(hostName, browserHost);
+  else await cp(hostSource, browserHost);
   const extensionDirectory = join(
     options.platform === 'darwin' ? join(bundle, 'Contents', 'Resources') : directory,
     'browser-extension'
@@ -394,7 +389,6 @@ export async function build(options) {
       }
     }
     run('/usr/bin/codesign', [...signingArguments, join(dirname(binary), 'connector-dialog')]);
-    run('/usr/bin/codesign', [...signingArguments, browserHost]);
     run('/usr/bin/codesign', [...signingArguments, hostBinary]);
     run('/usr/bin/codesign', [...signingArguments, bundle]);
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);

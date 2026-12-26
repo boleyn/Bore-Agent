@@ -57,7 +57,7 @@ fn key(owner: &str, name: &str) -> Document {
     doc! {"userId":owner, "directoryName":name}
 }
 
-pub(super) async fn allocate(
+pub(crate) async fn allocate(
     db: &Database,
     owner: &str,
     token: &str,

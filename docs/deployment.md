@@ -16,9 +16,9 @@
 
 ```mermaid
 flowchart LR
-    UI["浏览器"] -->|"18367"| Web["web · bore-server"]
+    UI["浏览器"] -->|"18367"| Web["web · bore-server · Rust"]
     Web --> Render["Next.js 页面"]
-    Web <--> Tools["Node.js 扩展"]
+    Tools["Node.js · 插件和事件"] -->|"主动连接"| Web
     UI -->|"14568 · 签名链接"| Store["storage · S3rver"]
     Web -->|"账号与会话"| DB["mongo · MongoDB 8"]
     Web -->|"已认证用户 ID"| Box["sandbox · bore-manager"]
@@ -41,20 +41,22 @@ Web 与存储容器共享网络命名空间，让浏览器和签名客户端都�
 | 启动或应用环境变量变化 | `./local-docker.sh up -d --no-build --wait` |
 | 停止并保留数据卷 | `./local-docker.sh down` |
 
+若构建时有容器显示 `OOMKilled`，先用 `./local-docker.sh ps -a` 检查现有服务。用 `./local-docker.sh start` 启动原容器。为 Docker 分配更多内存，或先执行 `./local-docker.sh build sandbox`，完成后再执行 `./local-docker.sh build web`，减少并发编译。
+
 在 Windows 上可用 Git Bash，或以 `docker compose --env-file .env.bore-local -f compose.local.yaml` 替换命令中的 `./local-docker.sh`。独立执行 `docker compose up` 会使用另一套部署文件。
 
 ## 服务进程与健康检查
 
-[启动器](../scripts/serve.mjs)同时管理三个进程。任一进程意外退出时，启动器关闭其余进程，避免只剩登录页还能访问。Docker 只发布统一入口和本地 S3 端口。
+[Rust 启动器](../crates/bore-server/src/supervisor.rs)通过 `bore-server serve` 启动生产服务。开发模式使用 `bore-server serve --dev`。它从当前目录的 `.env` 补充未设置的环境变量。在仓库根目录可使用[本机开发命令](#本机开发)完成构建与启动。
 
 | 进程 | 容器内地址 | 职责 |
 | --- | --- | --- |
-| `bore-server` | `:3000` | 登录、会话、项目、模型、附件、技能、插件管理、资料库、设备授权、Hermes 路由 |
-| Next.js | `127.0.0.1:3001` | 渲染页面、提供静态资源，服务端页面通过内部接口读取数据 |
-| Node.js 扩展 | `127.0.0.1:3002` | 对话事件、交互确认、第三方 SDK、网盘连接、站点构建、定时任务执行与部分旧数据兼容 |
-| `bore-server` 内部接口 | `127.0.0.1:8093` | 提供页面数据和项目会话检索，转发模型请求、云电脑指令和桌面消息 |
+| `bore-server` | `:3000` | 对外 HTTP 与 WebSocket 入口。处理账号、项目、会话、模型、终端、设备、网盘、技能、插件管理、资料空间、站点、定时任务和 Hermes 路由 |
+| Next.js | `127.0.0.1:3001` | 渲染工作台和静态资源。服务端页面向 Rust 请求[页面数据](../crates/bore-server/src/views.rs) |
+| Node.js 扩展 | 主动连接 Rust 的 `/worker` | 运行 TypeScript 插件、协调工具和 SDK。每轮对话独占一条内部 WebSocket 连接 |
+| `bore-server` 内部接口 | `127.0.0.1:8093` | 向渲染与扩展进程提供受保护的内部接口，按账号校验会话、文件、工具和设备访问 |
 
-启动器在每次启动时创建内部通信凭证。保留现有的 `JWT_SECRET`、MongoDB 和用户卷。不要向外映射内部端口。Next.js 的页面进程无需数据库或模型凭据。扩展服务仍需访问数据库、对象存储和启用的第三方服务。
+扩展进程无需监听端口。启动器为渲染和扩展分别生成临时通信凭证，并按白名单传递子进程环境变量。MongoDB、对象存储、平台模型和调度器的服务凭据由 Rust 服务读取。只向用户开放统一入口，保留回环端口供服务内部通信。本地联调另在 `127.0.0.1:14568` 提供 S3rver，供浏览器访问签名链接。
 
 ```sh
 curl -fsS http://127.0.0.1:18367/health/ready
@@ -62,6 +64,14 @@ curl -fsS http://127.0.0.1:18367/health/ready
 ```
 
 健康检查验证 MongoDB、页面渲染及扩展进程，返回 `runtime: bore-server` 和 `hostProtocol: 2`。模型及用户云电脑可用性需要另行检查。完整验证使用下方的 Docker 验收脚本。
+
+### 后台任务与持久化
+
+- [定时任务](../crates/bore-server/src/operations/schedules/worker.rs)由 Rust 服务从 MongoDB 领取。任务使用系统模型将文字结果写回会话，不调用外部工具。运行失败或记录持续处于执行状态超过十分钟时会暂停。恢复前核对会话，避免重复执行。
+- [后台委派](../crates/bore-server/src/tasks.rs)使用 MongoDB 的 `agent_tasks` 保存状态和结果。同一部署同时运行最多 8 项，每个会话最多 2 项。执行进程每秒检查取消请求，租约持续 60 秒。失联后，下次检查会把过期任务标记为 `interrupted`。系统不会自动重试，请先核对工作区的实际变更。
+- 如需保留旧版委派历史，请在重建前备份 Web 容器中的 `/app/.aistudio/agent-tasks/`。本地 Compose 的 `runtime` 卷保留此目录。独立存储部署需自行将备份恢复到新容器的相同路径。访问历史时，Rust 会按账号、项目和会话读取原文件，将已结束的记录迁入 MongoDB。
+- [回收站](../crates/bore-server/src/library/trash.rs)启动时检查一次，此后每小时检查。删除满 30 天的资料条目会被清理。旧记录缺少删除日期时，从补录日期起计算。父目录要等子项清理完成后才能删除。
+- 静态站点产物可从项目文件重新构建。请优先备份 MongoDB、S3 存储桶、用户工作卷和自定义配置，另行保管 `JWT_SECRET` 等长期凭据。
 
 ## 每个用户一台云电脑
 
@@ -74,9 +84,9 @@ curl -fsS http://127.0.0.1:18367/health/ready
 - 每台云电脑使用独立的主机名空间。终端和设备页均显示 `bore@bore-cloud`，调度器仍按账号和容器 ID 区分实例。系统用户 `bore` 的 UID 和 GID 均为 1000，主目录仍是 `/home/user`，旧项目可直接使用。
 - **云电脑内的 root 权限**。用户可以运行 `sudo 命令` 或 `sudo -i`，输入 `exit` 返回普通用户。以 `bore` 执行的智能体命令、脚本也可免密提权，运行外部项目或插件前请确认来源。执行容器关闭 Docker 的特权模式，保留 sudo、进程和文件管理所需的[有限能力](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)。`/home` 以外的系统改动（包括通过 apt 安装的软件）在容器回收重建后丢失。请用普通用户编辑项目，以免生成仅 root 可读写的文件。
 - 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
-- 每个任务持有独立租约，30 秒续期一次，120 秒失效。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
+- [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。扩展进程退出或连接中断后，网关自动释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
 - 回收后用户工作卷保留。智能体直接操作工作卷。启动任务时只补齐缺失的项目文件，正常结束后将当前项目同步到 Web 镜像并尝试归档到 S3。缓存、工具配置等未进入快照的文件需单独备份工作卷。用户卷以 `-home` 结尾，使用 `docker volume ls --filter label=bore.worker.scope` 查看。不要清理休眠用户的卷或随意更换 Compose 项目名。
-- 调度与执行协议同步升级到 v2，Web 和调度服务需一起重建。配置单个 Web 实例和单个调度服务，工作区镜像锁在 Web 进程内。同一用户可并行运行多个会话，宿主处理每个会话的工具顺序，Web 串行写入该用户的归档。请避免两个会话同时编辑同一文件。
+- 调度与执行协议同步升级到 v2，Web 和调度服务需一起重建。配置单个 Web 实例和单个调度服务，工作区镜像锁在 Web 进程内。同一用户可并行运行多个会话，宿主处理每个会话的工具顺序，Rust 网关按用户和项目目录串行写入归档。请避免两个会话同时编辑同一文件。
 
 ### 从旧版执行器升级
 
@@ -120,16 +130,24 @@ cargo build --locked -p bore-host -p bore-server
 test -e .env || cp .env.example .env
 ```
 
-在 `.env` 填写下表中的变量，启动 `bun run dev`。使用本机 HTTP 时，将 `AUTH_COOKIE_SECURE` 设为 `false`。生成的开发文件放在 `.next-dev`，生产构建放在 `.next`。运行生产模式时，先执行 `cargo build --locked --profile server -p bore-server` 和 `bun run build`，再通过 `bun run start` 启动。
+在 `.env` 填写下表中的变量，启动 `bun run dev`。使用本机 HTTP 时，将 `AUTH_COOKIE_SECURE` 设为 `false`。生成的开发文件放在 `.next-dev`，生产构建放在 `.next`。修改 Rust 代码后需要重新构建并重启服务。在仓库根目录运行生产模式时，使用以下命令。
+
+```sh
+cargo build --locked --profile server -p bore-server
+bun run build
+bun run start
+```
 
 | 用途 | 配置 |
 | --- | --- |
 | 用户与项目 | `MONGODB_URI`、独立生成的 `JWT_SECRET` |
-| 文件与快照 | `STORAGE_S3_ENDPOINT`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_PUBLIC_BUCKET`、`STORAGE_PRIVATE_BUCKET`。提前创建存储桶 |
+| 文件与快照 | `STORAGE_S3_ENDPOINT`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_PUBLIC_BUCKET`、`STORAGE_PRIVATE_BUCKET`。提前创建存储桶。默认使用路径式地址，可设置 `STORAGE_S3_FORCE_PATH_STYLE=false` 使用存储桶子域名 |
 | 远端执行 | `AGENT_SANDBOX_EXEC_URL` 指向可达的管理器 `/exec`，网关从同一地址派生 `/agent` 和租约接口，`AGENT_SANDBOX_EXEC_TOKEN` 与沙盒的 `FASTGPT_EXEC_TOKEN` 一致 |
 | 直连模型 | `OPENAI_BASE_URL` 含 `/v1`，`CHAT_API_KEY` 只填密钥 |
 | AIProxy | `AIPROXY_API_ENDPOINT` 不含 `/v1`，配合 `AIPROXY_API_TOKEN`。直连时清空这两个变量 |
 | 记忆 | `AI_MEMORY_ENABLED` 默认为 `1`。设为 `0` 并重建 Web 容器可关闭长期记忆和跨会话检索。已有数据保留 |
+
+开发模式默认监听 `127.0.0.1:3000`，生产模式默认监听 `0.0.0.0:3000`。可用 `PORT` 修改端口，或用 `BORE_LISTEN` 指定完整监听地址。设置 `BORE_SERVER_BINARY` 可让 `bun run start` 使用自定义路径的 Rust 二进制。
 
 ## 模型配置
 
@@ -150,8 +168,10 @@ docker compose -f docker-compose.yml ps
 ```
 
 - Web 映射 `18367:3000`，调度服务仅在 Compose 内部提供 8091 端口。为浏览器入口和模型请求启用 HTTPS。
-- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，用户工作区及 Hermes 记忆位于每个账号独立的 Docker 工作卷。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
+- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，用户工作区及 Hermes 记忆位于每个账号独立的 Docker 工作卷。桌面会话的项目记忆保存在 Web 容器的 `/app/.aistudio/projects`。独立存储部署将此目录挂载到 `project-memory` 卷，升级时需保留原目录中的记忆文件。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
 - 只有外部客户端需要独立的原生会话、Runs 或 Python 插件时，才需按[对外 HTTP 接口](hermes-migration.md#对外-http-接口)配置额外的网关。其凭据和工作目录与网页项目分开。
+
+设置 `STORAGE_S3_CONNECT_IP` 时，Rust 通过指定 IP 访问 HTTPS 存储端点，使用原域名校验证书和生成签名。此设置仅影响服务端连接。浏览器直接访问签名链接时，仍需能解析并访问原域名。`STORAGE_S3_MAX_RETRIES` 延续原有配置含义，默认每个可重试请求总共尝试 3 次。
 
 ## 按症状排查
 
@@ -163,6 +183,7 @@ docker compose -f docker-compose.yml ps
 | 云电脑升级后无法就绪 | 检查 Web 和沙盒是否已一起重建，核对[镜像中的 Hermes 模块](hermes-migration.md#确认镜像) | 在「我的设备」查看连接状态，检查沙盒日志 |
 | 找不到记忆或旧会话 | 检查 `AI_MEMORY_ENABLED`、当前账号与云项目 | 核对记忆目标，搜索另一个会话中出现过的原文 |
 | 文件预览或上传失败 | 查看存储服务和桶配置，核对签名地址、端口、CORS 来源 | 从工作台打开文件卡片，避免把带签名的链接贴入日志 |
+| 站点构建失败或没有封面 | 检查项目入口、静态资源、Node.js 和锁定的 esbuild、sharp 依赖 | 在仓库根目录执行 `cargo test --locked -p bore-server compiler_and_thumbnail_cli -- --ignored` |
 | 默认模式访问 Runs 返回 404 | 检查 `HERMES_API_ORIGIN` 是否实际注入 Web 容器 | 按接入指南检查 `/v1/capabilities` |
 
 分享日志前移除 Cookie、令牌、签名链接和请求正文。只有确认需要清空数据时才删除卷。

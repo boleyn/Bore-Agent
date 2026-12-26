@@ -1,6 +1,9 @@
 //! Authenticated model catalog, per-user configuration and streaming gateway.
 //! API keys are resolved here. Host frames contain model IDs and messages only.
 mod catalog;
+mod native;
+mod tool_services;
+mod web_fetch;
 use crate::{AppState, Error, auth, plugins::network};
 use axum::{
     Json, Router,
@@ -11,12 +14,15 @@ use axum::{
 pub use catalog::catalog;
 use catalog::{masked, platform, setting, submitted, text, user_models};
 use mongodb::bson::{self, Document, doc};
+use native::Provider;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
+pub use tool_services::{embeddings, web_search};
 use url::Url;
+pub use web_fetch::web_fetch;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -95,15 +101,10 @@ async fn save(
 }
 
 fn endpoint(model: &Value, custom: bool) -> Result<(Url, String), Error> {
-    if !matches!(
-        text(model, "protocol").to_ascii_lowercase().as_str(),
-        "" | "openai" | "openai-compatible"
-    ) {
-        return Err(Error::bad("该模型需要 OpenAI 兼容的接口。"));
-    }
+    let provider = Provider::parse(model)?;
     let mut base = text(model, "baseUrl").trim_end_matches('/').to_owned();
     let mut key = text(model, "key").to_owned();
-    if !custom {
+    if !custom && provider.is_none() {
         if base.is_empty() {
             base = setting("AIPROXY_API_ENDPOINT")
                 .map(|v| format!("{}/v1", v.trim_end_matches('/')))
@@ -138,7 +139,7 @@ fn endpoint(model: &Value, custom: bool) -> Result<(Url, String), Error> {
         return Err(error());
     }
     let path = url.path().trim_end_matches('/');
-    if !path.ends_with("/chat/completions") {
+    if provider.is_none() && !path.ends_with("/chat/completions") {
         url.set_path(&format!("{path}/chat/completions"));
     }
     Ok((url, key))
@@ -157,7 +158,12 @@ fn provider_error(status: StatusCode) -> Error {
 }
 
 async fn send(profile: &Value, custom: bool, mut body: Value) -> Result<reqwest::Response, Error> {
-    let (url, key) = endpoint(profile, custom)?;
+    let (mut url, key) = endpoint(profile, custom)?;
+    let provider = Provider::parse(profile)?;
+    let stream = body["stream"] == true;
+    if let Some(provider) = provider {
+        provider.endpoint(&mut url, text(&body, "model"), stream)?;
+    }
     let trusted = !custom || setting("BORE_ALLOW_PRIVATE_MODEL_ENDPOINTS").as_deref() == Some("1");
     let client = network::client(&url, trusted).await?;
     let Some(obj) = body.as_object_mut() else {
@@ -179,7 +185,7 @@ async fn send(profile: &Value, custom: bool, mut body: Value) -> Result<reqwest:
                 | "stop"
                 | "response_format"
                 | "parallel_tool_calls"
-        )
+        ) || (provider == Some(Provider::Anthropic) && k == "thinking")
     });
     if !body["messages"].is_array() {
         return Err(Error::bad("缺少模型消息"));
@@ -190,57 +196,140 @@ async fn send(profile: &Value, custom: bool, mut body: Value) -> Result<reqwest:
     ) {
         body["temperature"] = json!(t.min(cap));
     }
-    let accept = if body["stream"] == true {
+    let accept = if stream {
         "text/event-stream"
     } else {
         "application/json"
     };
-    let response = client
-        .post(url)
-        .header("Accept", accept)
-        .header("Authorization", network::authorization(&key))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| {
-            failed(if e.is_timeout() {
-                "模型请求超时"
-            } else {
-                "无法连接模型服务，请检查服务地址。"
-            })
-        })?;
+    let request = client.post(url).header("Accept", accept);
+    let request = match provider {
+        Some(provider) => provider.request(request, &key, &body),
+        None => request
+            .header("Authorization", network::authorization(&key))
+            .json(&body),
+    };
+    let response = request.send().await.map_err(|e| {
+        failed(if e.is_timeout() {
+            "模型请求超时"
+        } else {
+            "无法连接模型服务，请检查服务地址。"
+        })
+    })?;
     if !response.status().is_success() {
         return Err(provider_error(response.status()));
     }
-    Ok(response)
+    match provider {
+        Some(provider) => provider.adapt(response, text(&body, "model"), stream).await,
+        None => Ok(response),
+    }
 }
 
 /// The selected channel is authoritative. A personal model must never use
 /// platform credentials, even if the model IDs happen to be identical.
-pub async fn relay(
+async fn selected(
     state: &AppState,
     user: &Document,
-    body: Value,
+    id: &str,
     channel: &str,
-) -> Result<reqwest::Response, Error> {
-    let id = text(&body, "model");
+) -> Result<(Value, bool), Error> {
     if id.is_empty() {
         return Err(Error::bad("缺少模型 ID"));
     }
     if channel.is_empty() || channel == "user" {
-        if let Some(profile) = user_models(user).iter().find(|p| p["id"] == id) {
-            return send(profile, true, body).await;
+        if let Some(profile) = user_models(user).into_iter().find(|p| p["id"] == id) {
+            return Ok((profile, true));
         }
         if channel == "user" {
             return Err(Error::bad("所选的用户模型不存在，请重新选择。"));
         }
     }
+    if !matches!(channel, "" | "system" | "aiproxy") {
+        return Err(Error::bad("模型渠道无效"));
+    }
     let (_, profiles) = platform(state, "").await;
     let profile = profiles
-        .iter()
+        .into_iter()
         .find(|p| p["id"] == id)
         .ok_or_else(|| Error::bad("所选的系统模型不存在，请重新选择。"))?;
-    send(profile, false, body).await
+    Ok((profile, false))
+}
+
+/// The integration worker receives only the parameters needed by its agent
+/// loop. Never pass through arbitrary profile fields, URLs or credentials.
+pub async fn profile(state: &AppState, user: &Document, body: &Value) -> Result<Value, Error> {
+    let id = text(body, "model");
+    let channel = text(body, "channel");
+    let defaults = if id.is_empty() {
+        catalog(state, user, "").await
+    } else {
+        Value::Null
+    };
+    let id = if id.is_empty() {
+        text(&defaults, "defaultModel")
+    } else {
+        id
+    };
+    let channel = if channel.is_empty() {
+        text(&defaults, "defaultChannel")
+    } else {
+        channel
+    };
+    let (row, custom) = selected(state, user, id, channel).await?;
+    endpoint(&row, custom)?;
+    let temperature = setting("AI_TEMPERATURE")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.2);
+    let limit = setting("AI_RECURSION_LIMIT")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(24);
+    Ok(json!({
+        "id":id,
+        "channel":if custom {"user"}else{"system"},
+        "maxContext":row["maxContext"],
+        "temperature":temperature,
+        "recursionLimit":limit,
+        "memoryEnabled":setting("AI_MEMORY_ENABLED").as_deref()!=Some("0"),
+    }))
+}
+
+pub async fn relay(
+    state: &AppState,
+    user: &Document,
+    mut body: Value,
+    channel: &str,
+) -> Result<reqwest::Response, Error> {
+    let (profile, custom) = selected(state, user, text(&body, "model"), channel).await?;
+    body["model"] = profile["id"].clone();
+    send(&profile, custom, body).await
+}
+
+async fn read_json(mut response: reqwest::Response, limit: usize) -> Result<Value, Error> {
+    let mut data = Vec::new();
+    while let Some(bytes) = response.chunk().await.map_err(|_| failed("模型连接中断"))? {
+        if data.len() + bytes.len() > limit {
+            return Err(failed("模型响应过大"));
+        }
+        data.extend(bytes);
+    }
+    serde_json::from_slice(&data).map_err(|_| failed("模型响应格式无效"))
+}
+
+/// Non-streaming inference for jobs. Channel, credentials and restrictions are
+/// resolved from the very same account as a live conversation.
+pub async fn complete(
+    state: &AppState,
+    user: &Document,
+    mut body: Value,
+    channel: &str,
+) -> Result<Value, Error> {
+    let fields = body
+        .as_object_mut()
+        .ok_or_else(|| Error::bad("无效的模型请求"))?;
+    fields.remove("stream_options");
+    fields.insert("stream".into(), json!(false));
+    read_json(relay(state, user, body, channel).await?, 16 << 20).await
 }
 
 async fn test(
@@ -250,44 +339,12 @@ async fn test(
 ) -> Result<Json<Value>, Error> {
     let owner = auth::user(&state, &headers).await?;
     let profile = submitted(&body["model"], &user_models(&owner))?;
-    if matches!(
-        text(&profile, "protocol").to_ascii_lowercase().as_str(),
-        "google" | "anthropic"
-    ) {
-        let mut checked = profile.clone();
-        checked["protocol"] = json!("openai");
-        let (url, _) = endpoint(&checked, true)?;
-        network::client(
-            &url,
-            setting("BORE_ALLOW_PRIVATE_MODEL_ENDPOINTS").as_deref() == Some("1"),
-        )
-        .await?;
-        let mut request = state
-            .proxy
-            .post("http://127.0.0.1:3002/_bore/native-test")
-            .header("x-bore-internal", &*state.internal)
-            .timeout(Duration::from_secs(22));
-        for key in ["cookie", "authorization", "x-auth-token", "token"] {
-            if let Some(v) = headers.get(key) {
-                request = request.header(key, v);
-            }
-        }
-        let response = request
-            .json(&json!({"model":profile}))
-            .send()
-            .await
-            .map_err(|_| failed("无法连接模型适配器"))?;
-        if !response.status().is_success() {
-            return Err(provider_error(response.status()));
-        }
-        return Ok(Json(response.json().await?));
-    }
     let request = json!({
         "model":profile["id"],"stream":false,"temperature":0,"max_tokens":32,
         "messages":[{"role":"user","content":"Reply with OK."}]
     });
     let probe = async {
-        let mut response = send(&profile, true, request).await?;
+        let response = send(&profile, true, request).await?;
         if response
             .headers()
             .get("content-type")
@@ -296,15 +353,7 @@ async fn test(
         {
             return Ok(Json(json!({"success":true,"message":"模型测试通过"})));
         }
-        let mut data = Vec::new();
-        while let Some(bytes) = response.chunk().await? {
-            if data.len() + bytes.len() > 2 * 1024 * 1024 {
-                return Err(failed("模型响应过大"));
-            }
-            data.extend(bytes);
-        }
-        let completion: Value =
-            serde_json::from_slice(&data).map_err(|_| failed("模型响应格式无效"))?;
+        let completion = read_json(response, 2 << 20).await?;
         let output = completion["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| failed("模型没有返回有效消息"))?;

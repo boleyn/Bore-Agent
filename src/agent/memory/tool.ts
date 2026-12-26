@@ -1,9 +1,9 @@
-import { defineTool } from "../tools/types";
-import { MemoryStore, type MemoryTarget } from "./store";
+import { defineTool, type ToolResult } from "../tools/types";
+import { bridge } from "@server/bridge";
 
 export const MemoryTool = defineTool<{
   action: "read" | "add" | "replace" | "remove";
-  target?: MemoryTarget;
+  target?: "memory" | "user";
   content?: string;
   old_text?: string;
 }>({
@@ -24,28 +24,10 @@ export const MemoryTool = defineTool<{
     },
     required: ["action"],
   },
-  async handler(input, { projectToken, permissionMode }) {
-    if (!projectToken) return { content: "Memory unavailable without projectToken.", isError: true };
-    const store = new MemoryStore(projectToken);
-    const target: MemoryTarget = input.target === "user" ? "user" : "memory";
-
-    if (input.action === "read") {
-      const entries = await store.loadEntries(target);
-      return { content: entries.length ? entries.map((e, i) => `${i + 1}. ${e}`).join("\n") : `(no ${target} entries)` };
+  async handler(input, { userId, projectToken, permissionMode, isSubagent, sandbox, signal }) {
+    if (!userId || !projectToken || sandbox.kind === "remote-vm") {
+      return { content: "Local memory unavailable.", isError: true };
     }
-    if (permissionMode === "plan") return { content: "Memory updates are disabled in plan mode.", isError: true };
-    if (input.action === "add") {
-      const res = await store.add(target, String(input.content || ""));
-      return { content: res.message, isError: !res.ok };
-    }
-    if (input.action === "replace") {
-      const res = await store.replace(target, String(input.old_text || ""), String(input.content || ""));
-      return { content: res.message, isError: !res.ok };
-    }
-    if (input.action === "remove") {
-      const res = await store.remove(target, String(input.content || input.old_text || ""));
-      return { content: res.message, isError: !res.ok };
-    }
-    return { content: `Unsupported action: ${input.action}`, isError: true };
+    return bridge<ToolResult>("/memory", userId, { projectToken, permissionMode, subagent: !!isSubagent, cloud: false, input }, signal);
   },
 });

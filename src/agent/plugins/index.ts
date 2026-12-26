@@ -1,5 +1,5 @@
 export { PluginRuntime } from "./runtime";
-export { builtinPlugins, createMcpPlugin } from "./builtins";
+export { builtinPlugins, createMcpPlugin, type McpServerConfig } from "./builtins";
 export type {
   AgentPlugin,
   PluginContext,

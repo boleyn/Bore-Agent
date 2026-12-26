@@ -355,6 +355,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn desktop_file_tools_share_one_native_workspace() -> Result<()> {
+        let tmp = tempdir()?;
+        let ws = Workspace::new(tmp.path().to_owned(), None, false)?;
+        let path = "/src/hello.ts";
+        for (name, input) in [
+            (
+                "Write",
+                json!({"file_path":path,"content":"const x = 1;\n"}),
+            ),
+            (
+                "Edit",
+                json!({"file_path":path,"old_string":"const x = 1;","new_string":"const x = 42;"}),
+            ),
+        ] {
+            assert!(ws.execute_tool(name, &input, "plan").await.is_err());
+            let result = ws.execute_tool(name, &input, "default").await?;
+            assert_eq!(result["changedPaths"], json!([path]));
+        }
+        let read = ws
+            .execute_tool("Read", &json!({"file_path":path}), "plan")
+            .await?;
+        assert!(read["content"].as_str().unwrap().contains("const x = 42;"));
+        let glob = ws
+            .execute_tool("Glob", &json!({"pattern":"**/*.ts"}), "plan")
+            .await?;
+        assert_eq!(glob["content"], path);
+        let grep = ws
+            .execute_tool(
+                "Grep",
+                &json!({"pattern":"42","output_mode":"content"}),
+                "plan",
+            )
+            .await?;
+        assert_eq!(grep["content"], "/src/hello.ts:1:const x = 42;");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn desktop_paths_remain_virtual() -> Result<()> {
         let tmp = tempdir()?;
         let ws = Workspace::new(tmp.path().to_owned(), None, false)?;

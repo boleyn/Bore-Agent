@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { createLocalDeviceGateway } from "./gateway";
+import { spyOn } from "bun:test";
+import * as gateway from "./gateway";
 
 // This opt-in bridge only exists in bore-server's Rust test binary. The Go
 // peer and the simulated browser connection share its ephemeral loopback URL.
@@ -31,12 +32,23 @@ export async function openTestBridge() {
       }),
       closed.then(() => { throw new Error("Rust desktop fixture did not start"); }),
     ]);
-    const api = createLocalDeviceGateway((body, signal) => fetch(`http://127.0.0.1:${port}/device`, {
-      method: "POST", signal, redirect: "error",
-      headers: { "content-type": "application/json", "x-bore-internal": token },
-      body: JSON.stringify(body),
+    const url = `http://127.0.0.1:${port}/device`;
+    const endpoint = spyOn(gateway, "deviceEndpoint").mockImplementation((userId: string) => ({
+      url, headers: { "x-bore-internal": token, "x-bore-user": userId },
     }));
-    return { api, url: `ws://127.0.0.1:${port}/local-device/connect`, token, close };
+    const api = async (op: string) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-bore-internal": token, "x-bore-user": "owner" },
+        body: JSON.stringify({ op }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return await response.json() as { workdir: string; online: boolean };
+    };
+    return { api, url: `ws://127.0.0.1:${port}/local-device/connect`, token, close: async () => {
+      endpoint.mockRestore();
+      await close();
+    } };
   } catch (error) {
     await close().catch(() => {});
     throw error;

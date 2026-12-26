@@ -40,6 +40,7 @@
 | 协议 | `internal/protocol` | 帧结构与消息约束 |
 | 设备 API | `crates/bore-server/src/devices.rs`、`devices/` | 服务发现、配对、设备管理、票据和会话授权 |
 | 扩展进程 | `src/server/localDevice` | 检查授权，通过内部接口提交浏览器操作与智能体请求 |
+| 浏览器宿主 | [Rust Native Messaging](../../crates/bore-host/src/native.rs)、[连接器监听端](internal/browser/native/) | 注册扩展、校验消息帧，通过当前账号的专用通道传给连接器 |
 | 本机智能体 | `crates/bore-host` | 在用户批准的目录内处理对话、文件和命令 |
 
 客户端主动向 `bore-server` 的 `/local-device/connect` 建立 WS/WSS 连接。WebSocket 和一次性票据由 Rust 服务持有。扩展通过带内部凭据的回环接口提交请求。桌面端在本机批准的授权范围内处理请求，配对桥只负责绑定。

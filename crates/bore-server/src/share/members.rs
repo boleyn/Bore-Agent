@@ -1,11 +1,4 @@
 use super::*;
-use sha2::{Digest, Sha256};
-
-fn settings_id(owner: &str, project: &str) -> String {
-    let digest = Sha256::digest(json!(["site", project]).to_string().as_bytes());
-    format!("{owner}/{digest:x}")
-}
-
 async fn require_project(site: &Site) -> Result<(), Error> {
     site.collection("projects")
         .find_one(doc! {"token":&site.project,"userId":&site.owner})

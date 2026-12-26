@@ -3,7 +3,7 @@
 <h1 align="center">伯仁 · Bore Agent</h1>
 
 <p align="center">
-  可私有部署的智能体工作台。每个账号一台云电脑，预装官方 Hermes Agent。<br>
+  采用 Rust 服务端的私有智能体工作台。每个账号一台云电脑，预装官方 Hermes Agent。<br>
   在对话里交代任务，在旁边打开终端、检查文件、编写文档或预览网页。
 </p>
 
@@ -12,7 +12,8 @@
   <a href="#右侧工作区">工作区</a>　·　
   <a href="docs/hermes-migration.md">技能与记忆</a>　·　
   <a href="docs/deployment.md">部署与升级</a>　·　
-  <a href="docs/agent-architecture.md">架构与 API</a>
+  <a href="#运行架构">运行架构</a>　·　
+  <a href="docs/agent-architecture.md#hermes-api">API</a>
 </p>
 
 ## 和智能体打开同一份文件
@@ -111,12 +112,23 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 ## 运行架构
 
-![Bore 工作台按项目选择云端 Hermes 或本机 Rust 智能体，外部客户端可另接独立 Hermes 服务](docs/images/runtime.svg)
+[**bore-server**](crates/bore-server/src/main.rs) 用 Rust 和 Axum 处理所有对外 API，包括聊天流、工具审批、终端和设备连接。账号、会话、网盘、站点与定时任务由 Rust 服务读写 MongoDB 和对象存储。Next.js 渲染界面，TypeScript 扩展主动连接 Rust 来运行插件。
 
-- **云电脑项目**　注册或登录后，Rust 调度器唤醒账号专属容器。`bore-host` 主动连接调度器，每轮启动[官方 Hermes AIAgent](projects/hermes-runtime/runner.py)推理并调度工具。项目文件与记忆保存在用户工作卷。
-- **本机项目**　通过[桌面连接器](projects/local-device/HANDBOOK.md)配对并授权目录后，由本机的 Rust 智能体读写文件。也可[独立运行 CLI](docs/agent-architecture.md#命令行独立运行)。
-- **Web 服务**　Rust 处理 HTTP、身份、设备连接和模型中继，Next.js 渲染工作台，Node.js 扩展进程处理对话事件、插件和第三方 SDK。使用平台模型时，模型密钥留在 Web 服务。
-- **对外 API**　`/v1` 默认提供模型列表与文本对话。可以为外部客户端接入[独立 Hermes HTTP 网关](docs/hermes-migration.md#对外-http-接口)，该实例单独保存会话和文件。
+| 想了解的行为 | 对应代码 |
+| --- | --- |
+| 等待审批时关闭网页，任务如何取消 | [请求分发](crates/bore-server/src/gateway/worker.rs) · [停止与审批](crates/bore-server/src/gateway/runs.rs) |
+| 重新打开终端后，为什么还能接着工作 | [终端服务](crates/bore-server/src/terminal.rs) · [云电脑租约](crates/bore-server/src/cloud/workspace.rs) |
+| 工具如何读取已授权的资料 | [MCP 客户端](crates/bore-server/src/plugins/mcp.rs) · [网盘连接](crates/bore-server/src/connectors/) · [会话检索](crates/bore-server/src/recall.rs) |
+
+![Rust 服务将项目任务送往云电脑上的 Hermes 或本机 Rust 智能体，外部客户端也可接入独立 Hermes 服务](docs/images/runtime.svg)
+
+| 任务 | 执行位置 | 源码入口 |
+| --- | --- | --- |
+| 在云项目里生成周报 | Rust 调度器唤醒账号专属容器。宿主为本轮启动官方 Hermes Agent，项目文件和记忆保存在用户卷 | [调度器](crates/bore-manager/) · [宿主](crates/bore-host/) · [Hermes](projects/hermes-runtime/runner.py) |
+| 编辑本机已有目录 | 配对[桌面连接器](projects/local-device/HANDBOOK.md)，由本机 Rust 智能体在授权目录中工作 | [Rust 智能体](crates/bore-agent/) · [独立 CLI](docs/agent-architecture.md#命令行独立运行) |
+| 保存并分享成果 | Rust 服务将页面、会话和访问权限存入 MongoDB，将附件和项目快照写入 S3 兼容存储 | [资料空间](crates/bore-server/src/library.rs) · [站点与分享](crates/bore-server/src/share.rs) |
+
+对外的 `/v1` 默认提供模型列表与文本对话。需要独立的 Hermes 会话、Runs 或 Python 插件时，可为外部客户端配置[独立 HTTP 网关](docs/hermes-migration.md#对外-http-接口)。该实例单独保存会话和文件。
 
 ## 开发与验证
 
@@ -125,6 +137,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 ```sh
 cargo test --locked --workspace
 cargo build --locked -p bore-host
+cargo test --locked -p bore-server compiler_and_thumbnail_cli -- --ignored
 bun run typecheck
 bun run lint
 bun test src projects
@@ -136,7 +149,7 @@ bun run build
 <details>
 <summary><strong>Docker 验收</strong>　检查隔离、迁移、终端、对话和存储</summary>
 
-先按快速启动构建本地镜像。下面的脚本创建临时容器和测试数据，结束后清理测试环境。第三项还需本机 Rust 工具链。
+先按快速启动构建本地镜像。下面的脚本创建临时容器和测试数据，结束后清理测试环境。第三项需要本机 Rust 工具链，使用临时 MongoDB 与 S3 服务验证存储、权限、分享和回收站。
 
 ```sh
 ./projects/agent-sandbox/check-isolation.sh

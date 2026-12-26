@@ -53,6 +53,7 @@ export type ToolContext = {
   requestInteraction: (kind: InteractionKind, input: unknown) => Promise<InteractionDecision | null>;
   runSubagent?: SubagentRunner;
   /** 当前项目 token（compile_project 等项目级工具使用） */
+  userId?: string;
   projectToken?: string;
   /** 当前权限模式：default / plan / acceptEdits / bypassPermissions */
   permissionMode: string;
@@ -76,3 +77,12 @@ export type ToolDefinition<Input = Record<string, unknown>> = {
 
 /** Preserve typed handler inputs while exporting declarative tool contributions. */
 export const defineTool = <Input>(tool: ToolDefinition<Input>): ToolDefinition<Input> => tool;
+
+/** bore-host executes these tools on the workspace owner. Fail closed if a
+ * malformed host frame asks the integration worker to run one instead. */
+export const defineHostTool = (tool: Omit<ToolDefinition, "handler">): ToolDefinition => ({
+  ...tool,
+  async handler() {
+    return { isError: true, content: `${tool.name} must run on bore-host.` };
+  },
+});

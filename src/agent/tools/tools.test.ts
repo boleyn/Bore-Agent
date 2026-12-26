@@ -32,38 +32,18 @@ const createTempSandbox = (): { sandbox: Sandbox; cleanup: () => void } => {
 };
 
 describe("Hermes tool registry & built-in tools", () => {
-  test("Write, Read, Edit, Glob, Grep work end-to-end inside sandbox", async () => {
-    const { sandbox, cleanup } = createTempSandbox();
-    const ctx = {
-      sandbox,
-      toolUseId: "tu_1",
-      emit: () => {},
-      requestInteraction: async () => null,
-      permissionMode: "default",
-    };
-
-    try {
-      const writeRes = await registry.dispatch("Write", { file_path: "/src/hello.ts", content: "const x = 1;\n" }, ctx);
-      expect(writeRes.isError).toBeUndefined();
-      expect(writeRes.changedPaths).toEqual(["/src/hello.ts"]);
-
-      const editRes = await registry.dispatch(
-        "Edit",
-        { file_path: "/src/hello.ts", old_string: "const x = 1;", new_string: "const x = 42;" },
-        ctx,
-      );
-      expect(editRes.isError).toBeUndefined();
-
-      const readRes = await registry.dispatch("Read", { file_path: "/src/hello.ts" }, ctx);
-      expect(readRes.content).toContain("const x = 42;");
-
-      const globRes = await registry.dispatch("Glob", { pattern: "**/*.ts" }, ctx);
-      expect(globRes.content).toContain("/src/hello.ts");
-
-      const grepRes = await registry.dispatch("Grep", { pattern: "42", output_mode: "content" }, ctx);
-      expect(grepRes.content).toContain("/src/hello.ts:1:const x = 42;");
-    } finally {
-      cleanup();
+  test("native tools publish schemas but cannot fall back to the integration worker", async () => {
+    const ctx = { permissionMode: "default" } as import("./types").ToolContext;
+    const native = (name: string) => ["Read", "Write", "Edit", "Glob", "Grep", "Bash"].includes(name);
+    const tools = registry.available(ctx).filter(t => native(t.name));
+    expect(registry.toOpenAITools(tools)).toHaveLength(6);
+    const plan = registry.available({ ...ctx, permissionMode: "plan" });
+    expect(plan.map(t => t.name).filter(native)).toEqual(["Read", "Glob", "Grep"]);
+    for (const tool of tools) {
+      const args = Object.fromEntries(tool.parameters.required!.map(key => [key, "fixture"]));
+      expect(await registry.dispatch(tool.name, args, ctx)).toEqual({
+        content: `${tool.name} must run on bore-host.`, isError: true,
+      });
     }
   });
 

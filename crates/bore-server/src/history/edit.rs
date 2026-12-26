@@ -9,7 +9,7 @@ pub(super) fn soft_delete() -> Document {
     doc! {"$set":{"deleteTime":now,"updateTime":now}}
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let mut rng = rand::thread_rng();
     let mut key = String::with_capacity(24);
     key.push(rng.gen_range(b'a'..=b'z') as char);
@@ -17,7 +17,12 @@ fn new_id() -> String {
     key
 }
 
-fn to_doc(token: &str, chat: &str, v: &Value, time: DateTime) -> Result<Document, Error> {
+pub(super) fn to_doc(
+    token: &str,
+    chat: &str,
+    v: &Value,
+    time: DateTime,
+) -> Result<Document, Error> {
     let message = v.as_object().ok_or_else(|| Error::bad("无效的对话消息"))?;
     let key = v["id"]
         .as_str()
@@ -34,7 +39,7 @@ fn to_doc(token: &str, chat: &str, v: &Value, time: DateTime) -> Result<Document
     Ok(d)
 }
 
-fn changes(body: &Value) -> Document {
+pub(super) fn changes(body: &Value) -> Document {
     let now = DateTime::now();
     let mut update = doc! {"updateTime":now,"deleteTime":null};
     let mut init = doc! {"createTime":now};

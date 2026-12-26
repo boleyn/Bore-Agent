@@ -158,6 +158,19 @@ fn view(d: &Document) -> Value {
     result
 }
 
+pub(super) fn match_revision(filter: &mut Document, expected: &Value) -> Result<i64, Error> {
+    let n = expected.as_i64().filter(|&n| n >= 0).ok_or_else(invalid)?;
+    if n == 0 {
+        filter.insert(
+            "$or",
+            vec![doc! {"revision":0}, doc! {"revision":{"$exists":false}}],
+        );
+    } else {
+        filter.insert("revision", n);
+    }
+    Ok(n)
+}
+
 pub(super) async fn handle(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -237,15 +250,7 @@ pub(super) async fn handle(
     }
     let mut versioned = filter.clone();
     if let Some(expected) = v.get("expectedRevision") {
-        let n = expected.as_i64().filter(|&n| n >= 0).ok_or_else(invalid)?;
-        if n == 0 {
-            versioned.insert(
-                "$or",
-                vec![doc! {"revision":0}, doc! {"revision":{"$exists":false}}],
-            );
-        } else {
-            versioned.insert("revision", n);
-        }
+        match_revision(&mut versioned, expected)?;
     }
     update
         .get_document_mut("$set")
@@ -322,6 +327,14 @@ async fn subtree(
 }
 
 pub(super) async fn purge(s: &AppState, owner: &str, key: &str) -> Reply {
+    purge_before(s, owner, key, None).await
+}
+pub(super) async fn purge_before(
+    s: &AppState,
+    owner: &str,
+    key: &str,
+    cutoff: Option<&str>,
+) -> Reply {
     let settings = col(s, SETTINGS);
     let pref = doc! {"owner":owner,"_id":format!("{owner}/{key}")};
     if hex_id(key, 64) {
@@ -337,7 +350,10 @@ pub(super) async fn purge(s: &AppState, owner: &str, key: &str) -> Reply {
         }
     } else {
         let pages = col(s, PAGES);
-        let filter = doc! {"owner":owner,"_id":object(key)?,"deleted":true};
+        let mut filter = doc! {"owner":owner,"_id":object(key)?,"deleted":true};
+        if let Some(at) = cutoff {
+            filter.insert("deletedAt", doc! {"$lte":at});
+        }
         if pages
             .find_one(doc! {"owner":owner,"folderId":key})
             .await?
@@ -359,7 +375,10 @@ pub(super) async fn purge(s: &AppState, owner: &str, key: &str) -> Reply {
         if let Ok(path) = removed.get_str("storageKey") {
             files::remove(owner, key, path).await?;
         }
-        pages.delete_one(filter).await?;
+        filter.insert("purging", true);
+        if pages.delete_one(filter).await?.deleted_count == 0 {
+            return Err(conflict());
+        }
         settings.delete_one(pref).await?;
     }
     Ok(StatusCode::NO_CONTENT.into_response())

@@ -1,36 +1,17 @@
-import {
-  registerPendingConversationInteraction,
-  clearPendingConversationInteraction,
-} from "@server/chat/activeRuns";
+import { bridge } from "@server/bridge";
 import type { InteractionTransport } from "../app/agentLoop";
 import type { InteractionDecision } from "../tools/types";
 
-/** Adapt the web conversation's pending approvals to the transport-free core. */
 export const createWebInteractionTransport =
-  (token: string, chatId: string): InteractionTransport =>
-  ({ kind, toolName, toolUseId, input, signal }) =>
-    new Promise((resolve) => {
-      let settled = false;
-      const finish = (decision: InteractionDecision | null) => {
-        if (settled) return;
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        clearPendingConversationInteraction({
-          token,
-          chatId,
-          requestId: toolUseId,
-        });
-        resolve(decision);
-      };
-      const onAbort = () => finish(null);
-      if (signal?.aborted) return finish(null);
-      signal?.addEventListener("abort", onAbort, { once: true });
-      const registered = registerPendingConversationInteraction({
-        token,
-        chatId,
-        requestId: toolUseId,
-        interaction: { kind, toolName, toolUseId, input },
-        resolve: finish,
-      });
-      if (!registered) finish(null);
-    });
+  ({ userId, token, chatId, runId }: { userId: string; token: string; chatId: string; runId?: string }): InteractionTransport =>
+  async ({ kind, toolName, toolUseId, input, signal }) => {
+    if (!runId || signal?.aborted) return null;
+    try {
+      return await bridge<InteractionDecision | null>("/interaction", userId, {
+        token, chatId, runId, interaction: { kind, toolName, toolUseId, input },
+      }, signal);
+    } catch {
+      // A cancelled or replaced run must never implicitly approve an action.
+      return null;
+    }
+  };

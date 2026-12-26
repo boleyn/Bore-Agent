@@ -82,6 +82,7 @@ async fn history_mongo_round_trip() {
         client: http,
         session,
     };
+    let state_for_chat = state.clone();
     let server = tokio::spawn(async move {
         axum::serve(socket, routes().with_state(state))
             .await
@@ -210,6 +211,22 @@ async fn history_mongo_round_trip() {
         .post("/core/chat/clearHistories", json!({"token":"skill"}))
         .await;
     assert_eq!(cleared["deletedCount"], 1);
+    let owner = doc! {"_id":uid};
+    let c = Chat {
+        state: &state_for_chat,
+        user: &owner,
+        token: "skill",
+        chat: "c",
+    };
+    let late = json!({"id":"late","role":"assistant","content":"Late reply"});
+    for existing_only in [true, false] {
+        assert!(
+            c.append(std::slice::from_ref(&late), None, existing_only)
+                .await
+                .is_err()
+        );
+    }
+    assert!(c.lookup(false).await.unwrap().is_none());
     server.abort();
     db.drop().await.unwrap();
 }

@@ -8,8 +8,8 @@ mod context;
 mod model;
 mod turn;
 
-pub use model::openai;
-pub use turn::run;
+pub use model::{Events as ModelEvents, model_stream, openai};
+pub use turn::{parent_only_tool, run};
 
 /// Each item is an OpenAI-compatible chat.completion.chunk. Close on normal
 /// completion and send Err on transport failure, including a truncated stream.

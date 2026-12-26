@@ -1,6 +1,6 @@
 mod dashboard;
 mod resources;
-mod schedules;
+pub(crate) mod schedules;
 
 use crate::{AppState, Error, auth, id, models, param, projects};
 use axum::{

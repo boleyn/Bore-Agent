@@ -6,9 +6,9 @@
 
 ## 云电脑如何使用上下文
 
-网页网关校验历史记录、项目与权限，云电脑将本轮历史交给 Hermes `AIAgent`。每轮只在提示词中列出可用技能及摘要。模型可以通过 `skills_list` 查看目录，用 `skill_view` 读取具体说明和参考文件。选中的技能会在提示词里点名。
+[Rust 会话服务](../crates/bore-server/src/history/write.rs)按当前账号、项目和会话读写消息与检查点。重试时用消息编号定位原记录，保留原有顺序。扩展进程整理本轮上下文，云电脑将历史交给 Hermes `AIAgent`。每轮只在提示词中列出可用技能及摘要。模型可以通过 `skills_list` 查看目录，用 `skill_view` 读取具体说明和参考文件。选中的技能会在提示词里点名。
 
-启用记忆时，Hermes 在每轮开始时读取个人偏好和当前项目的事实。需要查找其他对话的原话时，`session_search` 从当前项目的 MongoDB 记录检索可见文本。它无需为每条消息建立向量索引。使用范围、删除与迁移见[技能与记忆](hermes-migration.md#技能与记忆)。
+启用记忆时，Hermes 在每轮开始时读取个人偏好和当前项目的事实。需要查找其他对话的原话时，`session_search` 通过 [Rust 检索接口](../crates/bore-server/src/recall.rs)检索同一项目下其他会话的可见文本。它无需为每条消息建立向量索引。使用范围、删除与迁移见[技能与记忆](hermes-migration.md#技能与记忆)。
 
 ## Rust 智能体的预算如何计算
 
@@ -38,7 +38,13 @@ pie showData
 3. **技能**　连接本机目录时，显式选择的技能正文共享 12,000 字符预算。云电脑按需用 `skill_view` 读取。当前项目中的同名技能优先于内置技能。
 4. **外部服务**　按来源检索或调用已知 MCP 工具时才建立对应连接。本轮结束后释放连接。
 
-可选的[语义检索](../src/agent/tools/semanticSearch.ts)读取 `BORE_TOOL_EMBEDDINGS_URL`、`BORE_TOOL_EMBEDDINGS_MODEL` 与可选的 `BORE_TOOL_EMBEDDINGS_API_KEY`。启用前应确认服务可以接收查询和候选工具元数据。超时或服务不可用时回退到关键词检索。
+可选的[语义检索](../src/agent/tools/semanticSearch.ts)通过 [Rust 内部接口](../crates/bore-server/src/models/tool_services.rs)调用向量服务。在 Web 服务端配置 `BORE_TOOL_EMBEDDINGS_URL`、`BORE_TOOL_EMBEDDINGS_MODEL` 与可选的 `BORE_TOOL_EMBEDDINGS_API_KEY`。启用前应确认服务可以接收查询和候选工具元数据。超时或服务不可用时回退到关键词检索。
+
+## 读取资料空间的长文档
+
+需要引用已保存的周报时，先用 `FindLibraryPages` 查找页面或文件，再用 `ReadLibraryPage` 读取正文。[读取接口](../crates/bore-server/src/library/tools/read.rs)每次最多返回 8,000 个字符。继续阅读时同时传回 `nextOffset` 和 `revision`。如果有人改动了页面，重新从头读取，避免把两版正文拼到一起。
+
+`EditLibraryPage` 只替换能唯一定位的原文，并在保存时再次核对版本。找不到原文或存在多个匹配时，先读取上下文，把相邻句子一起作为定位依据。
 
 ## 找回长输出
 
@@ -65,4 +71,4 @@ cargo build --locked -p bore-host
 bun test src/agent/context src/agent/tools src/agent/app
 ```
 
-检查三个场景：大输出可以从归档读取，缺少对应调用的工具结果会被拒绝，切换模型或更改附件后不会错误复用旧历史。后台任务有独立上下文，进程中断后需要核对任务终态。桌面目录授权和网络中断必须用实际客户端另行验证。
+验证时确认大输出可以从归档读取，缺少对应调用的工具结果会被拒绝，切换模型或更改附件后不会错误复用旧历史。后台任务有独立上下文，进程中断后需要核对任务终态。桌面目录授权和网络中断必须用实际客户端另行验证。

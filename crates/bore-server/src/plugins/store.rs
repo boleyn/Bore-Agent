@@ -42,6 +42,9 @@ pub async fn read(path: &Path, default: Value) -> Result<Value, Error> {
     }
 }
 pub async fn save(path: &Path, value: &Value) -> Result<(), Error> {
+    save_bytes(path, &serde_json::to_vec_pretty(value)?).await
+}
+pub(crate) async fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let Some(parent) = path.parent() else {
         return Err(Error::internal("invalid customization path"));
     };
@@ -53,7 +56,7 @@ pub async fn save(path: &Path, value: &Value) -> Result<(), Error> {
         #[cfg(unix)]
         options.mode(0o600);
         let mut f = options.open(&temp).await?;
-        f.write_all(&serde_json::to_vec_pretty(value)?).await?;
+        f.write_all(bytes).await?;
         f.sync_all().await?;
         drop(f);
         fs::rename(&temp, path).await?;

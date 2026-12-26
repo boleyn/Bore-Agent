@@ -57,7 +57,7 @@ pub(super) fn summary(doc: &Document) -> Value {
     })
 }
 
-fn title_from(content: &Value) -> Option<String> {
+pub(crate) fn extract_text(content: &Value) -> String {
     fn block(v: &Value) -> String {
         if let Some(s) = v.as_str().or_else(|| {
             ["text", "thinking", "content"]
@@ -71,13 +71,16 @@ fn title_from(content: &Value) -> Option<String> {
         }
         String::new()
     }
+    match content.as_array() {
+        Some(parts) => parts.iter().map(block).collect(),
+        None => block(content),
+    }
+}
+fn title_from(content: &Value) -> Option<String> {
     static MARKERS: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"\[[^\]\n]+\]\((?:SKILLTAG|FILETAG):[^)\n]+\)").unwrap()
     });
-    let raw = match content.as_array() {
-        Some(parts) => parts.iter().map(block).collect(),
-        None => block(content),
-    };
+    let raw = extract_text(content);
     let clean = MARKERS.replace_all(&raw, "");
     let mut chars = nonempty(&clean)?.chars();
     let mut title: String = chars.by_ref().take(40).collect();
@@ -237,9 +240,9 @@ fn usage(rows: &[Document], model: &str) -> Option<(String, u64)> {
         })
 }
 
-fn context(model: &str, used: u64, catalog: &Value) -> Value {
+pub(super) fn default_window(model: &str) -> u64 {
     let lower = model.to_ascii_lowercase();
-    let fallback = if lower.contains("[1m]") {
+    if lower.contains("[1m]") {
         1_000_000
     } else if lower.contains("gpt-6") {
         1_050_000
@@ -247,13 +250,15 @@ fn context(model: &str, used: u64, catalog: &Value) -> Value {
         1_000_000
     } else {
         200_000
-    };
+    }
+}
+fn context(model: &str, used: u64, catalog: &Value) -> Value {
     let max = catalog["models"]
         .as_array()
         .and_then(|list| list.iter().find(|v| v["id"] == model))
         .and_then(|item| item["maxContext"].as_u64())
         .filter(|&n| n > 0)
-        .unwrap_or(fallback);
+        .unwrap_or_else(|| default_window(model));
     json!({"model":model,"maxContext":max,"usedTokens":used,"remainingTokens":max.saturating_sub(used),
           "usedPercent":((used as f64/max as f64)*100.).round().min(100.) as u64})
 }
@@ -332,21 +337,25 @@ impl Chat<'_> {
             .await?;
         let mut threads = vec![];
         while let Some(d) = cursor.try_next().await? {
-            let quote = d.get_str("quoteText").unwrap_or_default();
-            let title = text(&d, "title")
-                .or_else(|| nonempty(quote).map(|s| s.chars().take(32).collect()))
-                .unwrap_or_else(|| "侧边聊天".into());
-            let mut thread = json!({"id":d.get_str("threadId").unwrap_or_default(),"token":self.token,
-                "chatId":self.chat,"quoteText":quote,"title":title,
-                "messages":d.get_array("messages").map(Vec::as_slice).unwrap_or(&[]),
-                "createdAt":iso(&d,"createTime",None),"updatedAt":iso(&d,"updateTime",None)});
-            if let Some(source) = text(&d, "sourceMessageId") {
-                thread["sourceMessageId"] = json!(source);
-            }
-            threads.push(thread);
+            threads.push(thread(d));
         }
         Ok(json!({"threads":threads}))
     }
+}
+
+pub(super) fn thread(d: Document) -> Value {
+    let quote = d.get_str("quoteText").unwrap_or_default();
+    let title = text(&d, "title")
+        .or_else(|| nonempty(quote).map(|s| s.chars().take(32).collect()))
+        .unwrap_or_else(|| "侧边聊天".into());
+    let mut thread = json!({"id":d.get_str("threadId").unwrap_or_default(),"token":d.get_str("token").unwrap_or_default(),
+                "chatId":d.get_str("chatId").unwrap_or_default(),"quoteText":quote,"title":title,
+                "messages":d.get_array("messages").map(Vec::as_slice).unwrap_or(&[]),
+                "createdAt":iso(&d,"createTime",None),"updatedAt":iso(&d,"updateTime",None)});
+    if let Some(source) = text(&d, "sourceMessageId") {
+        thread["sourceMessageId"] = json!(source);
+    }
+    thread
 }
 
 #[cfg(test)]

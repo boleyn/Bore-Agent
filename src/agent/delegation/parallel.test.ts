@@ -16,9 +16,6 @@ test("plan-mode research overlaps, isolates child failures and joins ordered res
   });
   let children = 0;
   const client: AgentModelClient = {
-    async complete() {
-      throw new Error("unexpected compaction");
-    },
     async stream({ messages }) {
       const last = messages.at(-1);
       let delta;

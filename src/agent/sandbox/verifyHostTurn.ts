@@ -41,9 +41,6 @@ export async function verifyHostTurn(sandbox: Sandbox) {
       return { decision: "approve" };
     },
     client: {
-      async complete() {
-        throw Error("unexpected request");
-      },
       async stream({ messages }) {
         const tool = (name: string, args: Record<string, unknown>) => ({
           tool_calls: [

@@ -1,5 +1,5 @@
 import { verifyHostTurn } from "../verifyHostTurn";
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -7,44 +7,12 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import * as gateways from "@/server/localDevice/gateway";
 import { openTestBridge } from "@/server/localDevice/testBridge";
-import * as store from "@/server/localDevice/store";
 import { createSkillCatalog } from "../../skills/catalog";
 import { createLocalDeviceExecutor, createLocalDeviceSandbox } from "./localDevice";
 import { requireExecutionGrant } from "./desktopAgent";
 
-const target = { deviceId: "desktop", memberId: "owner", teamId: "owner" };
 const params = { userId: "owner", deviceId: "desktop", grantId: "lease", workspaceKey: "app" };
-const grant = {
-  ...target, grantId: "lease", version: 1, appId: "app", chatId: "chat",
-  sourceTarget: "project:app", workdir: "/workspace", expiresAt: 0, revoked: false,
-};
-const record: store.GrantRecord = {
-  ...grant, locallyApproved: true, capabilities: ["exec"], createdAt: new Date(),
-};
-
-test("desktop host requires an approved, matching execution grant", async () => {
-  const lookup = spyOn(store, "findGrant").mockResolvedValue(record);
-  try {
-    const input = { ...params, projectToken: "app" };
-    expect(await requireExecutionGrant(input)).toEqual(record);
-    for (const change of [
-      { userId: "other" }, { deviceId: "other" }, { projectToken: "other" }, { workdir: "/elsewhere" },
-    ]) {
-      await expect(requireExecutionGrant({ ...input, ...change })).rejects.toThrow("local_device_grant_unavailable");
-    }
-    for (const change of [
-      { revoked: true }, { expiresAt: Date.now() - 1 }, { locallyApproved: false },
-      { capabilities: [] }, { browserMode: "dedicated" as const },
-    ]) {
-      lookup.mockResolvedValue({ ...record, ...change });
-      await expect(requireExecutionGrant(input)).rejects.toThrow("local_device_grant_unavailable");
-    }
-  } finally {
-    lookup.mockRestore();
-  }
-});
 
 // With a built Rust host, exercise the exact TS -> Rust WebSocket -> Go -> Rust path.
 // The only test doubles are ticket validation and the grant database.
@@ -65,17 +33,20 @@ if (binary) test("desktop restores binary files, preserves skills, exports chang
     stdio: "inherit",
   });
   const finished = once(peer, "exit");
-  const lookup = spyOn(store, "findGrant").mockResolvedValue({ ...record, workdir: root });
   const api = bridge.api;
-  const instance = spyOn(gateways, "createLocalDeviceGateway").mockReturnValue(api);
   try {
     const deadline = Date.now() + 90_000;
-    while (!(await api.status(target)).online) {
+    while (!(await api("status")).online) {
       if (Date.now() >= deadline || peer.exitCode !== null) throw new Error("test peer failed to connect");
       await delay(50);
     }
-    const approved = await api.controlGrant({ action: "grant_request", grant: { ...grant, workdir: "" } });
+    const approved = await api("approve");
     expect(approved.workdir).toBe(root);
+    const scope = { ...params, projectToken: params.workspaceKey };
+    expect(await requireExecutionGrant(scope)).toEqual({ workdir: root });
+    for (const patch of [{ deviceId: "other" }, { grantId: "other" }, { projectToken: "other" }, { workdir: "/elsewhere" }]) {
+      await expect(requireExecutionGrant({ ...scope, ...patch })).rejects.toThrow("local_device_grant_unavailable");
+    }
     await writeFile(join(root, "existing.txt"), "original");
     await mkdir(join(root, "skills/custom"), { recursive: true });
     await writeFile(join(root, "skills/custom/SKILL.md"), "---\nname: custom\ndescription: User skill\n---\nUser SOP");
@@ -125,9 +96,7 @@ if (binary) test("desktop restores binary files, preserves skills, exports chang
       expect(existsSync(join(root, "orphan"))).toBe(false);
     }
   } finally {
-    await api.disconnect(target).catch(() => {});
-    instance.mockRestore();
-    lookup.mockRestore();
+    await api("disconnect").catch(() => {});
     await bridge.close();
     if (peer.exitCode === null) await finished;
     await rm(root, { recursive: true, force: true });

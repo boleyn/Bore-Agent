@@ -2,20 +2,27 @@
 //! The page renderer and JS integration runtime listen only on loopback.
 mod auth;
 mod cloud;
+mod connectors;
 mod devices;
 mod files;
 mod gateway;
 mod hermes;
 mod history;
+mod jobs;
 mod library;
+mod memory;
 mod models;
 mod operations;
 mod plugins;
 mod projects;
 mod recall;
 mod share;
+mod side_chat;
 mod skills;
 mod storage;
+mod supervisor;
+mod tasks;
+mod terminal;
 mod views;
 
 use axum::{
@@ -106,30 +113,25 @@ fn check_internal(headers: &HeaderMap, s: &AppState) -> Result<(), Error> {
         Err(Error::unauthorized())
     }
 }
-async fn device_rpc(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    check_internal(&h, &s)?;
-    devices::dispatch(&s, body).await.map(Json)
+async fn internal_user(s: &AppState, h: &HeaderMap) -> Result<Document, Error> {
+    check_internal(h, s)?;
+    let uid = h
+        .get("x-bore-user")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(Error::unauthorized)?;
+    auth::by_id(s, uid).await
 }
 async fn ready(State(s): State<AppState>) -> Result<Json<Value>, Error> {
     s.db.run_command(doc! {"ping":1}).await?;
-    if env::var_os("BORE_MANAGED").is_some() {
-        for url in [
-            "http://127.0.0.1:3001/login",
-            "http://127.0.0.1:3002/_bore/ready",
-        ] {
-            let r = s
-                .proxy
-                .get(url)
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await?;
-            if !r.status().is_success() {
-                return Err(Error::new(StatusCode::SERVICE_UNAVAILABLE, "starting"));
-            }
+    if supervisor::managed().is_some() || env::var_os("BORE_MANAGED").is_some() {
+        let r = s
+            .proxy
+            .get("http://127.0.0.1:3001/login")
+            .timeout(Duration::from_secs(4))
+            .send()
+            .await?;
+        if !r.status().is_success() || gateway::worker::ready().await.is_err() {
+            return Err(Error::new(StatusCode::SERVICE_UNAVAILABLE, "starting"));
         }
     }
     Ok(Json(
@@ -141,20 +143,10 @@ async fn fallback(State(s): State<AppState>, req: Request) -> Result<Response, E
     if p.starts_with("/_bore") || p.starts_with("/internal") {
         return Err(Error::missing());
     }
-    let api = p.starts_with("/api/");
-    // Unknown public APIs must never reach a private service endpoint.
-    if api
-        && !matches!(
-            p,
-            "/api/agent/connector/test" | "/api/artifact-share" | "/api/code" | "/api/share"
-        )
-        && !["/api/library/connectors/", "/api/sites/", "/api/share/"]
-            .iter()
-            .any(|prefix| p.starts_with(prefix))
-    {
+    if p.starts_with("/api/") {
         return Err(Error::missing());
     }
-    gateway::forward(&s, req, api).await
+    gateway::render(&s, req).await
 }
 fn public_api(state: AppState) -> Router {
     Router::new()
@@ -163,6 +155,7 @@ fn public_api(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(cloud::routes())
         .merge(projects::routes())
+        .merge(connectors::routes())
         .merge(history::routes())
         .merge(gateway::routes())
         .merge(devices::routes())
@@ -193,8 +186,13 @@ fn public_api(state: AppState) -> Router {
         ))
         .with_state(state)
 }
+fn main() -> anyhow::Result<()> {
+    supervisor::init()?;
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     let mongo = Client::with_uri_str(env::var("MONGODB_URI")?).await?;
     let db = mongo
         .default_database()
@@ -202,10 +200,14 @@ async fn main() -> anyhow::Result<()> {
     db.run_command(doc! {"ping":1}).await?;
     auth::ensure_indexes(&db).await?;
     history::ensure_indexes(&db).await?;
+    tasks::ensure_indexes(&db).await?;
     operations::ensure_indexes(&db).await?;
     let secret = env::var("JWT_SECRET")?;
     anyhow::ensure!(!secret.trim().is_empty(), "JWT_SECRET required");
-    let internal = env::var("BORE_INTERNAL_TOKEN")?;
+    let internal = match supervisor::managed() {
+        Some(manager) => manager.internal.clone(),
+        None => env::var("BORE_INTERNAL_TOKEN")?,
+    };
     anyhow::ensure!(internal.len() >= 32, "BORE_INTERNAL_TOKEN required");
     projects::prepare_directories(&db).await?;
     let client = || {
@@ -222,24 +224,57 @@ async fn main() -> anyhow::Result<()> {
         proxy: client().no_proxy().no_gzip().build()?,
         cloud: cloud::Cloud::new()?,
     };
-    let bind = env::var("BORE_LISTEN").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let bind = supervisor::address();
     let public = tokio::net::TcpListener::bind(&bind).await?;
     let private = tokio::net::TcpListener::bind("127.0.0.1:8093").await?;
     let bridge = Router::new()
+        .route("/worker", get(gateway::worker::connect))
         .route("/view/{name}", post(views::page))
-        .route("/device", post(device_rpc))
+        .route(
+            "/device",
+            post(devices::rpc)
+                .get(devices::connect)
+                .layer(DefaultBodyLimit::max(128 << 10)),
+        )
+        .route("/site", post(share::tool))
+        .route("/library", post(library::tool))
+        .route(
+            "/library/deliverables",
+            post(library::deliverables).layer(DefaultBodyLimit::max(64 << 20)),
+        )
+        .route("/schedule", post(operations::schedules::draft))
+        .route("/conversation", post(history::bridge))
+        .route("/tasks", post(tasks::bridge))
+        .route(
+            "/memory",
+            post(memory::handle).layer(DefaultBodyLimit::max(128 << 10)),
+        )
+        .route("/project", post(projects::bridge))
         .route(
             "/recall",
             post(recall::search).layer(DefaultBodyLimit::max(4096)),
         )
+        .route("/model/embeddings", post(models::embeddings))
+        .route("/model/web-search", post(models::web_search))
+        .route("/model/web-fetch", post(models::web_fetch))
+        .route(
+            "/mcp",
+            post(plugins::mcp_tool).layer(DefaultBodyLimit::max(2 << 20)),
+        )
         .route("/model/chat/completions", post(gateway::model))
+        .route("/interaction", post(gateway::interaction))
+        .route("/runtime", post(skills::runtime_config))
         .route("/sandbox/{action}", post(cloud::bridge))
         .layer(DefaultBodyLimit::max(144 << 20))
         .with_state(state.clone());
+    jobs::start(&state);
     let app = public_api(state);
     eprintln!("bore-server listening on {bind}");
-    tokio::try_join!(async { axum::serve(public, app).await }, async {
-        axum::serve(private, bridge).await
-    })?;
-    Ok(())
+    supervisor::run(async move {
+        tokio::try_join!(async { axum::serve(public, app).await }, async {
+            axum::serve(private, bridge).await
+        })?;
+        Ok(())
+    })
+    .await
 }

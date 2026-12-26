@@ -27,8 +27,10 @@ use std::{
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
+mod desktop;
 mod grants;
 mod identity;
+mod runtime;
 mod socket;
 pub use grants::grant_project;
 type Result<T> = std::result::Result<T, Error>;
@@ -226,4 +228,4 @@ async fn manage(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -
     }
     Ok(Json(json!({"success":true})))
 }
-pub use socket::dispatch;
+pub(crate) use runtime::{connect, rpc};

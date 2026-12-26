@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { runLocalBrowser } from "@/server/localDevice/browser";
 import { LocalBrowserToolInputSchema, localBrowserToolParameters, localBrowserToolResult } from "../tools/builtin/localBrowserTool";
-import { listImportedMcpConfigs } from "@server/plugins/store";
+import { bridge } from "@server/bridge";
 import type { DeviceAccess } from "@/types/projectWorkspace";
 import { createLocalDeviceExecutor } from "../sandbox/environments/localDevice";
 import { BashTool, runTerminalCommand } from "../tools/builtin/terminalTool";
@@ -13,10 +13,7 @@ import { goalStatusTool, resumeGoal, type SessionGoal } from "../app/goal";
 import { AgentTaskStore } from "../delegation/taskStore";
 import { ContextArtifacts } from "../context/artifacts";
 import { contextIdentity, replayCheckpoint, type ContextCheckpoint } from "../context/transcript";
-import { resolveModelConnection } from "./modelConnection";
-import { loadPluginPolicy } from "../plugins/config";
 import { createWebInteractionTransport } from "./interactions";
-import path from "node:path";
 import type { SdkMessagePayload } from "@shared/chat/sdkMessages";
 import { createSdkMessage, type SdkMessage } from "@shared/chat/sdkMessages";
 import type { SdkStreamEventName } from "@shared/network/sdkStreamEvents";
@@ -24,12 +21,12 @@ import {
   PluginRuntime,
   builtinPlugins,
   createMcpPlugin,
+  type McpServerConfig,
   type PluginPolicy,
 } from "../plugins";
 import { sessionSearch } from "../memory/sessionSearch";
-import { MemoryStore } from "../memory";
 import {
-  collectSystemSkillFiles,
+  resolveSandboxKind,
   createSandbox,
   excludeProjectOverrides,
   isExportableProjectPath,
@@ -37,15 +34,13 @@ import {
   type ProjectFiles,
   type SandboxKind,
 } from "../sandbox";
-import { getDisabledBuiltinSkillTokens, getEnabledBuiltinSkills, getSelectedCustomSkills } from "@/server/skills/store";
-import { createSkillCatalog } from "../skills/catalog";
+import { createSkillCatalog, type BundledSkill } from "../skills/catalog";
 import { getContextWindowForModel } from "../app/context";
 import { runAgentLoop } from "../app/agentLoop";
 import {
   createAgentModelClient,
-  type AgentModelConnection,
+  type AgentModelProfile,
 } from "../app/modelClient";
-import { getAgentRuntimeConfig } from "../app/config";
 import {
   extractCurrentAttachments,
   extractSystemDirectives,
@@ -61,18 +56,17 @@ export type AgentSessionInput = {
   plugins?: PluginPolicy;
   isSubagent?: boolean;
   nonInteractive?: boolean;
+  runId?: string;
   subagentRole?: string;
   checkpoint?: ContextCheckpoint;
   currentMessages?: SdkMessagePayload[];
   token: string;
   projectName?: string;
   projectDirectory?: string;
-  legacyProjectDirectory?: string;
-  userId?: string;
+  userId: string;
   reasoningEffort?: "low" | "medium" | "high" | "xhigh";
   chatId: string;
-  selectedModel: string;
-  modelConnection?: AgentModelConnection;
+  modelProfile: AgentModelProfile;
   selectedSkills: string[];
   historyMessages?: unknown;
   projectFiles?: ProjectFiles;
@@ -144,28 +138,27 @@ export async function runAgentSession(
 ): Promise<AgentSessionResult> {
   if (input.abortSignal?.aborted) throw new Error("请求已取消");
 
-  const config = getAgentRuntimeConfig();
-  const model = (
-    input.selectedModel ||
-    config.toolCallModel ||
-    config.normalModel ||
-    ""
-  ).trim();
-  if (!model) {
-    throw new Error("未配置可用模型 (selectedModel / TOOL_CALL_MODEL)");
-  }
-
-  const connection = await resolveModelConnection(model, input.modelConnection);
+  const config = input.modelProfile;
+  const model = config.id;
   const permissionMode =
     typeof input.permissionMode === "string" && input.permissionMode.trim()
       ? input.permissionMode.trim()
       : "default";
 
-  const disabledBuiltinSkillTokens = getDisabledBuiltinSkillTokens(input.userId);
-  const systemSkillFiles = collectSystemSkillFiles(
-    path.resolve(process.cwd(), "skills"),
-    disabledBuiltinSkillTokens,
-  );
+  const sandboxKind = resolveSandboxKind(input.sandboxKind);
+  const {
+    policy: pluginPolicy, mcp, disabled: disabledBuiltinSkillTokens,
+    files: systemSkillFiles, skills: configuredSkills,
+  } = await bridge<{
+    policy: PluginPolicy;
+    mcp: McpServerConfig[];
+    disabled: string[];
+    files: ProjectFiles;
+    skills: BundledSkill[];
+  }>("/runtime", input.userId, {
+    subagent: !!input.isSubagent,
+    selectedSkills: sandboxKind === "remote-vm" ? undefined : input.selectedSkills,
+  }, input.abortSignal);
   const runtimeSkillFiles = excludeProjectOverrides(
     systemSkillFiles,
     input.projectFiles,
@@ -178,19 +171,17 @@ export async function runAgentSession(
     workspaceKey: input.token || "project",
     projectName: input.projectName,
     projectDirectory: input.projectDirectory,
-    legacyProjectDirectory: input.legacyProjectDirectory,
     hostUserId: input.userId,
-    kind: input.sandboxKind,
+    kind: sandboxKind,
     projectFiles: input.projectFiles,
     runtimeFiles: runtimeSkillFiles,
     connector: input.connector,
   });
 
-  const pluginPolicy = loadPluginPolicy();
   let plugins: PluginRuntime | undefined;
   try {
     plugins = await PluginRuntime.create(
-      [...builtinPlugins, createMcpPlugin(listImportedMcpConfigs(input.isSubagent ? undefined : input.userId)),
+      [...builtinPlugins, createMcpPlugin(mcp, input.userId),
         librarySpacePlugin(input.isSubagent ? undefined : input.userId, input.token, input.chatId),
         siteConnectionsPlugin(input.isSubagent ? undefined : input.userId, input.token),
         schedulePlugin(input.userId && input.token && input.chatId && !input.isSubagent
@@ -314,15 +305,18 @@ export async function runAgentSession(
     const skills = createSkillCatalog(
       sandbox,
       [...plugins.skills.map(nativeName), ...instructionSkills],
-      [...getSelectedCustomSkills(cloud ? undefined : input.selectedSkills, input.userId), ...getEnabledBuiltinSkills(disabledBuiltinSkillTokens)],
+      configuredSkills,
       excludedBuiltinSkillPaths,
     );
-    const store = memoryEnabled ? new MemoryStore(input.token) : undefined;
-    const [availableSkills, memoryBlock, legacy] = await Promise.all([
+    const [availableSkills, memory] = await Promise.all([
       skillsEnabled ? skills.list() : [],
-      !cloud && store ? store.buildPromptBlock() : null,
-      cloud && store && !input.isSubagent && permissionMode !== "plan"
-        ? Promise.all([store.loadEntries("memory"), store.loadEntries("user")]) : undefined,
+      memoryEnabled && (!cloud || (!input.isSubagent && permissionMode !== "plan"))
+        ? bridge<{ memoryBlock?: string; legacyMemory?: { memory: string[]; user: string[] } }>(
+            "/memory", userId, {
+              projectToken: input.token, cloud, permissionMode, subagent: !!input.isSubagent,
+            }, input.abortSignal,
+          )
+        : undefined,
     ]);
     const availableSkillNames = new Map(availableSkills.map(({ name }) => [name.toLowerCase(), name]));
     const promptContext = {
@@ -333,7 +327,7 @@ export async function runAgentSession(
       permissionMode,
       selectedSkills: input.selectedSkills.flatMap((name) => availableSkillNames.get(name.trim().toLowerCase()) ?? []),
       availableSkills,
-      memoryBlock,
+      memoryBlock: memory?.memoryBlock,
       systemDirectives: extractSystemDirectives(input.messages),
       currentAttachments: extractCurrentAttachments(input.messages),
       projectFilePaths: [...inputProjectPaths],
@@ -357,7 +351,7 @@ export async function runAgentSession(
       }
     }
     if (goal) turnContext += "\nCurrent goal: " + JSON.stringify(goal.objective);
-    const taskStore = new AgentTaskStore(`${input.userId || "local"}:${input.token}:${input.chatId}`);
+    const taskStore = new AgentTaskStore(input.userId, input.token, input.chatId);
     const tasks = input.isSubagent ? [] : await taskStore.list();
     const receipt = (task: typeof tasks[number]) => `${task.id}:${task.status}:${task.updatedAt}`;
     const unseen = tasks.filter(task => !input.checkpoint?.taskReceipts?.includes(receipt(task)));
@@ -396,15 +390,7 @@ export async function runAgentSession(
       return messages;
     };
     openAIMessages = replayCheckpoint(input.checkpoint, identity, appendContext(current), appendContext(openAIMessages));
-    const maxContext =
-      connection?.maxContext && connection.maxContext > 0
-        ? Math.floor(connection.maxContext)
-        : getContextWindowForModel(model);
-    const temperature =
-      typeof connection?.maxTemperature === "number" &&
-      connection.maxTemperature >= 0
-        ? Math.min(config.temperature, connection.maxTemperature)
-        : config.temperature;
+    const maxContext = config.maxContext ?? getContextWindowForModel(model);
 
     const loopResult = await runAgentLoop({
       hermes: cloud ? {
@@ -413,17 +399,16 @@ export async function runAgentSession(
         skillsEnabled,
         selectedSkills: promptContext.selectedSkills,
         skills: await skills.snapshot(availableSkills, inputProjectPaths),
-        legacyMemory: legacy && (legacy[0].length || legacy[1].length)
-          ? { memory: legacy[0], user: legacy[1] } : undefined,
+        legacyMemory: memory?.legacyMemory,
       } : undefined,
       goal,
       onUsage: input.onUsage,
       executionPrompt: buildSystemPrompt({ ...promptContext, permissionMode: "default" }),
       backgroundTasks,
       isSubagent: input.isSubagent,
-      client: createAgentModelClient(model, connection, { userId: input.userId, channel: input.modelConnection ? "user" : "system" }),
+      client: createAgentModelClient(config, input.userId),
       model,
-      temperature,
+      temperature: config.temperature,
       reasoningEffort: input.reasoningEffort,
       maxContext,
       maxIterations: input.isSubagent ? Math.min(12, config.recursionLimit) : config.recursionLimit,
@@ -433,11 +418,9 @@ export async function runAgentSession(
       registry: plugins.registry,
       skills,
       emit: (event, data) => input.onEvent(event, data),
-      requestInteraction: input.isSubagent || input.nonInteractive ? async () => null : createWebInteractionTransport(
-        input.token,
-        input.chatId,
-      ),
+      requestInteraction: input.isSubagent || input.nonInteractive ? async () => null : createWebInteractionTransport(input),
       projectToken: input.token,
+      userId,
       permissionMode,
       inputProjectPaths,
       signal: input.abortSignal,

@@ -1,6 +1,6 @@
 use super::*;
 use object_store::{ObjectStore, path::Path};
-fn md(path: &str) -> bool {
+pub(super) fn md(path: &str) -> bool {
     matches!(
         path.rsplit('.')
             .next()
@@ -10,14 +10,14 @@ fn md(path: &str) -> bool {
         "md" | "markdown"
     ) && path.contains('.')
 }
-pub(super) fn markdown(title: &str) -> String {
+pub(crate) fn markdown(title: &str) -> String {
     if md(title) {
         title.to_owned()
     } else {
         format!("{title}.md")
     }
 }
-pub(super) fn attachment(title: &str, content: Bytes) -> Reply {
+pub(crate) fn attachment(title: &str, content: Bytes) -> Reply {
     let mime = if md(title) {
         "text/markdown; charset=utf-8"
     } else {
@@ -45,7 +45,7 @@ pub(super) async fn remove(owner: &str, key: &str, path: &str) -> Result<(), Err
     storage::store(false)?.delete(&Path::from(path)).await?;
     Ok(())
 }
-pub(super) fn preview(title: &str, original: &str) -> String {
+pub(crate) fn preview(title: &str, original: &str) -> String {
     if let Some((_, ext)) = original.rsplit_once('.')
         && (1..=12).contains(&ext.len())
         && ext.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -58,7 +58,7 @@ pub(super) fn preview(title: &str, original: &str) -> String {
         title.into()
     }
 }
-fn storage_error(e: object_store::Error) -> Error {
+pub(crate) fn storage_error(e: object_store::Error) -> Error {
     if matches!(e, object_store::Error::NotFound { .. }) {
         Error::missing()
     } else {
@@ -171,7 +171,7 @@ pub(super) async fn upload(
     Ok((StatusCode::CREATED, Json(result)).into_response())
 }
 
-fn paths(token: &str, path: &str, version: &str) -> Result<(Path, Path), Error> {
+pub(super) fn paths(token: &str, path: &str, version: &str) -> Result<(Path, Path), Error> {
     let rel = path.trim_start_matches('/');
     if !valid_key(token)
         || !hex_id(version, 32)
