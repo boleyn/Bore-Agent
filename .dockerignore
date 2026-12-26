@@ -26,3 +26,6 @@ crates/*/target
 
 dist
 .next-dev
+
+**/__pycache__
+**/*.pyc

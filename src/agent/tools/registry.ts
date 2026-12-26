@@ -53,6 +53,7 @@ export class ToolRegistry {
 
   private accessError(tool: ToolDefinition<any>, ctx: ToolAccessContext): string | undefined {
     if (tool.name === "ExitPlanMode" && ctx.permissionMode !== "plan") return "Plan mode required.";
+    if (tool.name === "session_search" && ctx.isSubagent) return "Only the parent can search prior conversations.";
     if (tool.name === "update_goal" && ctx.isSubagent) return "Only the parent can close a goal.";
     if (ctx.isSubagent && ctx.permissionMode === "plan" && !researchTools.has(tool.name)) return "Research subagents can only use read-only research tools.";
     if (ctx.permissionMode === "plan" && !tool.readOnly) return `Tool "${tool.name}" is disabled in plan mode (read-only).`;

@@ -2,9 +2,11 @@
 
 # 请求如何变成项目文件
 
-![Bore 与可选 Hermes 的运行边界](images/runtime.svg)
+![云电脑使用官方 Hermes，桌面和 CLI 使用 Rust。独立 HTTP 网关按需启用](images/runtime.svg)
 
-项目的执行位置决定智能体运行在哪台电脑。云项目由 Rust 调度器唤醒当前用户的容器。本地项目由已配对的桌面连接器在授权目录启动相同的 Rust 程序。Rust 服务 bore-server 处理登录、权限、模型中继、设备连接和业务数据。Next.js 渲染网页。Node.js 扩展进程承担网页对话事件、审批交互、第三方 SDK 和插件。桌面连接器用 Go 处理设备配对、本地确认、进程生命周期和跨平台打包。
+项目的执行位置决定智能体运行在哪台电脑。云项目由 Rust 调度器唤醒当前账号的容器，`bore-host` 为每轮请求启动一个官方 Hermes `AIAgent` 进程。桌面连接器、本机目录连接器和独立 CLI 继续使用 Rust 主循环。
+
+Rust 服务 `bore-server` 处理登录、权限、模型中继、设备连接和业务数据。Next.js 渲染网页。Node.js 扩展进程承担网页对话事件、审批交互、第三方 SDK 和插件。桌面连接器用 Go 处理设备配对、本地确认、进程生命周期和跨平台打包。
 
 ## 一次文件交付
 
@@ -13,19 +15,24 @@ sequenceDiagram
     participant U as 工作台
     participant G as bore-server 与扩展进程
     participant C as 云调度器或桌面连接器
-    participant H as bore-host
+    participant H as bore-host 与项目运行时
     participant M as 模型
     U->>G: 项目与消息
     G->>G: 验证账号、项目、设备授权
     G->>C: 获取用户租约或打开授权目录
     C->>H: start · 上下文和可用工具
+    alt 云电脑
+        H->>H: 启动 Hermes AIAgent，加载本轮技能和记忆
+    else 本机目录
+        H->>H: 使用 Rust 主循环
+    end
     loop 运行到完成、失败或取消
         alt 使用平台模型
             H->>G: model · 请求正文
             G->>M: 附加平台凭据
             M-->>G: 模型流
             G-->>H: next · 分批传递增量
-        else 宿主直连
+        else 本机宿主直连
             H->>M: 使用本机配置
             M-->>H: 模型流
         end
@@ -42,6 +49,13 @@ sequenceDiagram
     G-->>U: 展示回复与成果
 ```
 
+### 云端的一轮请求
+
+1. `bore-host` 在项目目录启动镜像内的 `/opt/hermes/venv/bin/python -I -u /opt/bore/hermes-runtime/runner.py`。子进程只获得运行需要的环境，`HERMES_HOME` 指向当前账号的持久卷。
+2. [Python 入口](../projects/hermes-runtime/runner.py)调用 `AIAgent.run_conversation`，传入本轮消息、历史、提示词和获准使用的工具。Hermes 决定何时请求模型、执行哪项工具及何时结束。模型客户端通过标准输入输出与 Rust 宿主交换消息，平台密钥留在 Web 服务。
+3. Hermes 直接处理 `skills_list`、`skill_view` 和 `memory`。文件、命令、审批与平台工具通过宿主执行。`session_search` 由 Web 侧带上已验证的账号、项目与会话信息，在 Rust 内部接口检索 MongoDB。
+4. 宿主将状态、模型增量、工具结果和最终消息交给工作台。取消时终止本轮进程组。容器回收后，文件和记忆仍在用户卷中。
+
 ### 宿主协议
 
 - **云电脑**通过内部 HTTP `POST /agent` 接收任务。管理器验证调度令牌和用户标识，通过执行容器主动建立的 HTTP/2 长连接转发。每个账号使用独立 Unix 套接字。浏览器无法指定容器或把执行位置改成 Web 服务器。工作卷保留文件、依赖与个人配置。任务开始补齐项目种子文件，结束时同步该项目快照并按配置保存到 S3。两次工具调用之间直接读写工作卷。
@@ -57,7 +71,9 @@ sequenceDiagram
 | [Rust HTTP 服务](../crates/bore-server/src/) | main、auth、gateway、models、history | 统一入口、会话校验、权限控制、模型转发、历史记录 |
 | [扩展进程](../src/integrations/) | runtime、routes、views | 扩展接口、对话事件适配和站点预览 |
 | [网关](../src/agent/gateway/) | session、modelConnection | 加载模型、沙盒与插件，处理交互和资源清理 |
-| [Rust 主循环](../crates/bore-agent/) | turn、context、checkpoint、model | 规划工具轮次、组装模型流、压缩历史、统计用量 |
+| [Hermes 云端运行时](../projects/hermes-runtime/) | runner、knowledge | 调用官方 AIAgent，绑定本轮工具、技能与记忆 |
+| [会话检索](../crates/bore-server/src/recall.rs) | POST /recall | 校验用户和项目权限，检索其他会话中的可见文本 |
+| [Rust 主循环](../crates/bore-agent/) | turn、context、checkpoint、model | 桌面、本机目录和 CLI 的工具轮次、历史压缩与用量统计 |
 | [宿主进程](../crates/bore-host/) | main、turn、tools、workspace | 执行工具、文件访问、取消、命令行与连接器 |
 | [容器管理器](../crates/bore-manager/) | main、docker | 用户隔离、工作卷、租约及回收 |
 | [会话转发](../src/agent/app/agentLoop.ts) | runAgentLoop | 中继模型、插件和审批请求，分发网页事件 |
@@ -68,9 +84,9 @@ sequenceDiagram
 
 ## Hermes API
 
-[接入指南](hermes-migration.md)给出了默认模式与原生模式的路由对照、请求示例及回退步骤。以下为接口约束。
+[运行与验收指南](hermes-migration.md)说明了如何验证云端 Agent 和可选的独立 HTTP 服务。以下配置只控制对外接口。
 
-### 默认 Bore 模式
+### 默认 Bore 文本接口
 
 保持 `HERMES_API_ORIGIN` 和 `HERMES_API_KEY` 为空。Bore 使用自己的账号和项目权限。请求会运行项目工具并可能保存文件变更。客户端负责传入对话历史，项目文件和跨轮记忆仍按工作区配置处理。
 
@@ -79,7 +95,7 @@ sequenceDiagram
 - 默认返回 JSON。流式请求返回 `chat.completion.chunk` 和结束标记 `[DONE]`。内部思考、文件快照和工具结果不会作为独立事件发给客户端。需要交互审批的操作不会自动批准。
 - 默认模式仅支持文本聊天。Responses、Runs 和原生会话需要启用官方网关。额外请求字段、X-Hermes-Session-Id 和 X-Hermes-Session-Key 会被拒绝。网页的计划审批、会话续接及成果事件继续使用 `/api/v2/chat/completions`。
 
-### 原生转发模式
+### 可选的独立 Hermes 网关
 
 | 接口 | 能力 |
 | --- | --- |
@@ -131,9 +147,9 @@ MCP 服务使用公开 HTTPS 上的 Streamable HTTP。连接层校验并固定�
 
 ## 工具与提示词一致性
 
-同一能力策略同时用于工具列表与 dispatch：plan 模式不执行写工具，子代理不继续委派，不可用工具不执行，已取消调用不进入 handler。Memory 支持 plan 中读取，但禁止修改。MCP 只有显式 readOnlyHint 才可在 plan 中调用。
+工具列表和实际调用都要检查权限。计划模式禁止写工具，MCP 只有显式声明 `readOnlyHint` 才可调用。子代理不继续委派。云端计划模式和子代理可使用本轮记忆快照，无法调用 `memory` 修改内容。
 
-技能目录汇总当前项目 `/skills`、启用的内置技能、本轮选中的自定义技能及插件提供的技能。技能按名称大小写归一匹配，同名项目技能优先于内置技能。云电脑将内置技能脚本放在用户自己的工作卷中，Bore 从会话技能目录加载技能说明。
+技能目录汇总当前项目 `/skills`、启用的内置技能、当前账号的自定义技能及插件提供的技能。技能按名称大小写归一匹配，同名项目技能优先于内置技能。云电脑为每轮创建临时技能目录，Hermes 通过 `skills_list` 和 `skill_view` 读取已授权的说明及参考文件。读技能时关闭预处理，脚本执行仍要经过工具权限检查。作用范围和验收方法见[技能与记忆](hermes-migration.md#技能与记忆)。
 
 ## 命令行独立运行
 
@@ -178,8 +194,11 @@ bun test src projects
 # 额外验证桌面通道，需要 Go
 BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host" bun test src/agent/sandbox/environments/desktopAgent.test.ts
 ./local-docker.sh build web sandbox
+docker run --rm --network none --user 1000:1000 \
+  -e HOME=/tmp -e HERMES_HOME=/tmp/.hermes bore-local:sandbox \
+  /opt/hermes/venv/bin/python -I -m unittest discover -s /opt/bore/hermes-runtime
 ./projects/agent-sandbox/check-isolation.sh
 ./projects/agent-sandbox/check-web.sh
 ```
 
-两项 Docker 验收使用一次性环境和模拟模型流。第一项检查隔离、容器回收、持久化、权限和取消。第二项启动 Rust 网关、Next.js、扩展进程、MongoDB、S3 兼容存储和沙盒，注册两个临时账号，验证网页 SSE、真实宿主命令、跨账号拒绝、Hermes 接口回读和计划模式写保护。脚本退出时清理自己的测试资源。
+Python 测试在禁用网络的临时容器里加载官方 Hermes，使用模拟的模型响应验证多轮工具调用、技能和记忆。`check-isolation.sh` 检查隔离、容器回收、持久化、权限和取消。`check-web.sh` 启动 Rust 网关、Next.js、扩展进程、MongoDB、S3 兼容存储和沙盒，注册两个临时账号，验证网页 SSE、真实宿主命令、跨账号拒绝、接口回读和计划模式写保护。脚本退出时清理自己的测试资源。

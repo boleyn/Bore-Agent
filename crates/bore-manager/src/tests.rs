@@ -87,6 +87,14 @@ fn docker_identity_preserves_home_volumes_and_rejects_other_owners() {
         spec["Entrypoint"],
         json!(["/usr/local/bin/bore-host", "worker"])
     );
+    assert_eq!(
+        spec["Env"],
+        json!([
+            "FASTGPT_WORKDIR=/workspace",
+            "BORE_CLOUD_RUNTIME=hermes",
+            format!("BORE_WORKSPACE_KEY={USER}")
+        ])
+    );
     assert!(!spec.to_string().contains("docker.sock"));
     assert!(!spec.to_string().contains("FASTGPT_EXEC_TOKEN"));
     assert!(check_owner(&spec["Labels"], &docker.scope, USER).is_ok());

@@ -22,15 +22,15 @@ flowchart LR
     UI -->|"14568 · 签名链接"| Store["storage · S3rver"]
     Web -->|"账号与会话"| DB["mongo · MongoDB 8"]
     Web -->|"已认证用户 ID"| Box["sandbox · bore-manager"]
-    A["用户 A · bore-host"] -->|"主动注册 · 独立长连接"| Box
-    B["用户 B · bore-host"] -->|"主动注册 · 独立长连接"| Box
+    A["账号 A · bore-host + Hermes"] -->|"主动注册 · 独立长连接"| Box
+    B["账号 B · bore-host + Hermes"] -->|"主动注册 · 独立长连接"| Box
     A --> VA[("用户 A 的持久卷")]
     B --> VB[("用户 B 的持久卷")]
     Web -->|"快照和附件"| Store
     Web -->|"模型请求"| Model["外部模型服务"]
 ```
 
-Web 与存储容器共享网络命名空间，让浏览器和签名客户端都能使用 `127.0.0.1:14568`。两个对外端口都只绑定回环地址。S3rver 用于本地测试，精简沙盒也未安装完整的 Python 工具链。
+Web 与存储容器共享网络命名空间，让浏览器和签名客户端都能使用 `127.0.0.1:14568`。两个对外端口都只绑定回环地址。S3rver 用于本地测试。两套沙盒镜像都内置 Python 3.14 和官方 Hermes Agent。常规部署另带系统 Python、文档及科学计算工具。
 
 | 日常操作 | 命令 |
 | --- | --- |
@@ -52,7 +52,7 @@ Web 与存储容器共享网络命名空间，让浏览器和签名客户端都�
 | `bore-server` | `:3000` | 登录、会话、项目、模型、附件、技能、插件管理、资料库、设备授权、Hermes 路由 |
 | Next.js | `127.0.0.1:3001` | 渲染页面、提供静态资源，服务端页面通过内部接口读取数据 |
 | Node.js 扩展 | `127.0.0.1:3002` | 对话事件、交互确认、第三方 SDK、网盘连接、站点构建、定时任务执行与部分旧数据兼容 |
-| `bore-server` 内部接口 | `127.0.0.1:8093` | 提供页面数据，转发模型请求、云电脑指令和桌面消息 |
+| `bore-server` 内部接口 | `127.0.0.1:8093` | 提供页面数据和项目会话检索，转发模型请求、云电脑指令和桌面消息 |
 
 启动器在每次启动时创建内部通信凭证。保留现有的 `JWT_SECRET`、MongoDB 和用户卷。不要向外映射内部端口。Next.js 的页面进程无需数据库或模型凭据。扩展服务仍需访问数据库、对象存储和启用的第三方服务。
 
@@ -68,6 +68,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 两套 Compose 都使用单机 Docker 调度。请使用支持 Engine API 1.47 和卷子目录挂载的 Linux Docker Engine。只有调度服务挂载 Docker 管理套接字，管理权限很高。将其部署在受信任的专用 Docker 环境中，禁止向公网映射管理接口。参阅 [Docker 安全说明](https://docs.docker.com/engine/security/) 和 [卷子目录挂载](https://docs.docker.com/engine/storage/volumes/#mount-a-volume-subdirectory)。
 
 - 注册或登录时等待云电脑就绪，最多等待三秒。超时返回 `allocating` 并在后台继续，重试耗尽后返回或显示暂不可用。执行任务时再次确认实例可用。用户 ID 取自服务端认证。项目和子任务复用同一容器，项目文件分别放在用户目录下的 `projects/`。账号内不同项目共享权限。
+- 每轮云端请求由 `bore-host` 启动官方 `AIAgent`。解释器、Hermes 源码和依赖由镜像提供。用户卷上的 `.hermes/memories/` 保存个人偏好和分项目的记忆。历史检索直接读取 MongoDB。桌面项目继续用 Rust 智能体，无需在用户电脑上安装 Python。
 - 调度器 `bore-manager` 为每位用户建立独立的 Unix 套接字。执行容器只读挂载自己的控制目录，启动后由 `bore-host worker` 主动连接 `/run/worker/manager.sock` 并注册。调度器校验进程 UID 和工作区身份，健康检查通过后才返回 `ready`。执行容器无需开放端口，也没有 Docker 套接字或调度器令牌。
 - 同一条 HTTP/2 长连接并行承载对话、文件操作与取消请求。双方通过 PING 检测连接，断开后执行容器自动重新注册。心跳不会续租或阻止空闲回收。断线前已经发出的命令不会自动重放，重新提交前请先检查工作区，避免重复写入。
 - 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限，使用 UID 1000，禁用附加 Linux 能力。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
@@ -86,7 +87,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 ./local-docker.sh up -d --no-build --wait
 ```
 
-两项检查只操作临时环境。验收范围见[宿主验证](agent-architecture.md#验证)。构建镜像需要获取 Rust 依赖，运行 Compose 无需在宿主机安装 Rust。
+两项检查只操作临时环境。验收范围见[宿主验证](agent-architecture.md#验证)。构建时需要获取 Rust 依赖、GitHub 上的 Hermes 源码及 Python 包。运行 Compose 无需在宿主机安装 Rust、Python 或 Hermes。旧 `MEMORY.md` 和 `USER.md` 仅按项目导入，升级前请保留原工作区备份，详见[旧记忆导入](hermes-migration.md#已有部署)。
 
 ### 旧版本地工作区迁移
 
@@ -122,6 +123,7 @@ test -e .env || cp .env.example .env
 | 远端执行 | `AGENT_SANDBOX_EXEC_URL` 指向可达的管理器 `/exec`，网关从同一地址派生 `/agent` 和租约接口，`AGENT_SANDBOX_EXEC_TOKEN` 与沙盒的 `FASTGPT_EXEC_TOKEN` 一致 |
 | 直连模型 | `OPENAI_BASE_URL` 含 `/v1`，`CHAT_API_KEY` 只填密钥 |
 | AIProxy | `AIPROXY_API_ENDPOINT` 不含 `/v1`，配合 `AIPROXY_API_TOKEN`。直连时清空这两个变量 |
+| 记忆 | `AI_MEMORY_ENABLED` 默认为 `1`。设为 `0` 并重建 Web 容器可关闭长期记忆和跨会话检索。已有数据保留 |
 
 ## 模型配置
 
@@ -142,8 +144,8 @@ docker compose -f docker-compose.yml ps
 ```
 
 - Web 映射 `18367:3000`，调度服务仅在 Compose 内部提供 8091 端口。为浏览器入口和模型请求启用 HTTPS。
-- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，用户工作区位于每个账号独立的 Docker 工作卷。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
-- 如需原生会话、Runs 或 Python 插件，按 [Hermes 接入](hermes-migration.md) 配置独立服务。仅使用网页不需要此步骤。
+- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，用户工作区及 Hermes 记忆位于每个账号独立的 Docker 工作卷。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
+- 只有外部客户端需要独立的原生会话、Runs 或 Python 插件时，才需按[对外 HTTP 接口](hermes-migration.md#对外-http-接口)配置额外的网关。其凭据和工作目录与网页项目分开。
 
 ## 按症状排查
 
@@ -152,6 +154,8 @@ docker compose -f docker-compose.yml ps
 | 登录页打不开 | 查看四个服务的状态，确认端口未被另一套 Compose 占用 | `curl -fsS -o /dev/null http://127.0.0.1:18367/login` |
 | 模型在列表里却无法回答 | 对照实际可用的地址、端口、模型 ID 与密钥，检查是否有目录覆盖 | 在设置中测试模型，再发送普通问候和流式请求 |
 | 能回答但写不出文件 | 确认使用执行模式、模型支持工具调用、沙盒健康 | 新建空项目写入 `check.md` 并刷新回读 |
+| 云电脑升级后无法就绪 | 检查 Web 和沙盒是否已一起重建，核对[镜像中的 Hermes 模块](hermes-migration.md#确认镜像) | 在「我的设备」查看连接状态，检查沙盒日志 |
+| 找不到记忆或旧会话 | 检查 `AI_MEMORY_ENABLED`、当前账号与云项目 | 核对记忆目标，搜索另一个会话中出现过的原文 |
 | 文件预览或上传失败 | 查看存储服务和桶配置，核对签名地址、端口、CORS 来源 | 从工作台打开文件卡片，避免把带签名的链接贴入日志 |
 | 默认模式访问 Runs 返回 404 | 检查 `HERMES_API_ORIGIN` 是否实际注入 Web 容器 | 按接入指南检查 `/v1/capabilities` |
 

@@ -124,7 +124,7 @@ fn status(state: &str) -> Response {
     Json(json!({"status":state})).into_response()
 }
 fn ready(id: &str) -> Response {
-    Json(json!({"status":"ready","sandboxId":&id[..12]})).into_response()
+    Json(json!({"status":"ready","sandboxId":&id[..12],"runtime":"hermes"})).into_response()
 }
 
 impl Manager {

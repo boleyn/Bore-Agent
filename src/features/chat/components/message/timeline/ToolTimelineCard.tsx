@@ -148,6 +148,10 @@ const ToolTimelineCard = ({
     websearch: "搜索网页",
     webfetch: "读取网页",
     localbrowser: "操作本地浏览器",
+    skills_list: "查看可用技能",
+    skill_view: "读取技能",
+    memory: "更新记忆",
+    session_search: "检索项目会话",
   };
   const isLocalBrowser = normalizedToolName === "localbrowser";
   const actionLabel = isLocalBrowser || onOpenWorkspaceFile ? actionLabels[normalizedToolName] : undefined;

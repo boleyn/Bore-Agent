@@ -4,7 +4,7 @@ import { ToolRegistry } from "./registry";
 
 // Keep wire schemas stable. Deferred schemas travel in tool results, never at
 // the front of the next request. Execution still uses the authoritative registry.
-const CORE = new Set(["Read", "Bash", "DeviceBash", "LocalBrowser", "Skill", "update_goal"]);
+const CORE = new Set(["Read", "Bash", "DeviceBash", "LocalBrowser", "Skill", "session_search", "update_goal"]);
 
 export function createToolDisclosure(registry: ToolRegistry, access: Pick<ToolContext, "sandbox" | "projectToken" | "permissionMode" | "isSubagent">): ToolRegistry {
   const exposed = new ToolRegistry();
@@ -12,7 +12,7 @@ export function createToolDisclosure(registry: ToolRegistry, access: Pick<ToolCo
     if (CORE.has(tool.name)) exposed.register({
       ...tool,
       description: tool.description + (tool.instructionSkills?.length
-        ? ` Before use, load these instruction skills with Skill: ${tool.instructionSkills.join(", ")}.`
+        ? ` Before use, load these instruction skills with ${access.sandbox?.kind === "remote-vm" ? "skill_view" : "Skill"}: ${tool.instructionSkills.join(", ")}.`
         : ""),
     });
   }

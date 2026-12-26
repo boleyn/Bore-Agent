@@ -10,7 +10,7 @@ export const MemoryTool = defineTool<{
   name: "Memory",
   toolset: "memory",
   readOnly: true,
-  isAvailable: ({ projectToken }) => Boolean(projectToken),
+  isAvailable: ({ projectToken, sandbox }) => Boolean(projectToken) && sandbox?.kind !== "remote-vm",
   description:
     "Read or update persistent cross-session memory (project conventions, user preferences, environment facts). " +
     "Actions: read, add, replace, remove. Targets: 'memory' (project facts) or 'user' (user preferences).",

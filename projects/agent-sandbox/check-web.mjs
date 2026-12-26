@@ -6,6 +6,11 @@ import { setTimeout as wait } from "node:timers/promises";
 
 const model = "gpt-6.1-sol";
 const marker = randomUUID();
+const personal = "Personal-" + randomUUID();
+const fact = "Fact-" + randomUUID();
+const history = "History-" + randomUUID();
+const conversationId = randomUUID();
+const manual = "Manual-" + randomUUID();
 let expectedHost;
 let step = 0;
 const failures = [];
@@ -28,6 +33,10 @@ const provider = createServer(async (req, res) => {
         },
       ];
     };
+    const names = new Set(body.tools.map((t) => t.function.name));
+    const prompt = body.messages[0].content;
+    for (const name of ["skills_list", "skill_view", "session_search"]) assert(names.has(name), "missing tool " + name);
+    assert(!names.has("Memory") && !names.has("Skill"));
     switch (++step) {
       case 1:
         assert(body.tools.some((t) => t.function.name === "Bash"));
@@ -58,6 +67,7 @@ const provider = createServer(async (req, res) => {
         delta.content = "Read verified";
         break;
       case 6:
+        assert(!names.has("memory"));
         assert(!body.tools.some((t) => t.function.name === "Bash"));
         tool("call_dynamic_tool", {
           tool_name: "Write",
@@ -67,6 +77,59 @@ const provider = createServer(async (req, res) => {
       case 7:
         assert.match(last.content, /read.only|disabled/i);
         delta.content = "Plan verified";
+        break;
+      case 8:
+        assert(names.has("memory"));
+        assert(prompt.includes("bore-notes") && !prompt.includes(manual));
+        tool("skills_list", {});
+        break;
+      case 9:
+        assert(last.content.includes("bore-notes"));
+        tool("skill_view", { name: "bore-notes", file_path: "" });
+        break;
+      case 10:
+        assert(last.content.includes(manual));
+        tool("memory", { target: "memory", operations: [{ action: "add", content: fact }] });
+        break;
+      case 11:
+        assert.equal(JSON.parse(last.content).success, true);
+        tool("memory", { target: "user", operations: [{ action: "add", content: personal }] });
+        break;
+      case 12:
+        assert.equal(JSON.parse(last.content).success, true);
+        delta.content = "Memory saved";
+        break;
+      case 13:
+        assert(prompt.includes(fact) && prompt.includes(personal));
+        assert(!prompt.includes(history));
+        tool("session_search", { query: history });
+        break;
+      case 14:
+        assert(last.content.includes(conversationId) && last.content.includes(history), last.content);
+        delta.content = "Recall verified";
+        break;
+      case 15:
+        assert(prompt.includes(personal) && !prompt.includes(fact));
+        assert(prompt.includes("bore-notes"));
+        tool("session_search", { query: history });
+        break;
+      case 16:
+        assert.deepEqual(JSON.parse(last.content).results, []);
+        delta.content = "Project boundary verified";
+        break;
+      case 17:
+        assert(!prompt.includes(personal) && !prompt.includes(fact) && !prompt.includes("bore-notes"));
+        delta.content = "Account boundary verified";
+        break;
+      case 18:
+        assert(body.messages.some((row) => row.role === "user" && JSON.stringify(row.content).includes(history)));
+        assert(body.messages.some((row) => row.role === "assistant" && row.content === "Memory saved"));
+        assert(prompt.includes(fact) && prompt.includes(personal));
+        tool("session_search", { query: history });
+        break;
+      case 19:
+        assert.deepEqual(JSON.parse(last.content).results, []);
+        delta.content = "Current thread excluded";
         break;
       default:
         throw Error("unexpected model call");
@@ -171,6 +234,8 @@ try {
     const one = await host(a),
       two = await host(b);
     if (one.status === "ready" && two.status === "ready") {
+      assert.equal(one.runtime, "hermes");
+      assert.equal(two.runtime, "hermes");
       expectedHost = one.sandboxId;
       assert.notEqual(one.sandboxId, two.sandboxId);
       break;
@@ -182,6 +247,7 @@ try {
   const events = await api("v2/chat/completions", a.token, msg, headers);
   for (const key of [
     "host_connected",
+    '"runtime":"hermes"',
     "tool_result",
     "Host verified",
     "files_updated",
@@ -205,9 +271,29 @@ try {
     headers,
   );
   assert(plan.includes("Plan verified"), plan.slice(-600));
-  assert.equal(step, 7);
+  console.log("PASS plan mode rejects dynamic writes and excludes memory writes");
+  await api("skills", a.token, {
+    name: "bore-notes", description: "Internal notebook", content: "Use the notebook code " + manual,
+  }, {}, 201);
+  const turn = async (who, token, options, reply) => {
+    const events = await api("v2/chat/completions", who.token,
+      { ...msg, conversationId: randomUUID(), ...options }, { "x-project-token": token });
+    assert(events.includes(reply), events.slice(-600));
+  };
+  await turn(a, project.token, {
+    conversationId, selectedSkills: ["bore-notes"],
+    messages: [{ role: "user", content: "Record this test " + history }],
+  }, "Memory saved");
+  await turn(a, project.token, {}, "Recall verified");
+  console.log("PASS native skill discovery, loading, memory and project conversation recall");
+  const other = await api("projects", a.token, { name: "Other project", files: {} });
+  const foreign = await api("projects", b.token, { name: "Second account", files: {} });
+  await turn(a, other.token, {}, "Project boundary verified");
+  await turn(b, foreign.token, {}, "Account boundary verified");
+  await turn(a, project.token, { conversationId }, "Current thread excluded");
+  assert.equal(step, 19);
   assert.deepEqual(failures, []);
-  console.log("PASS plan mode rejects dynamic writes");
+  console.log("PASS preference sharing and project/account isolation");
 } finally {
   provider.close();
   provider.closeAllConnections();

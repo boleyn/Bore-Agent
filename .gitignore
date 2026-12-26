@@ -95,3 +95,6 @@ tmp/docx/
 
 /target/
 /crates/*/target/
+
+__pycache__/
+*.pyc

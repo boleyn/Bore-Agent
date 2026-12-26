@@ -12,6 +12,7 @@ mod models;
 mod operations;
 mod plugins;
 mod projects;
+mod recall;
 mod share;
 mod skills;
 mod storage;
@@ -226,6 +227,10 @@ async fn main() -> anyhow::Result<()> {
     let bridge = Router::new()
         .route("/view/{name}", post(views::page))
         .route("/device", post(device_rpc))
+        .route(
+            "/recall",
+            post(recall::search).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/model/chat/completions", post(gateway::model))
         .route("/sandbox/{action}", post(cloud::bridge))
         .layer(DefaultBodyLimit::max(144 << 20))

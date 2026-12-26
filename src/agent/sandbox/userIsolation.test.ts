@@ -1,3 +1,4 @@
+import { createHostWorkspace } from "./environments/connector";
 import { describe, expect, test } from "bun:test";
 import { userWorkspaceKey } from "@server/sandbox/userCloudHostManager";
 import { withWorkspaceLock } from "./environments/remoteVm";
@@ -56,4 +57,19 @@ describe("user cloud computers", () => {
     await next;
     expect(events).toEqual(["a1", "b", "a2"]);
   });
+});
+
+test("a pre-Hermes cloud worker is rejected and its lease released before inference", async () => {
+  let released = false;
+  await expect(createHostWorkspace({
+    exchange: async () => ({ protocolVersion: 1, ok: true }),
+    close: async () => {},
+  }, {
+    workspaceKey: "demo",
+    cloud: {
+      files: [], checkpoint: async () => {}, exportFiles: async () => ({}),
+      release: async () => { released = true; },
+    },
+  })).rejects.toThrow("Hermes Agent");
+  expect(released).toBe(true);
 });

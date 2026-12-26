@@ -9,9 +9,9 @@ if [ -x .aistudio/docker/bin/docker ] && [ -d "$HOME/.colima/bore" ] && [ -z "${
   export DOCKER_HOST="unix://$HOME/.colima/bore/docker.sock"
 fi
 
-image=bore-local:sandbox
+image=${BORE_SANDBOX_TEST_IMAGE:-bore-local:sandbox}
 docker image inspect "$image" >/dev/null
-name="bore-rust-check-$(openssl rand -hex 12)"
+name="bore-hermes-check-$(openssl rand -hex 12)"
 volume="$name-control"
 digest=$(printf '%s' "$volume" | openssl dgst -sha256 -r)
 scope="bore-$(printf '%.12s' "$digest")"

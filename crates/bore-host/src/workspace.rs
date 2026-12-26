@@ -54,6 +54,9 @@ impl Workspace {
                 }
                 bail!("path_outside_root")
             };
+            if name == ".hermes" && self.home.as_ref() == Some(&full) {
+                bail!("reserved_profile");
+            }
             full.push(name);
             match full.symlink_metadata() {
                 Ok(m) => ensure!(!m.is_symlink(), "path_outside_root"),
@@ -128,6 +131,11 @@ impl Workspace {
                     return true;
                 }
                 let n = e.file_name().to_string_lossy();
+                // A cloud home can also be snapshotted by the legacy /exec
+                // path. Never project Hermes profiles or session DBs into it.
+                if self.home.is_some() && n == ".hermes" {
+                    return false;
+                }
                 !matches!(
                     n.as_ref(),
                     ".git"
@@ -200,13 +208,17 @@ impl Workspace {
                 self.seed(&v["files"], false)?;
                 if let Some(files) = v.get("runtime") {
                     if let Some(home) = &self.home {
-                        let global = Workspace::new(home.clone(), None, false)?;
+                        let global = Workspace::new(home.clone(), Some(home.clone()), false)?;
                         global.seed(files, true)?;
                     } else {
                         self.seed(files, false)?;
                     }
                 }
-                json!({})
+                if self.home.is_some() {
+                    json!({"runtime":"hermes"})
+                } else {
+                    json!({})
+                }
             }
             "read" => json!({"contentBase64":B64.encode(self.read(&path)?)}),
             "write" => {
@@ -334,7 +346,7 @@ async fn capture(r: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 #[cfg(unix)]
-struct Group(i32);
+pub(crate) struct Group(pub(crate) i32);
 #[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {

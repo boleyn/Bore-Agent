@@ -4,6 +4,7 @@ import { createSkillCatalog } from "../../skills/catalog";
 export const SkillTool = defineTool<{ skill: string; args?: string; resource?: string; offset?: number; limit?: number; query?: string }>({
   name: "Skill",
   toolset: "skills",
+  isAvailable: ({ sandbox }) => sandbox?.kind !== "remote-vm",
   readOnly: true,
   description:
     "Load a skill's full instructions (SKILL.md) from the current conversation's skill catalog by name. " +

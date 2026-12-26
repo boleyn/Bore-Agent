@@ -194,7 +194,7 @@ impl Docker {
             "Image": self.image, "Labels": {(LABEL): self.scope, (OWNER): key},
             "User": "1000:1000",
             "Entrypoint": ["/usr/local/bin/bore-host", "worker"], "Cmd": [],
-            "Env": ["FASTGPT_WORKDIR=/workspace", format!("BORE_WORKSPACE_KEY={key}")],
+            "Env": ["FASTGPT_WORKDIR=/workspace", "BORE_CLOUD_RUNTIME=hermes", format!("BORE_WORKSPACE_KEY={key}")],
             "HostConfig": {
                 "Init": true, "NetworkMode": self.network,
                 "Memory": 2147483648_u64, "NanoCpus": 1000000000, "PidsLimit": 256,

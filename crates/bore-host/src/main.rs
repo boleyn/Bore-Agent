@@ -266,6 +266,7 @@ async fn worker() -> Result<()> {
     let home = PathBuf::from("/workspace").join(&owner);
     fs::create_dir_all(&home)?;
     ensure!(!home.is_symlink(), "bad_home");
+    turn::hermes::check_install(&home)?;
     let server = Server::new(
         Workspace::new(home.clone(), Some(home), true)?,
         Some(owner.clone()),

@@ -219,7 +219,10 @@ export async function createHostWorkspace(
         };
       },
     );
-    await client.call("seed", { files: cloud?.files || [], runtime });
+    const seeded = await client.call("seed", { files: cloud?.files || [], runtime });
+    if (cloud && seeded.runtime !== "hermes") {
+      throw new Error("云电脑未加载 Hermes Agent，请更新沙盒镜像。");
+    }
     if (!cloud) before = await manifest();
   } catch (error) {
     await dispose();

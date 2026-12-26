@@ -11,7 +11,8 @@ assert(
 const user = () => "user-" + randomBytes(12).toString("hex");
 const a = process.env.TEST_WORKSPACE || user(),
   b = user(),
-  lease = randomUUID();
+  lease = randomUUID(),
+  secondLease = randomUUID();
 async function call(key, action, extra = {}, expected = 200) {
   const r = await fetch("http://127.0.0.1:8091/" + action, {
     method: "POST",
@@ -33,45 +34,131 @@ async function exec(key, command) {
   return data.stdout.trim();
 }
 
-// Exercise the worker's tool loop without an external model or any API key.
-async function checkAgent() {
+function turn(key, projectDirectory) {
   const runId = randomUUID();
-  const projectDirectory = "one";
+  const events = [];
   const agent = (op, frame) =>
-    call(a, "agent", { runId, projectDirectory, op, frame });
-  const receive = async (op, frame) => {
-    let data = await agent(op, frame);
-    for (let i = 0; data.type === "poll" && i < 5; i++)
-      data = await agent("next");
-    return data;
+    call(key, "agent", { runId, projectDirectory, op, frame });
+  const receive = async (expected, op, frame) => {
+    // Cold Python imports can take several polls on small Docker VMs.
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const data = await agent(op, frame);
+      events.push(...(data.events || []));
+      if (data.type !== "poll") {
+        assert.equal(data.type, expected, data.error);
+        return data;
+      }
+      assert(Date.now() < deadline, "Timed out waiting for Hermes " + expected);
+      op = "next";
+      frame = undefined;
+    }
   };
+  return { agent, receive, events, runId };
+}
+
+// The model stream is scripted. The manager, worker, Hermes and tools are real.
+async function checkAgent() {
+  const projectDirectory = "one";
+  const { agent, receive, events, runId } = turn(a, projectDirectory);
   const input = {
     model: "isolation-test",
-    messages: [{ role: "user", content: "write a marker" }],
-    tools: [{ type: "function", function: { name: "Write" } }],
+    chatId: randomUUID(),
+    projectToken: randomUUID(),
+    messages: [
+      { role: "user", content: "Use the marker skill and save the result." },
+    ],
+    skills: [
+      {
+        name: "marker",
+        source: "project",
+        description: "Save a marker.",
+        content: "Write one to marker.txt.",
+      },
+    ],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "Write",
+          description: "Write a file",
+          parameters: {
+            type: "object",
+            properties: {
+              file_path: { type: "string" },
+              content: { type: "string" },
+            },
+            required: ["file_path", "content"],
+          },
+        },
+      },
+    ],
     hostTools: ["Write"],
   };
-  const reply = (delta, finish_reason) =>
-    receive("next", {
-      chunks: [{ choices: [{ delta, finish_reason }] }],
+  async function reply(delta, finish) {
+    const id = "chatcmpl-" + randomUUID();
+    const chunk = (delta, finish_reason = null) => ({
+      id,
+      object: "chat.completion.chunk",
+      created: Math.floor(Date.now() / 1000),
+      model: input.model,
+      choices: [{ index: 0, delta, finish_reason }],
+    });
+    await receive("more", "next", {
+      chunks: [chunk({ role: "assistant", ...delta })],
+      done: false,
+    });
+    return receive(finish === "stop" ? "done" : "model", "next", {
+      chunks: [chunk({}, finish)],
       done: true,
     });
-  assert.equal((await receive("start", input)).type, "model");
+  }
+  async function tool(name, args) {
+    const id = "call_" + randomUUID();
+    const tool_calls = [
+      {
+        index: 0,
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+      },
+    ];
+    const next = await reply({ tool_calls }, "tool_calls");
+    const message = next.body.messages.at(-1);
+    assert.equal(message.role, "tool");
+    assert.equal(message.tool_call_id, id);
+    return message.content;
+  }
+  const { body } = await receive("model", "start", input);
+  assert.equal(body.stream, true);
+  const skill = input.skills[0];
+  assert(body.messages[0].content.includes(skill.description));
+  assert(!body.messages[0].content.includes(skill.content));
+  const names = body.tools.map((t) => t.function.name);
+  for (const name of ["Write", "skills_list", "skill_view", "memory"])
+    assert(names.includes(name), "Missing tool " + name);
+  assert.match(
+    await tool("skill_view", { name: "marker" }),
+    /Write one to marker\.txt/,
+  );
+  const projectFact = "The marker file contains one.";
+  const userFact = "I prefer short replies.";
+  for (const [target, content] of [
+    ["memory", projectFact],
+    ["user", userFact],
+  ]) {
+    const saved = await tool("memory", {
+      target,
+      operations: [{ action: "add", content }],
+    });
+    assert.equal(JSON.parse(saved).success, true);
+  }
   const path = "/marker.txt";
-  const tool = {
-    id: "call_write",
-    type: "function",
-    function: {
-      name: "Write",
-      arguments: JSON.stringify({ file_path: path, content: "one" }),
-    },
-  };
-  const afterTool = await reply({ tool_calls: [tool] }, "tool_calls");
-  assert.equal(afterTool.type, "model");
-  assert.equal(afterTool.body.messages.at(-1).role, "tool");
+  await tool("Write", { file_path: path, content: "one" });
   const done = await reply({ content: "saved" }, "stop");
-  assert.equal(done.type, "done");
   assert.equal(done.result.assistantText, "saved");
+  const summary = events.find((e) => e.data.phase === "session_summary");
+  assert.equal(summary?.data.runtime, "hermes");
   const marker = await agent("rpc", { op: "read", path });
   assert.equal(Buffer.from(marker.contentBase64, "base64").toString(), "one");
   const stat = { runId, op: "rpc", frame: { op: "stat", path } };
@@ -84,8 +171,30 @@ async function checkAgent() {
     false,
   );
   await call(a, "agent", { ...stat, projectDirectory: "../two" }, 400);
-  assert.equal((await receive("start", input)).type, "model");
-  assert.equal((await agent("cancel")).type, "cancelled");
+  // Start fresh interpreters and chats. Even the same project token on a
+  // different user's machine must not expose either memory file.
+  for (const [key, project] of [
+    [a, "one"],
+    [a, "two"],
+    [b, "one"],
+  ]) {
+    const chat = turn(key, project);
+    const model = await chat.receive("model", "start", {
+      ...input,
+      chatId: randomUUID(),
+      projectToken: project === "one" ? input.projectToken : randomUUID(),
+      skillsEnabled: false,
+    });
+    const prompt = model.body.messages[0].content;
+    assert(!prompt.includes(skill.description));
+    assert(!model.body.tools.some((t) => t.function.name === "skill_view"));
+    assert.equal(prompt.includes(projectFact), key === a && project === "one");
+    assert.equal(prompt.includes(userFact), key === a);
+    assert.equal((await chat.agent("cancel")).type, "cancelled");
+  }
+  console.log(
+    "PASS: Hermes streaming, skill lookup, project and user memory isolation",
+  );
   const requestId = randomUUID();
   const longCommand = agent("rpc", {
     op: "exec",
@@ -100,11 +209,22 @@ async function checkAgent() {
   assert.equal(running, true);
   await agent("rpc", { op: "cancel", requestId });
   assert.equal((await longCommand).code, 130);
+  for (const key of [a, b]) {
+    await exec(
+      key,
+      'for dir in /tmp/bore-hermes-* /tmp/bore-skills-*; do test ! -d "$dir" || exit 1; done',
+    );
+  }
   console.log("PASS: host-native tool execution, project RPC, cancellation");
 }
 
 for (let i = 0; i < 50; i++) {
-  if (await fetch("http://127.0.0.1:8091/health").then(r => r.ok, () => false))
+  if (
+    await fetch("http://127.0.0.1:8091/health").then(
+      (r) => r.ok,
+      () => false,
+    )
+  )
     break;
   await wait(100);
 }
@@ -122,20 +242,25 @@ try {
       await wait(100);
     }
     assert.equal(host.sandboxId, process.env.TEST_RECONNECT);
+    assert.equal(host.runtime, "hermes");
     assert.equal(await exec(a, 'cat "$HOME/legacy"'), "preserved");
     console.log("PASS: existing home, worker reconnect after manager restart");
   }
-  const denied = await fetch("http://127.0.0.1:8091/ensure", { method: "POST" });
+  const denied = await fetch("http://127.0.0.1:8091/ensure", {
+    method: "POST",
+  });
   assert.equal(denied.status, 401);
   await call("default", "ensure", {}, 400);
   await call(a, "exec", { protocolVersion: 1 }, 409);
   const [first, same, second] = await Promise.all([
     call(a, "ensure", { lease }),
     call(a, "ensure"),
-    call(b, "ensure"),
+    call(b, "ensure", { lease: secondLease }),
   ]);
   assert.equal(first.sandboxId, same.sandboxId);
   assert.notEqual(first.sandboxId, second.sandboxId);
+  for (const host of [first, same, second])
+    assert.equal(host.runtime, "hermes");
   if (process.env.BORE_MAX_WORKERS === "2")
     await call(user(), "ensure", {}, 503);
   const [one, two] = await Promise.all(
@@ -163,12 +288,13 @@ try {
   );
   await exec(
     a,
-    'set -e; mkdir -p /skills/test /.files; cd /skills/test; ' +
+    "set -e; mkdir -p /skills/test /.files; cd /skills/test; " +
       'test "$PWD" = "$HOME/skills/test"; echo ok > "/.files/test"; ' +
       'test "$(cat "$HOME/.files/test")" = ok; ' +
       'test "https://example.org/skills/test" = "https://example.org/"skills/test',
   );
   await checkAgent();
+  await call(b, "finish", { lease: secondLease });
   await call(a, "release");
   await wait(2 * idle + 700);
   assert.equal((await call(a, "status")).sandboxId, first.sandboxId);

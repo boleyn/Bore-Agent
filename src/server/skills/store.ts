@@ -111,13 +111,13 @@ export function getEnabledBuiltinSkills(disabled = getDisabledBuiltinSkillTokens
   });
 }
 
-export function getSelectedCustomSkills(names: readonly string[], ownerId?: string) {
-  if (names.length === 0) return [];
-  const requested = new Set(names.map((name) => name.trim().toLowerCase()));
+export function getSelectedCustomSkills(names: readonly string[] | undefined, ownerId?: string) {
+  if (names?.length === 0) return [];
+  const requested = names && new Set(names.map((name) => name.trim().toLowerCase()));
   const selected = new Map<string, StoredSkillRecord>();
   for (const skill of readStoredState(ownerId).customSkills) {
     const name = skill.name.toLowerCase();
-    if (skill.enabled && requested.has(name) && !selected.has(name)) selected.set(name, skill);
+    if (skill.enabled && (!requested || requested.has(name)) && !selected.has(name)) selected.set(name, skill);
   }
   return Array.from(selected.values(), ({ token, name, description, content }) => ({
     name,

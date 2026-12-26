@@ -26,6 +26,7 @@ import {
   createMcpPlugin,
   type PluginPolicy,
 } from "../plugins";
+import { sessionSearch } from "../memory/sessionSearch";
 import { MemoryStore } from "../memory";
 import {
   collectSystemSkillFiles,
@@ -282,12 +283,22 @@ export async function runAgentSession(
       plugins.registry.register(goalStatusTool(goal, input.persistGoal));
       input.onEvent("status", { phase: "goal_status", ...goal });
     }
+    const cloud = sandbox.kind === "remote-vm";
+    const memoryEnabled = Boolean(input.token) && plugins.active.includes("memory");
+    const skillsEnabled = plugins.active.includes("skills");
+    if (cloud && memoryEnabled && input.userId && !input.isSubagent) {
+      plugins.registry.register(sessionSearch(input.userId, input.token, input.chatId));
+    }
     const toolNames = new Set(
       plugins.registry
         .available({ sandbox, permissionMode, projectToken: input.token, isSubagent: input.isSubagent })
         .map((tool) => tool.name),
     );
-    const instructionSkills = plugins.instructionSkills(toolNames);
+    // Native skill names must also be safe directory names. Preserve plugin
+    // namespaces and use the same names in discovery and the skill catalog.
+    const nativeName = <T extends { name: string }>(s: T) => cloud
+      ? { ...s, name: "plugin-" + s.name.replace(":", "--") } : s;
+    const instructionSkills = skillsEnabled ? plugins.instructionSkills(toolNames).map(nativeName) : [];
     for (const skill of instructionSkills) {
       for (const name of skill.tools || []) {
         const tool = plugins.registry.get(name);
@@ -300,23 +311,24 @@ export async function runAgentSession(
     );
     const skills = createSkillCatalog(
       sandbox,
-      [...plugins.skills, ...instructionSkills],
-      [...getSelectedCustomSkills(input.selectedSkills, input.userId), ...getEnabledBuiltinSkills(disabledBuiltinSkillTokens)],
+      [...plugins.skills.map(nativeName), ...instructionSkills],
+      [...getSelectedCustomSkills(cloud ? undefined : input.selectedSkills, input.userId), ...getEnabledBuiltinSkills(disabledBuiltinSkillTokens)],
       excludedBuiltinSkillPaths,
     );
-    const [availableSkills, memoryBlock] = await Promise.all([
-      skills.list(),
-      input.token && plugins.active.includes("memory")
-        ? new MemoryStore(input.token).buildPromptBlock()
-        : Promise.resolve(null),
+    const store = memoryEnabled ? new MemoryStore(input.token) : undefined;
+    const [availableSkills, memoryBlock, legacy] = await Promise.all([
+      skillsEnabled ? skills.list() : [],
+      !cloud && store ? store.buildPromptBlock() : null,
+      cloud && store && !input.isSubagent && permissionMode !== "plan"
+        ? Promise.all([store.loadEntries("memory"), store.loadEntries("user")]) : undefined,
     ]);
-    const availableSkillNames = new Set(availableSkills.map((skill) => skill.name.toLowerCase()));
+    const availableSkillNames = new Map(availableSkills.map(({ name }) => [name.toLowerCase(), name]));
     const promptContext = {
       sandboxKind: sandbox.kind,
       isSubagent: input.isSubagent,
       toolNames,
       permissionMode,
-      selectedSkills: input.selectedSkills.filter((name) => availableSkillNames.has(name.trim().toLowerCase())),
+      selectedSkills: input.selectedSkills.flatMap((name) => availableSkillNames.get(name.trim().toLowerCase()) ?? []),
       availableSkills,
       memoryBlock,
       systemDirectives: extractSystemDirectives(input.messages),
@@ -392,6 +404,15 @@ export async function runAgentSession(
         : config.temperature;
 
     const loopResult = await runAgentLoop({
+      hermes: cloud ? {
+        chatId: input.chatId,
+        memoryEnabled,
+        skillsEnabled,
+        selectedSkills: promptContext.selectedSkills,
+        skills: await skills.snapshot(availableSkills, inputProjectPaths),
+        legacyMemory: legacy && (legacy[0].length || legacy[1].length)
+          ? { memory: legacy[0], user: legacy[1] } : undefined,
+      } : undefined,
       goal,
       onUsage: input.onUsage,
       executionPrompt: buildSystemPrompt({ ...promptContext, permissionMode: "default" }),

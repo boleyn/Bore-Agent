@@ -29,6 +29,14 @@ export type InteractionTransport = (request: {
 }) => Promise<InteractionDecision | null>;
 
 export type AgentLoopInput = {
+  hermes?: {
+    chatId: string;
+    memoryEnabled: boolean;
+    skillsEnabled: boolean;
+    selectedSkills: string[];
+    skills: import("../skills/catalog").HermesSkill[];
+    legacyMemory?: { memory: string[]; user: string[] };
+  };
   onUsage?: (tokens: number) => void;
   goal?: import("./goal").SessionGoal;
   executionPrompt?: string;
@@ -126,7 +134,7 @@ const statusPhases = new Set([
 ]);
 
 /** Gateway for a single host turn. Model credentials, device grants and plugin
- * credentials stay here. Only bore-host drives inference and chooses actions. */
+ * credentials stay here. The agent runs on the selected host. */
 export async function runAgentLoop(
   initial: AgentLoopInput,
 ): Promise<AgentLoopResult> {
@@ -144,6 +152,7 @@ export async function runAgentLoop(
     : undefined;
   const schemas = () => disclosed.toOpenAITools(disclosed.available(input));
   const start = {
+    ...(input.hermes && { ...input.hermes, projectToken: input.projectToken }),
     model: input.model,
     temperature: input.temperature,
     reasoningEffort: input.reasoningEffort,
@@ -286,7 +295,7 @@ export async function runAgentLoop(
       input.emit("status", {
         phase: "host_connected",
         kind: input.sandbox.kind,
-        runtime: "bore-host",
+        runtime: input.hermes ? "hermes" : "bore-host",
       });
     let response = await host.exchange({ op: "start", runId, frame: start });
     for (;;) {
@@ -366,6 +375,17 @@ export async function runAgentLoop(
                 throw new Error("Invalid model request");
               // Bind provider, model, limits and tool schemas to the authenticated session.
               const tools = compacting ? [] : schemas();
+              if (!compacting && input.hermes && Array.isArray(body.tools)) {
+                // Trust only native schemas for the enabled Hermes features.
+                // A worker cannot replace the gateway's authenticated tools.
+                const allowed = new Set(input.hermes.skillsEnabled ? ["skills_list", "skill_view"] : []);
+                if (input.hermes.memoryEnabled && !input.isSubagent &&
+                    ["default", "goal"].includes(input.permissionMode)) allowed.add("memory");
+                for (const tool of body.tools) {
+                  if (tool?.type === "function" && allowed.delete(tool.function?.name) &&
+                      object(tool.function.parameters) && JSON.stringify(tool).length <= 32768) tools.push(tool);
+                }
+              }
               stream = bursts(
                 await input.client.stream(
                   {

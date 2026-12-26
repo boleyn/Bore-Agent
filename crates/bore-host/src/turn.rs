@@ -1,3 +1,5 @@
+#[cfg(unix)]
+pub(crate) mod hermes;
 use crate::{tools::native, workspace::Workspace};
 use bore_agent::{Host, ModelStream, ToolCall, async_trait};
 use serde_json::{Value, json};
@@ -134,10 +136,15 @@ impl Turn {
             .flatten()
             .filter_map(|t| t.as_str().map(str::to_owned))
             .collect();
-        let direct = std::env::var("BORE_MODEL_BASE_URL")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .map(|url| (url, std::env::var("BORE_MODEL_KEY").unwrap_or_default()));
+        // Only a standalone connector or CLI may carry direct model credentials.
+        let direct = if ws.home.is_some() {
+            None
+        } else {
+            std::env::var("BORE_MODEL_BASE_URL")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|url| (url, std::env::var("BORE_MODEL_KEY").unwrap_or_default()))
+        };
         if direct.is_some()
             && let Ok(model) = std::env::var("BORE_MODEL_NAME")
         {
@@ -150,7 +157,21 @@ impl Turn {
                 tx: tx.clone(),
                 direct,
             };
-            let end = match bore_agent::run(input, &host).await {
+            // A cloud workspace always runs the official engine. Its failure
+            // is final: switching engines here could replay a tool invocation.
+            let outcome = if host.ws.home.is_some() {
+                #[cfg(unix)]
+                {
+                    hermes::run(input, &host).await
+                }
+                #[cfg(not(unix))]
+                {
+                    Err("cloud_unavailable".into())
+                }
+            } else {
+                bore_agent::run(input, &host).await
+            };
+            let end = match outcome {
                 Ok(result) => json!({"type":"done","result":result}),
                 Err(error) => json!({"type":"error","error":error}),
             };

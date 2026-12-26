@@ -10,7 +10,7 @@ test("plugin skills disclose reference names without their bodies, then read sel
   const loaded = await catalog.load("finance:invoice");
   expect(loaded?.references).toEqual(["tax.json"]);
   expect(loaded?.content).not.toContain("secret");
-  const ctx = { sandbox, skills: catalog } as ToolContext;
+  const ctx: ToolContext = { sandbox, skills: catalog, toolUseId: "test", emit: () => {}, requestInteraction: async () => null, permissionMode: "default" };
   const result = await SkillTool.handler({ skill: "finance:invoice", resource: "tax.json", offset: 2, limit: 1 }, ctx);
   expect(result.content).toContain("2: second line");
   expect(result.content).not.toContain("secret");
@@ -63,4 +63,31 @@ test("cloud projects can load enabled bundled skills without scanning legacy dir
   expect((await catalog.list()).map(skill => skill.name)).toEqual(["plugin-creator"]);
   expect((await catalog.load("plugin-creator"))?.content).toBe("Plugin creator instructions");
   expect(new Set(visited)).toEqual(new Set(["/skills"]));
+});
+
+test("Hermes snapshot respects project overrides, text references and enabled sources", async () => {
+  const manifest = "/skills/report/SKILL.md";
+  const workspace = {
+    fs: {
+      readdir: async (dir: string) => dir === "/skills"
+        ? [{ name: "report", type: "directory", path: "/skills/report" }]
+        : ["SKILL.md", "notes.md", ".env", "large.txt", "image.png"].map(name => ({
+            name, type: "file", path: dir + "/" + name,
+          })),
+      stat: async (file: string) => ({ type: "file", size: file.endsWith("large.txt") ? 512000 : 10 }),
+      readText: async (file: string) => file === manifest ? "Project instructions" : "Notes",
+    },
+  } as unknown as Sandbox;
+  const catalog = createSkillCatalog(workspace, [], [
+    { name: "report", description: "Build report", path: "builtin:report/SKILL.md", content: "Bundled instructions" },
+    { name: "summary", description: "Custom", path: "managed:summary/SKILL.md", content: "Summarize" },
+  ]);
+  const available = await catalog.list();
+  const project = await catalog.snapshot(available, new Set([manifest]));
+  expect(project[0]).toMatchObject({ name: "report", source: "project", content: "Project instructions" });
+  expect(project[0].resources).toEqual({ "notes.md": "Notes" });
+  expect(project[1]).toMatchObject({ name: "summary", source: "user" });
+  expect((await catalog.snapshot(available, new Set()))[0]).toMatchObject({
+    name: "report", source: "builtin", content: "Bundled instructions",
+  });
 });

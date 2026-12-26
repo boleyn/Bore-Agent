@@ -72,6 +72,9 @@ services:
       CHAT_API_KEY: ${CHAT_API_KEY:?Set the model key}
       TOOL_CALL_MODEL: gpt-6.1-sol
       NORMAL_MODEL: gpt-6.1-sol
+      # Cloud workers already include Hermes and skills. This switch controls
+      # memory and session search in the authenticated turn configuration.
+      AI_MEMORY_ENABLED: "${AI_MEMORY_ENABLED:-1}"
       AGENT_SANDBOX_EXEC_URL: http://sandbox:8091/exec
       AGENT_SANDBOX_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN}
       AGENT_SANDBOX_S3_ENABLED: "true"
