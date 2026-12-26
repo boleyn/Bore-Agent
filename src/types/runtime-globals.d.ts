@@ -1,10 +1,5 @@
 declare const Bun: any;
 
-declare const MACRO: {
-  isAnthropicInternalBuild?: boolean;
-  [key: string]: any;
-};
-
 declare module "bun:test" {
   export const describe: (...args: any[]) => any;
   export const test: (...args: any[]) => any;

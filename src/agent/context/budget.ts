@@ -3,7 +3,7 @@ import type { ChatCompletionMessageParam, ChatCompletionTool } from "openai/reso
 
 /** Tokenizer estimate, not a provider guarantee. Count the full serialized request
  * (including tool arguments/schema) and keep explicit framing/output headroom. */
-export const estimateTokens = (value: unknown) => encode(typeof value === "string" ? value : JSON.stringify(value)).length;
+const estimateTokens = (value: unknown) => encode(typeof value === "string" ? value : JSON.stringify(value)).length;
 export function requestTokens(system: string, tools: ChatCompletionTool[], messages: ChatCompletionMessageParam[]) {
   return estimateTokens({ messages: [{ role: "system", content: system }, ...messages], tools }) + messages.length * 12 + 128;
 }

@@ -21,11 +21,10 @@ import {
 import {
   ArrowUp,
   Copy,
+  History,
   CornerDownRight,
-  Maximize2,
   MessageCirclePlus,
   MessageSquareText,
-  Minimize2,
   MoreHorizontal,
   SlidersHorizontal,
   Square,
@@ -37,10 +36,19 @@ import Markdown from "@/components/Markdown";
 import { useCopyData } from "@/hooks/useCopyData";
 import type { ChatInputModelGroup, ChatInputModelOption } from "../types/chatInput";
 import type { SideChatThread } from "../types/selectionChat";
+import { readSideDraft, writeSideDraft } from "../utils/sideChatSession";
 import ModelCascader from "./ModelCascader";
+
+function fitComposer(el: HTMLTextAreaElement) {
+  el.style.height = "46px";
+  el.style.height = `${Math.max(46, Math.min(el.scrollHeight, 140))}px`;
+  el.style.overflowY = el.scrollHeight > 140 ? "auto" : "hidden";
+}
 
 interface SideChatPanelProps {
   thread: SideChatThread;
+  threads: SideChatThread[];
+  onSelectThread: (threadId: string) => void;
   pendingQuote: string | null;
   focusSignal: number;
   isStreaming: boolean;
@@ -60,6 +68,8 @@ interface SideChatPanelProps {
 
 const SideChatPanel = ({
   thread,
+  threads,
+  onSelectThread,
   pendingQuote,
   focusSignal,
   isStreaming,
@@ -76,21 +86,17 @@ const SideChatPanel = ({
   onStop,
   onClose,
 }: SideChatPanelProps) => {
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(() => readSideDraft(thread));
   const [isFocused, setIsFocused] = useState(false);
-  const [paneWidth, setPaneWidth] = useState(50);
-  const [isDragging, setIsDragging] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { copyData } = useCopyData();
 
-  const clampPaneWidth = (width: number) => Math.min(72, Math.max(28, width));
-  const expanded = paneWidth >= 64;
-
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      textareaRef.current?.focus();
+      const el = textareaRef.current;
+      if (el?.clientWidth) el.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [thread.id, focusSignal]);
@@ -102,12 +108,14 @@ const SideChatPanel = ({
   }, [thread.messages, isStreaming]);
 
   const canSend = !isStreaming && (input.trim().length > 0 || Boolean(pendingQuote?.trim()));
+  const history = threads.filter(item => item.messages.length || (item.id !== thread.id && (item.quoteText || readSideDraft(item))));
   const activeSourceQuote = pendingQuote || thread.quoteText || "";
 
   const handleSubmit = async () => {
     if (!canSend) return;
     const value = input.trim();
     setInput("");
+    writeSideDraft(thread, "");
     if (textareaRef.current) {
       textareaRef.current.style.height = "46px";
       textareaRef.current.style.overflowY = "hidden";
@@ -116,156 +124,30 @@ const SideChatPanel = ({
   };
 
   return (
-    <Flex
-      as="aside"
-      aria-label="侧边聊天"
-      direction="column"
-      flexShrink={0}
-      w={{ base: "100%", md: `${paneWidth}%` }}
-      minW={{ base: "100%", md: "320px" }}
-      maxW={{ base: "100%", md: "75%" }}
-      h="100%"
-      minH={0}
-      bg="white"
-      borderLeft={{ base: "none", md: "1px solid rgba(0, 0, 0, 0.08)" }}
-      position={{ base: "absolute", md: "relative" }}
-      inset={{ base: 0, md: "auto" }}
-      zIndex={{ base: 30, md: 10 }}
-    >
-      {/* Draggable Vertical Divider — runs full height from top to bottom */}
-      <Box
-        role="separator"
-        aria-label="调整侧边聊天宽度"
-        aria-orientation="vertical"
-        aria-valuemin={28}
-        aria-valuemax={72}
-        aria-valuenow={paneWidth}
-        aria-valuetext={`${paneWidth}%`}
-        tabIndex={0}
-        display={{ base: "none", md: "flex" }}
-        alignItems="center"
-        justifyContent="center"
-        position="absolute"
-        insetY={0}
-        left="-5px"
-        w="10px"
-        zIndex={20}
-        cursor="col-resize"
-        style={{ touchAction: "none" }}
-        _focusVisible={{ outline: "2px solid currentColor" }}
-        sx={{
-          "&:hover .divider-bar": { opacity: 1 },
-        }}
-        onDoubleClick={() => setPaneWidth(50)}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setIsDragging(true);
-        }}
-        onPointerMove={(event) => {
-          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-          const pane = event.currentTarget.parentElement;
-          const containerWidth = pane?.parentElement?.getBoundingClientRect().width;
-          if (!pane || !containerWidth) return;
-          const nextWidth = pane.getBoundingClientRect().right - event.clientX;
-          setPaneWidth(clampPaneWidth(Math.round((100 * nextWidth) / containerWidth)));
-        }}
-        onPointerUp={(event) => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          }
-          setIsDragging(false);
-        }}
-        onPointerCancel={() => setIsDragging(false)}
-        onKeyDown={(event) => {
-          const nextByKey: Record<string, number> = {
-            ArrowLeft: paneWidth + 2,
-            ArrowRight: paneWidth - 2,
-            Home: 28,
-            End: 72,
-          };
-          if (Object.prototype.hasOwnProperty.call(nextByKey, event.key)) {
-            event.preventDefault();
-            setPaneWidth(clampPaneWidth(nextByKey[event.key]));
-          }
-        }}
-      >
-        <Box
-          className="divider-bar"
-          w="3px"
-          h="100%"
-          bg={isDragging ? "rgba(0, 0, 0, 0.24)" : "rgba(0, 0, 0, 0.16)"}
-          opacity={isDragging ? 1 : 0}
-          transition="opacity 0.15s ease"
-        />
-      </Box>
-
-      {/* Top Header — flush with main chat header (minH="52px"), left: 侧边聊天, right: expand + close */}
-      <Flex
-        align="center"
-        justify="space-between"
-        px={4}
-        minH="52px"
-        h="52px"
-        flexShrink={0}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          h="32px"
-          px={2}
-          borderRadius="10px"
-          color="#18181b"
-          fontSize="14px"
-          fontWeight="500"
-          leftIcon={<MessageCirclePlus size={16} strokeWidth={1.75} />}
-          _hover={{ bg: "#f4f4f5" }}
-          onClick={onNewThread}
-          title="新建侧边聊天"
-        >
-          侧边聊天
-        </Button>
-
-        <Flex align="center" gap={0.5}>
-          <IconButton
-            display={{ base: "none", md: "inline-flex" }}
-            aria-label={expanded ? "还原侧边聊天宽度" : "加宽侧边聊天"}
-            title={expanded ? "还原宽度" : "加宽"}
-            icon={expanded ? <Minimize2 size={14} strokeWidth={1.8} /> : <Maximize2 size={14} strokeWidth={1.8} />}
-            size="sm"
-            variant="ghost"
-            borderRadius="lg"
-            color="#71717a"
-            _hover={{ bg: "#f4f4f5", color: "#18181b" }}
-            onClick={() => setPaneWidth((prev) => (prev >= 64 ? 50 : 68))}
-          />
-          <IconButton
-            aria-label="关闭侧边聊天"
-            title="关闭侧边聊天"
-            icon={<X size={15} strokeWidth={1.8} />}
-            size="sm"
-            variant="ghost"
-            borderRadius="lg"
-            color="#71717a"
-            _hover={{ bg: "#f4f4f5", color: "#18181b" }}
-            onClick={onClose}
-          />
-        </Flex>
-      </Flex>
-
-      {/* Message Canvas + Top-Right Floating Circular Buttons (exact ChatGPT layout: 输出/来源 & 更多) */}
+    <Flex aria-label="侧边聊天" direction="column" w="full" h="full" minH={0} bg="white">
       <Box flex="1" minH={0} position="relative" overflow="hidden" display="flex" flexDirection="column">
-        <Flex
-          position="absolute"
-          top={1}
-          right={4}
-          zIndex={5}
-          align="center"
-          gap={2}
-        >
-          {/* Button 1: 输出 / 来源 (matches ChatGPT SlidersHorizontal button) */}
+        <Flex align="center" gap={2} px={4} pt={3}>
+          <Button type="button" variant="ghost" size="sm" h="34px" px={2}
+            borderRadius="10px" fontWeight="500" mr="auto"
+            leftIcon={<MessageCirclePlus size={17} strokeWidth={1.75} />}
+            onClick={onNewThread} isDisabled={isStreaming || !thread.messages.length && !pendingQuote && !input}>新建侧边聊天</Button>
+          {history.length > 0 && (
+            <Menu placement="bottom-end" isLazy>
+              <MenuButton as={IconButton} aria-label="侧边聊天历史" title="侧边聊天历史" icon={<History size={17} />}
+                borderRadius="full" variant="ghost" size="sm" isDisabled={isStreaming} />
+              <Portal>
+                <MenuList w="260px" maxH="45vh" overflowY="auto">
+                  {history.map(item => (
+                    <MenuItem key={item.id} aria-current={item.id === thread.id ? "true" : undefined}
+                      fontWeight={item.id === thread.id ? 600 : 400}
+                      onClick={() => onSelectThread(item.id)}><Text isTruncated>
+                        {item.messages.length ? item.title : "草稿 · " + (readSideDraft(item).trim().slice(0, 36) || item.title)}
+                      </Text></MenuItem>
+                  ))}
+                </MenuList>
+              </Portal>
+            </Menu>
+          )}
           <Popover
             placement="bottom-end"
             isLazy
@@ -331,7 +213,6 @@ const SideChatPanel = ({
             </Portal>
           </Popover>
 
-          {/* Button 2: 更多操作 (matches ChatGPT ... button) */}
           <Menu placement="bottom-end" isLazy>
             <MenuButton
               as={IconButton}
@@ -391,7 +272,7 @@ const SideChatPanel = ({
           minH={0}
           overflowY="auto"
           px={5}
-          pt={10}
+          pt={4}
           pb={4}
           sx={{
             scrollbarWidth: "none",
@@ -620,15 +501,15 @@ const SideChatPanel = ({
             <Textarea
               ref={textareaRef}
               value={input}
-              onFocus={() => setIsFocused(true)}
+              onFocus={(e) => {
+                setIsFocused(true);
+                fitComposer(e.target);
+              }}
               onBlur={() => setIsFocused(false)}
               onChange={(e) => {
                 setInput(e.target.value);
-                const el = e.target;
-                el.style.height = "46px";
-                const nextHeight = Math.max(46, Math.min(el.scrollHeight, 140));
-                el.style.height = `${nextHeight}px`;
-                el.style.overflowY = el.scrollHeight > 140 ? "auto" : "hidden";
+                writeSideDraft(thread, e.target.value);
+                fitComposer(e.target);
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;

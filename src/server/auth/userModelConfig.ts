@@ -1,5 +1,3 @@
-// @ts-nocheck
-// @ts-nocheck
 export type UserModelConfig = {
   id: string;
   label?: string;
@@ -77,7 +75,7 @@ const normalizeSingle = (value: unknown): UserModelConfig | undefined => {
   return normalized;
 };
 
-export const normalizeUserModelConfigs = (value: unknown): UserModelConfig[] => {
+const normalizeUserModelConfigs = (value: unknown): UserModelConfig[] => {
   if (!Array.isArray(value)) return [];
   const deduped = new Map<string, UserModelConfig>();
   value.forEach((item) => {
@@ -94,26 +92,4 @@ export const getUserModelConfigsFromUser = (
   user: { customModels?: unknown } | null | undefined
 ) => {
   return normalizeUserModelConfigs(user?.customModels);
-};
-
-export const toUserModelProfileMap = (models: UserModelConfig[]) => {
-  const map = new Map<string, Record<string, unknown>>();
-  models.forEach((model) => {
-    map.set(model.id, {
-      protocol: model.protocol,
-      baseUrl: model.baseUrl,
-      key: model.key,
-      maxContext: model.maxContext,
-      maxTemperature: model.maxTemperature,
-      reasoning: model.reasoning,
-      vision: model.vision,
-      visionModel: model.visionModel,
-      toolChoice: model.toolChoice,
-      toolChoiceMode: model.toolChoiceMode,
-      forceToolChoice: model.forceToolChoice,
-      defaultConfig: model.defaultConfig,
-      fieldMap: model.fieldMap,
-    });
-  });
-  return map;
 };

@@ -66,7 +66,7 @@ COPY data/project-templates ./data/project-templates
 COPY config ./config
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.js ./next.config.js
-COPY --from=builder /app/skills ./skills
+COPY skills ./skills
 
 RUN mkdir -p /app/.aistudio/sandboxes /app/.aistudio/runtime \
   && chmod -R 775 /app/.aistudio

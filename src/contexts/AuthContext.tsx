@@ -28,6 +28,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const loadUser = useCallback(async () => {
+    // Sandboxed login previews have an opaque origin and no access to storage.
+    if (window.self !== window.top && window.origin === "null") {
+      setLoading(false);
+      return;
+    }
     if (logoutPending.current) return;
     sessionRequest.current?.abort();
     const controller = new AbortController();

@@ -4,7 +4,7 @@ import { discoverWorkspaceSkills, type SkillSummary } from "./workspace";
 
 export type BundledSkill = SkillSummary & { content: string; resources?: Record<string, string> };
 export type HermesSkill = Omit<BundledSkill, "path" | "tools"> & { source: "builtin" | "user" | "project" };
-export type LoadedSkill = { skill: SkillSummary; content: string; references?: string[] };
+type LoadedSkill = { skill: SkillSummary; content: string; references?: string[] };
 export type SkillCatalog = {
   list: () => Promise<SkillSummary[]>;
   load: (name: string) => Promise<LoadedSkill | undefined>;

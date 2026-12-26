@@ -43,12 +43,11 @@ import { PluginIcon } from "@/components/customize/PluginIcon";
 import type { PluginItem } from "@/types/plugin";
 import useDriveConnected from "@/components/agent-workspace/useDriveConnected";
 import LibraryItemIcon from "@/components/agent-workspace/LibraryItemIcon";
-import { getFileIcon } from "@fastgpt/global/common/file/icon";
+import { getFileIcon } from "@/global/common/file/icon";
 import { ChatGptPluginsRailIcon, ChatGptSkillsNavIcon } from "@components/customize/CustomizeIcons";
 import { createId } from "@shared/chat/messages";
 import { useTranslation } from "next-i18next";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import MyTooltip from "@/components/ui/MyTooltip";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   getReasoningEffortLabel,
@@ -83,11 +82,11 @@ function usePickerIndex(open: boolean, query: string, count: number) {
 }
 
 const ChatInput = ({
+  attachFilesRef,
   placeholder,
   artifactRevision,
   draftStorageKey,
   conversationLoading = false,
-  workspaceLayout = false,
   workspaceComposer,
   isSending,
   model,
@@ -98,13 +97,10 @@ const ChatInput = ({
   reasoningEffort = "high",
   showThinkingToggle = true,
   mode = "default",
-  thinkingTooltipEnabled,
-  thinkingTooltipDisabled,
   selectedSkill,
   selectedSkills,
   skillOptions: availableSkillOptions = [],
   fileOptions = [],
-  addFileRequest,
   selectionQuotes = [],
   onRemoveSelectionQuote,
   focusInputSignal,
@@ -257,16 +253,6 @@ const ChatInput = ({
   const [skillQuery, setSkillQuery] = useState("");
   const [fileQuery, setFileQuery] = useState("");
   const [selectedFilePaths, setSelectedFilePaths] = useState<string[]>([]);
-  const [lastFileRequest, setLastFileRequest] = useState<number>();
-  const requestedPath = addFileRequest?.path?.trim();
-  if (requestedPath && addFileRequest?.version !== lastFileRequest) {
-    setLastFileRequest(addFileRequest?.version);
-    const normalizedPath = requestedPath.startsWith("/") ? requestedPath : `/${requestedPath}`;
-    setSelectedFilePaths((current) =>
-      current.includes(normalizedPath) ? current : [...current, normalizedPath]
-    );
-  }
-  useEffect(() => { if (requestedPath) textAreaRef.current?.focus(); }, [requestedPath, addFileRequest?.version]);
   useEffect(() => {
     if (!focusInputSignal) return;
     const frame = requestAnimationFrame(() => {
@@ -599,6 +585,7 @@ const ChatInput = ({
     },
     [uploadSingleFile]
   );
+  useImperativeHandle(attachFilesRef, () => (picked) => { void onPickFiles(picked); }, [onPickFiles]);
   const pendingDraftFocus = useRef<{ key: string | undefined; draftText: string }>(undefined);
   useLayoutEffect(() => {
     const pending = pendingDraftFocus.current;
@@ -673,7 +660,7 @@ const ChatInput = ({
       selectedFilePaths: selectedFilePaths.length > 0 ? selectedFilePaths : undefined,
       selectionQuotes: selectionQuotes.length > 0 ? selectionQuotes : undefined,
       thinkingEnabled: showThinkingToggle ? thinkingEnabled : undefined,
-      reasoningEffort: workspaceLayout || showThinkingToggle ? reasoningEffort : undefined,
+      reasoningEffort,
     };
 
     setIsSubmitting(true);
@@ -691,35 +678,19 @@ const ChatInput = ({
     } finally {
       setIsSubmitting(false);
     }
-  }, [canSend, imageMode, draftStorageKey, files, onSend, toast, reasoningEffort, selectedFilePaths, selectionQuotes, text, selectedSkillList, thinkingEnabled, showThinkingToggle, workspaceLayout]);
+  }, [canSend, imageMode, draftStorageKey, files, onSend, toast, reasoningEffort, selectedFilePaths, selectionQuotes, text, selectedSkillList, thinkingEnabled, showThinkingToggle]);
 
   return (
     <Box px={4} pt={3} pb={{ base: 3, md: 6 }}>
       <Flex
         ref={composerRef}
         bg="white"
-        border={workspaceLayout ? "1px solid" : "0.5px solid"}
-        borderColor={
-          workspaceLayout
-            ? isFocused
-              ? "rgba(0,0,0,.25)"
-              : "rgba(0,0,0,.13)"
-            : isFocused
-            ? "rgba(0,0,0,0.24)"
-            : "rgba(0,0,0,.25)"
-        }
-        borderRadius={workspaceLayout ? "26px" : "26px"}
-        boxShadow={
-          workspaceLayout
-            ? isFocused
-              ? "0 4px 18px rgba(0,0,0,.065)"
-              : "0 2px 10px rgba(0,0,0,.04)"
-            : isFocused
-            ? "0px 5px 20px -4px rgba(19, 51, 107, 0.13)"
-            : "0px 5px 16px -4px rgba(19, 51, 107, 0.08)"
-        }
+        border="1px solid"
+        borderColor={isFocused ? "rgba(0,0,0,.25)" : "rgba(0,0,0,.13)"}
+        borderRadius="26px"
+        boxShadow={isFocused ? "0 4px 18px rgba(0,0,0,.065)" : "0 2px 10px rgba(0,0,0,.04)"}
         direction="column"
-        minH={workspaceLayout ? "96px" : "116px"}
+        minH="96px"
         overflow="visible"
       >
         {selectionQuotes.length > 0 ? (
@@ -1057,7 +1028,7 @@ const ChatInput = ({
         </Flex>
 
         <Flex align="center" h="44px" justify="space-between" mt="auto" pb={2} pl={3} pr={3}>
-          <Flex align="center" gap={workspaceLayout ? 1 : 2} minW={0} flex={workspaceLayout ? 1 : undefined}>
+          <Flex align="center" gap={1} minW={0} flex={1}>
             <Input
               ref={fileInputRef}
               display="none"
@@ -1101,7 +1072,7 @@ const ChatInput = ({
                         <MenuItem icon={<Paperclip size={16} />} onClick={() => fileInputRef.current?.click()}>从本机上传</MenuItem>
                         <MenuItem icon={<Layers size={16} />} onClick={() => setLibraryQuery("")}>从资料空间添加</MenuItem>
                         <ChatModeOptions mode={mode} onChangeMode={onChangeMode} />
-                        {workspaceLayout && showThinkingToggle && (
+                        {showThinkingToggle && (
                           <MenuItem onClick={() => onChangeThinkingEnabled?.(!thinkingEnabled)}>
                             深度思考：{thinkingEnabled ? "开启" : "关闭"}
                           </MenuItem>
@@ -1201,145 +1172,69 @@ const ChatInput = ({
               }
               return errors;
             }}/>}
-            {workspaceLayout ? (
-              <>
-                <Box w="1px" h="16px" bg="rgba(0,0,0,0.1)" mx={1} flexShrink={0} />
-                {workspaceComposer?.onOpenDeviceManagement && (
-                  <Menu onOpen={workspaceComposer.onOpenHostMenu} placement="top-start" gutter={8} isLazy>
-                    <MenuButton as={Button} size="xs" h="30px" px={2.5} maxW="150px" variant="ghost"
-                      borderRadius="full" fontSize="14px" fontWeight="500" color="#374151"
-                      _hover={{ bg: "#f4f4f5" }}
-                      aria-label={`智能体运行在${workspaceComposer.projectDeviceLabel}，管理设备访问`}
-                      isLoading={workspaceComposer.requestingDeviceAccess} loadingText="等待授权"
-                      leftIcon={workspaceComposer.projectDeviceKind === "remote-vm" ? <Cloud size={18} /> : <Laptop size={18} />}
-                      rightIcon={<ChevronRight size={13} color="#9ca3af" />}>
-                      <Text as="span" isTruncated>{workspaceComposer.projectDeviceLabel}{workspaceComposer.deviceAccessKind ? " +1" : ""}</Text>
-                    </MenuButton>
-                    <Portal>
-                      <MenuList w="min(320px, calc(100vw - 24px))" minW={0} maxH="65dvh" overflowY="auto"
-                        p={2} borderRadius="14px" border="1px solid #dfe5ef" boxShadow="0 10px 36px rgba(33,48,78,.13)">
-                        <Box px={3} py={2}>
-                          <Text fontWeight="600" fontSize="sm" noOfLines={1}>智能体运行在{workspaceComposer.projectDeviceLabel}</Text>
-                          <Text mt={1} fontSize="xs" color="ink.muted">
-                            {workspaceComposer.deviceAccessKind ? `已允许额外访问${workspaceComposer.deviceAccessLabel}` : "文件和命令在项目所在的电脑上执行"}
-                          </Text>
-                        </Box>
-                        <MenuDivider my={1} />
-                        <MenuOptionGroup type="radio" title="额外设备访问"
-                          value={workspaceComposer.selectedDeviceId || workspaceComposer.deviceAccessKind || "project"}
-                          onChange={value => {
-                            if (value === "project") workspaceComposer.onClearDeviceAccess?.();
-                            else if (value === "remote-vm") workspaceComposer.onSelectCloudHost?.();
-                            else {
-                              const device = workspaceComposer.devices?.find(item => item.deviceId === value);
-                              if (device) workspaceComposer.onSelectDeviceHost?.(device);
-                            }
-                          }}>
-                          <MenuItemOption value="project">
-                            <HStack minW={0}>
-                              {workspaceComposer.projectDeviceKind === "connector" ? <Laptop size={16} /> : <Cloud size={16} />}
-                              <Text noOfLines={1}>{workspaceComposer.projectDeviceLabel}</Text>
-                              <Text fontSize="xs" color="ink.muted" flexShrink={0}>{workspaceComposer.projectDeviceKind === "remote-vm" ? getCloudHostStatusMeta(workspaceComposer.cloudHostStatus).label : "项目设备"}</Text>
-                            </HStack>
-                          </MenuItemOption>
-                          {(workspaceComposer.projectDeviceKind !== "remote-vm" || workspaceComposer.deviceAccessKind === "remote-vm") && (
-                          <MenuItemOption value="remote-vm">
-                            <HStack><Cloud size={16} /><Text>云电脑</Text>
-                              <Text fontSize="xs" color="ink.muted">{getCloudHostStatusMeta(workspaceComposer.cloudHostStatus).label}</Text>
-                            </HStack>
-                          </MenuItemOption>
-                          )}
-                          {workspaceComposer.devices?.map(device => (
-                            <MenuItemOption key={device.deviceId} value={device.deviceId} isDisabled={!device.online}>
-                              <HStack minW={0}><Laptop size={16} /><Text noOfLines={1}>{device.name}</Text>
-                                <Text fontSize="xs" color="ink.muted" flexShrink={0}>{device.online ? "在线" : "离线"}</Text>
-                              </HStack>
-                            </MenuItemOption>
-                          ))}
-                        </MenuOptionGroup>
-                        <MenuDivider my={2} />
-                        <MenuItem px={3} borderRadius="8px" fontSize="sm" icon={<Settings2 size={15} />}
-                          onClick={workspaceComposer.onOpenDeviceManagement}>我的设备</MenuItem>
-                      </MenuList>
-                    </Portal>
-                  </Menu>
-                )}
-
-                <Box flex={1} />
-              </>
-            ) : (
-              <>
-                <ModelCascader
-                  showLabel={false}
-                  disabled={Boolean(modelLoading || isSending || isSubmitting)}
-                  loading={modelLoading}
-                  model={model}
-                  modelOptions={modelOptions}
-                  modelGroups={modelGroups}
-                  onChangeModel={onChangeModel}
-                />
-                {showThinkingToggle ? (
-                  <MyTooltip
-                    fontSize="12px"
-                    label={
-                      thinkingEnabled
-                        ? thinkingTooltipEnabled || "思考模式：开启"
-                        : thinkingTooltipDisabled || "思考模式：关闭"
-                    }
-                    openDelay={150}
-                  >
-                    <IconButton
-                      _hover={{
-                        bg: "rgba(0, 0, 0, 0.04)",
-                      }}
-                      aria-label={thinkingEnabled ? "关闭思考模式" : "开启思考模式"}
-                      bg="transparent"
-                      border="1px solid transparent"
-                      borderRadius="8px"
-                      h="30px"
-                      icon={
-                        <Flex
-                          align="center"
-                          bg={thinkingEnabled ? "#16A34A" : "transparent"}
-                          border="1px solid"
-                          borderColor={thinkingEnabled ? "#16A34A" : "#CBD5E1"}
-                          borderRadius="999px"
-                          h="20px"
-                          justify="center"
-                          w="20px"
-                        >
-                          <Box
-                            as="svg"
-                            fill="none"
-                            h="13px"
-                            viewBox="0 0 24 24"
-                            w="13px"
-                          >
-                            <path
-                              d="M12 3.5a6.5 6.5 0 0 0-3.5 12v2.25a.75.75 0 0 0 .75.75h5.5a.75.75 0 0 0 .75-.75V15.5A6.5 6.5 0 0 0 12 3.5Z"
-                              stroke={thinkingEnabled ? "#FFFFFF" : "#64748B"}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth="2"
-                            />
-                            <path
-                              d="M9.5 21h5"
-                              stroke={thinkingEnabled ? "#FFFFFF" : "#64748B"}
-                              strokeLinecap="round"
-                              strokeWidth="2"
-                            />
-                          </Box>
-                        </Flex>
-                      }
-                      isDisabled={Boolean(modelLoading || isSending || isSubmitting)}
-                      minW="30px"
-                      onClick={() => onChangeThinkingEnabled?.(!thinkingEnabled)}
-                      variant="ghost"
-                    />
-                  </MyTooltip>
-                ) : null}
-              </>
+            <Box w="1px" h="16px" bg="rgba(0,0,0,0.1)" mx={1} flexShrink={0} />
+            {workspaceComposer?.onOpenDeviceManagement && (
+              <Menu onOpen={workspaceComposer.onOpenHostMenu} placement="top-start" gutter={8} isLazy>
+                <MenuButton as={Button} size="xs" h="30px" px={2.5} maxW="150px" variant="ghost"
+                  borderRadius="full" fontSize="14px" fontWeight="500" color="#374151"
+                  _hover={{ bg: "#f4f4f5" }}
+                  aria-label={`智能体运行在${workspaceComposer.projectDeviceLabel}，管理设备访问`}
+                  isLoading={workspaceComposer.requestingDeviceAccess} loadingText="等待授权"
+                  leftIcon={workspaceComposer.projectDeviceKind === "remote-vm" ? <Cloud size={18} /> : <Laptop size={18} />}
+                  rightIcon={<ChevronRight size={13} color="#9ca3af" />}>
+                  <Text as="span" isTruncated>{workspaceComposer.projectDeviceLabel}{workspaceComposer.deviceAccessKind ? " +1" : ""}</Text>
+                </MenuButton>
+                <Portal>
+                  <MenuList w="min(320px, calc(100vw - 24px))" minW={0} maxH="65dvh" overflowY="auto"
+                    p={2} borderRadius="14px" border="1px solid #dfe5ef" boxShadow="0 10px 36px rgba(33,48,78,.13)">
+                    <Box px={3} py={2}>
+                      <Text fontWeight="600" fontSize="sm" noOfLines={1}>智能体运行在{workspaceComposer.projectDeviceLabel}</Text>
+                      <Text mt={1} fontSize="xs" color="ink.muted">
+                        {workspaceComposer.deviceAccessKind ? `已允许额外访问${workspaceComposer.deviceAccessLabel}` : "文件和命令在项目所在的电脑上执行"}
+                      </Text>
+                    </Box>
+                    <MenuDivider my={1} />
+                    <MenuOptionGroup type="radio" title="额外设备访问"
+                      value={workspaceComposer.selectedDeviceId || workspaceComposer.deviceAccessKind || "project"}
+                      onChange={value => {
+                        if (value === "project") workspaceComposer.onClearDeviceAccess?.();
+                        else if (value === "remote-vm") workspaceComposer.onSelectCloudHost?.();
+                        else {
+                          const device = workspaceComposer.devices?.find(item => item.deviceId === value);
+                          if (device) workspaceComposer.onSelectDeviceHost?.(device);
+                        }
+                      }}>
+                      <MenuItemOption value="project">
+                        <HStack minW={0}>
+                          {workspaceComposer.projectDeviceKind === "connector" ? <Laptop size={16} /> : <Cloud size={16} />}
+                          <Text noOfLines={1}>{workspaceComposer.projectDeviceLabel}</Text>
+                          <Text fontSize="xs" color="ink.muted" flexShrink={0}>{workspaceComposer.projectDeviceKind === "remote-vm" ? getCloudHostStatusMeta(workspaceComposer.cloudHostStatus).label : "项目设备"}</Text>
+                        </HStack>
+                      </MenuItemOption>
+                      {(workspaceComposer.projectDeviceKind !== "remote-vm" || workspaceComposer.deviceAccessKind === "remote-vm") && (
+                      <MenuItemOption value="remote-vm">
+                        <HStack><Cloud size={16} /><Text>云电脑</Text>
+                          <Text fontSize="xs" color="ink.muted">{getCloudHostStatusMeta(workspaceComposer.cloudHostStatus).label}</Text>
+                        </HStack>
+                      </MenuItemOption>
+                      )}
+                      {workspaceComposer.devices?.map(device => (
+                        <MenuItemOption key={device.deviceId} value={device.deviceId} isDisabled={!device.online}>
+                          <HStack minW={0}><Laptop size={16} /><Text noOfLines={1}>{device.name}</Text>
+                            <Text fontSize="xs" color="ink.muted" flexShrink={0}>{device.online ? "在线" : "离线"}</Text>
+                          </HStack>
+                        </MenuItemOption>
+                      ))}
+                    </MenuOptionGroup>
+                    <MenuDivider my={2} />
+                    <MenuItem px={3} borderRadius="8px" fontSize="sm" icon={<Settings2 size={15} />}
+                      onClick={workspaceComposer.onOpenDeviceManagement}>我的设备</MenuItem>
+                  </MenuList>
+                </Portal>
+              </Menu>
             )}
+
+            <Box flex={1} />
             {hasUploadingFiles ? (
               <Text color="myGray.500" fontSize="xs">
                 {t("chat:uploading_files", { defaultValue: "文件上传中..." })}
@@ -1348,20 +1243,18 @@ const ChatInput = ({
           </Flex>
 
           <Flex align="center" gap={1.5}>
-            {workspaceLayout && (
-              <ModelCascader
-                showLabel
-                rightSuffix={getReasoningEffortLabel(reasoningEffort, true)}
-                reasoningEffort={reasoningEffort}
-                onChangeReasoningEffort={onChangeReasoningEffort}
-                disabled={Boolean(modelLoading || isSending || isSubmitting)}
-                loading={modelLoading}
-                model={model}
-                modelOptions={modelOptions}
-                modelGroups={modelGroups}
-                onChangeModel={onChangeModel}
-              />
-            )}
+            <ModelCascader
+              showLabel
+              rightSuffix={getReasoningEffortLabel(reasoningEffort, true)}
+              reasoningEffort={reasoningEffort}
+              onChangeReasoningEffort={onChangeReasoningEffort}
+              disabled={Boolean(modelLoading || isSending || isSubmitting)}
+              loading={modelLoading}
+              model={model}
+              modelOptions={modelOptions}
+              modelGroups={modelGroups}
+              onChangeModel={onChangeModel}
+            />
             <IconButton
               _hover={{
                 bg: isSending

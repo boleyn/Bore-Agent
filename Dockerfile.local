@@ -10,6 +10,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/build/target,sharing=locked \
+    touch crates/bore-agent/src/lib.rs crates/bore-host/src/main.rs crates/bore-manager/src/main.rs && \
     cargo build --locked --release -p bore-manager -p bore-host && \
     cp target/release/bore-manager target/release/bore-host /usr/local/bin/
 
@@ -19,11 +20,13 @@ RUN --mount=type=bind,source=projects/agent-sandbox/install-hermes.sh,target=/tm
     UV_CACHE_DIR=/root/.cache/uv sh /tmp/install-hermes.sh
 
 FROM hermes AS sandbox
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=base /usr/local/ /usr/local/
 COPY --from=base /opt/ /opt/
 WORKDIR /opt/bore
-RUN groupadd -g 1000 node && useradd -m -u 1000 -g node -s /bin/bash node && \
-    mkdir -p /workspace && chown 1000:1000 /workspace
+RUN --mount=type=bind,source=projects/agent-sandbox/setup-user.sh,target=/tmp/setup-user.sh \
+    sh /tmp/setup-user.sh
 COPY projects/hermes-runtime ./hermes-runtime
 COPY --from=rust-builder /usr/local/bin/bore-manager /usr/local/bin/bore-host /usr/local/bin/
 CMD ["bore-manager"]

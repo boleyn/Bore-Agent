@@ -38,16 +38,88 @@ impl Workspace {
     pub fn new(root: PathBuf, home: Option<PathBuf>, allow_exec: bool) -> Result<Self> {
         let root = root.canonicalize()?;
         ensure!(root.is_dir(), "invalid_root");
+        let home = home.map(|dir| dir.canonicalize()).transpose()?;
+        if let Some(dir) = &home {
+            ensure!(root.starts_with(dir), "path_outside_root");
+        }
         Ok(Self {
             root,
             home,
             allow_exec,
         })
     }
+
+    // Cloud tools use real absolute paths, relative paths, and the original
+    // /file spelling. Reject other projects instead of creating a shadow copy
+    // such as <project>/home/user/projects/another/file.
+    pub(crate) fn tool_relative<'a>(&self, input: &'a str) -> Result<&'a Path> {
+        let path = Path::new(input);
+        if let Some(home) = &self.home
+            && path.is_absolute()
+        {
+            if let Ok(in_home) = path
+                .strip_prefix(home)
+                .or_else(|_| path.strip_prefix("/home/user"))
+            {
+                let project = self.root.strip_prefix(home)?;
+                return in_home.strip_prefix(project).context("path_outside_root");
+            }
+            // An absolute system path must never silently become a project
+            // write. Project folders with these names remain accessible via
+            // relative paths, the full project path, or virtual filesystem RPC.
+            const SYSTEM_ROOTS: &[&str] = &[
+                "bin",
+                "boot",
+                "dev",
+                "etc",
+                "home",
+                "lib",
+                "lib32",
+                "lib64",
+                "libx32",
+                "media",
+                "mnt",
+                "opt",
+                "proc",
+                "root",
+                "run",
+                "sbin",
+                "srv",
+                "sys",
+                "tmp",
+                "usr",
+                "var",
+                "workspace",
+            ];
+            let first = path
+                .components()
+                .nth(1)
+                .and_then(|c| c.as_os_str().to_str());
+            ensure!(
+                !first.is_some_and(|name| SYSTEM_ROOTS.contains(&name)),
+                "path_outside_root"
+            );
+        }
+        Ok(Path::new(input.trim_start_matches('/')))
+    }
+
     pub fn resolve(&self, path: &str) -> Result<PathBuf> {
-        let mut full = self.root.clone();
         let clean = path.replace('\\', "/");
-        for segment in Path::new(clean.trim_start_matches('/')).components() {
+        self.checked_path(self.tool_relative(&clean)?)
+    }
+
+    // Snapshot paths and filesystem RPC always use the project namespace.
+    fn resolve_virtual(&self, path: &str) -> Result<PathBuf> {
+        let clean = path.replace('\\', "/");
+        self.checked_path(Path::new(clean.trim_start_matches('/')))
+    }
+
+    fn checked_path(&self, relative: &Path) -> Result<PathBuf> {
+        let mut full = self.root.clone();
+        if self.home.is_some() {
+            ensure!(full.canonicalize()? == full, "path_outside_root");
+        }
+        for segment in relative.components() {
             let Component::Normal(name) = segment else {
                 if segment == Component::CurDir {
                     continue;
@@ -67,7 +139,9 @@ impl Workspace {
         Ok(full)
     }
     pub fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        let full = self.resolve(path)?;
+        self.write_file(&self.resolve(path)?, bytes)
+    }
+    fn write_file(&self, full: &Path, bytes: &[u8]) -> Result<()> {
         ensure!(
             full != self.root && bytes.len() <= MAX_FILE as usize,
             "bad_file"
@@ -76,10 +150,19 @@ impl Workspace {
         fs::write(full, bytes)?;
         Ok(())
     }
+    // Keep model-facing cloud paths round-trippable through the file tools
+    // and Bash. Manifests, RPC, and changedPaths keep virtual /file paths.
+    pub(crate) fn display_path(&self, virtual_path: &str) -> String {
+        if self.home.is_some() {
+            format!("{}{virtual_path}", self.root.display())
+        } else {
+            virtual_path.to_owned()
+        }
+    }
     pub fn archive(&self, bytes: &[u8], ext: &str) -> Result<String> {
         let path = format!("/.aistudio/context/exec-{}.{}.txt", Uuid::new_v4(), ext);
         self.write(&path, bytes)?;
-        Ok(path)
+        Ok(self.display_path(&path))
     }
     pub fn read(&self, path: &Path) -> Result<Vec<u8>> {
         let meta = path.metadata()?;
@@ -95,14 +178,14 @@ impl Workspace {
         let mut total = 0;
         for file in files {
             let name = string(file, "path")?;
-            let path = self.resolve(name)?;
+            let path = self.resolve_virtual(name)?;
             if !overwrite && path.exists() {
                 continue;
             }
             let bytes = B64.decode(string(file, "contentBase64")?)?;
             total += bytes.len();
             ensure!(total <= MAX_TOTAL, "snapshot_size_limit");
-            self.write(name, &bytes)?;
+            self.write_file(&path, &bytes)?;
             #[cfg(unix)]
             if let Some(mode) = file["mode"].as_u64() {
                 use std::os::unix::fs::PermissionsExt;
@@ -197,7 +280,7 @@ impl Workspace {
     }
     pub fn fs_rpc(&self, v: &Value) -> Result<Value> {
         let name = v["path"].as_str().unwrap_or("/");
-        let path = self.resolve(name)?;
+        let path = self.resolve_virtual(name)?;
         Ok(match string(v, "op")? {
             "manifest" => self.snapshot(true)?,
             "dump" => {
@@ -215,14 +298,14 @@ impl Workspace {
                     }
                 }
                 if self.home.is_some() {
-                    json!({"runtime":"hermes"})
+                    json!({"runtime":"hermes","projectRoot":self.root})
                 } else {
                     json!({})
                 }
             }
             "read" => json!({"contentBase64":B64.encode(self.read(&path)?)}),
             "write" => {
-                self.write(name, &B64.decode(string(v, "contentBase64")?)?)?;
+                self.write_file(&path, &B64.decode(string(v, "contentBase64")?)?)?;
                 json!({})
             }
             "stat" => match path.metadata() {
@@ -248,6 +331,19 @@ impl Workspace {
             }
             _ => bail!("unknown_op"),
         })
+    }
+    pub(crate) fn set_shell_home(proc: &mut Command, home: &Path) -> Result<()> {
+        proc.env("HOME", home).env("SANDBOX_WORKSPACE_ROOT", home);
+        for (k, n) in [
+            ("TMPDIR", ".tmp"),
+            ("XDG_CACHE_HOME", ".cache"),
+            ("XDG_STATE_HOME", ".state"),
+            ("XDG_CONFIG_HOME", ".config"),
+        ] {
+            fs::create_dir_all(home.join(n))?;
+            proc.env(k, home.join(n));
+        }
+        Ok(())
     }
     pub async fn exec(&self, v: &Value) -> Result<Value> {
         ensure!(self.allow_exec, "exec_disabled");
@@ -275,8 +371,6 @@ impl Workspace {
             proc.env_remove(k);
         }
         if let Some(home) = &self.home {
-            let real = home.to_string_lossy();
-            command = command.replace("/home/user", &real);
             static PATHS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
                 regex::Regex::new(r#"(^|[\s'"=:(,\[])/([.]files|skills|[.]aistudio)\b"#).unwrap()
             });
@@ -290,16 +384,7 @@ impl Workspace {
                     format!("{}{}/{}", &caps[1], base.display(), &caps[2])
                 })
                 .to_string();
-            proc.env("HOME", home).env("SANDBOX_WORKSPACE_ROOT", home);
-            for (k, n) in [
-                ("TMPDIR", ".tmp"),
-                ("XDG_CACHE_HOME", ".cache"),
-                ("XDG_STATE_HOME", ".state"),
-                ("XDG_CONFIG_HOME", ".config"),
-            ] {
-                fs::create_dir_all(home.join(n))?;
-                proc.env(k, home.join(n));
-            }
+            Self::set_shell_home(&mut proc, home)?;
         }
         #[cfg(unix)]
         proc.process_group(0).args(["-c", &command]);
@@ -323,9 +408,6 @@ impl Workspace {
         let (out, err, status) = res?;
         let preview = |data: Vec<u8>, ext: &str| -> Result<String> {
             let mut text = String::from_utf8_lossy(&data[..data.len().min(6000)]).to_string();
-            if let Some(home) = &self.home {
-                text = text.replace(home.to_string_lossy().as_ref(), "/home/user");
-            }
             if data.len() > 6000 {
                 let p = self.archive(&data, ext)?;
                 text += &format!("\n[Full output: {p}; {} bytes]", data.len())

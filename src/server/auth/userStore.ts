@@ -2,7 +2,7 @@ import { ObjectId } from "mongodb";
 import { getMongoDb } from "../db/mongo";
 import type { UserModelConfig } from "./userModelConfig";
 
-export type UserDoc = {
+type UserDoc = {
   _id: ObjectId;
   username: string;
   passwordHash: string;

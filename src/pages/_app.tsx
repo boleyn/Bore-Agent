@@ -7,6 +7,7 @@ import { AuthProvider } from "../contexts/AuthContext";
 
 // Import polyfill - it runs immediately on import
 import "@shared/polyfills/crypto";
+import "@xterm/xterm/css/xterm.css";
 import "../styles/globals.css";
 import "../styles/chat.css";
 import AuthGuard from "../components/auth/AuthGuard";

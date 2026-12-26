@@ -41,7 +41,8 @@ const Login = () => {
   );
 
   useEffect(() => {
-    if (!router.isReady) return;
+    // The isolated workspace preview must never redirect into another workspace.
+    if (!router.isReady || window.self !== window.top) return;
     const token = getAuthToken();
     if (!token) return;
 
@@ -103,7 +104,8 @@ const Login = () => {
         <Image unoptimized src="/icon/logo.svg" alt="" width="38" height="38" />
         <strong>伯仁</strong><span>Bore Agent</span>
       </header>
-      <section className={styles.panel} aria-labelledby="auth-title">
+      <section className={styles.panel} aria-labelledby="auth-title"
+        ref={panel => { if (panel && window.self !== window.top) panel.inert = true; }}>
         <h1 id="auth-title">{titles[pageType]}</h1>
         {DynamicComponent}
       </section>

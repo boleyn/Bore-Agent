@@ -2,7 +2,7 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 
 export default [
   ...nextVitals,
-  { ignores: [".next-dev/**", "src/ai/compat/**", "src/web/**"] },
+  { ignores: [".next-dev/**"] },
   { rules: {
   "import/order": "off",
   "react/jsx-sort-props": "off",

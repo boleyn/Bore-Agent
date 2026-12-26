@@ -3,6 +3,9 @@ use axum::extract::Query;
 use futures_util::TryStreamExt;
 use mongodb::bson::{self, doc};
 use std::collections::HashMap;
+mod directories;
+pub use directories::prepare_directories;
+
 type Params = Query<HashMap<String, String>>;
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -77,25 +80,6 @@ async fn list(
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
-fn project_dir(name: &str, token: &str) -> String {
-    let label = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '.' | '_') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(64)
-        .collect::<String>();
-    let label = label.trim_matches(['.', '-']);
-    if label.is_empty() {
-        token.into()
-    } else {
-        format!("{label}-{token}")
-    }
-}
 async fn template(s: &AppState, name: &str) -> Result<(Value, Value), Error> {
     let root = s.root.join("data/project-templates").join(name);
     let manifest: Value =
@@ -154,7 +138,7 @@ async fn create(
         t => t.unwrap_or("react"),
     };
     let src = &body["workspace"];
-    let workspace = match src["kind"].as_str() {
+    let mut workspace = match src["kind"].as_str() {
         Some("connector") => {
             let device = param(src, "deviceId")?;
             if uuid::Uuid::parse_str(device).is_err()
@@ -169,10 +153,15 @@ async fn create(
             devices::grant_project(&s, &u, &token, name, device, src["workdir"].as_str()).await?
         }
         _ if body.get("workspace").is_none() || *src == json!({"kind":"remote-vm"}) => {
-            json!({"kind":"remote-vm","directoryName":project_dir(name,&token)})
+            json!({"kind":"remote-vm"})
         }
         _ => return Err(Error::bad("无效的工作区")),
     };
+    storage::upload(&token, &files).await?;
+    if workspace["kind"] == "remote-vm" {
+        workspace["directoryName"] =
+            json!(directories::allocate(&s.db, &owner, &token, name).await?);
+    }
     let stamp = now();
     let mut data = json!({"name":name,"token":token,"workspace":workspace,"template":template,"dependencies":deps,"createdAt":stamp,"updatedAt":stamp});
     if let Some(desc) = body["description"].as_str() {
@@ -182,7 +171,6 @@ async fn create(
     d.insert("userId", owner);
     d.insert("filesPath", format!("projects/{token}/files"));
     d.insert("fileCount", files.as_object().unwrap().len() as i64);
-    storage::upload(&token, &files).await?;
     projects(&s).insert_one(d).await?;
     data["files"] = files;
     Ok((StatusCode::CREATED, Json(data)))

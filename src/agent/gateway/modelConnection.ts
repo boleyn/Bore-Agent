@@ -1,5 +1,4 @@
 import type { UserModelConfig } from "@server/auth/userModelConfig";
-import { getContextWindowForModel } from "../app/context";
 import {
   getChatModelCatalog,
   getChatModelProfile,
@@ -52,15 +51,6 @@ export async function resolveModelConnection(
     reasoning: profile.reasoning === true,
     vision: profile.vision === true,
   };
-}
-
-export function getConfiguredContextWindow(model: string): number {
-  const configured = getChatModelProfile(model)?.maxContext;
-  return typeof configured === "number" &&
-    Number.isFinite(configured) &&
-    configured > 0
-    ? Math.floor(configured)
-    : getContextWindowForModel(model);
 }
 
 /** User profiles must never inherit server credentials or silently switch channels. */

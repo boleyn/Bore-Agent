@@ -28,7 +28,7 @@ export type InteractionTransport = (request: {
   signal?: AbortSignal;
 }) => Promise<InteractionDecision | null>;
 
-export type AgentLoopInput = {
+type AgentLoopInput = {
   hermes?: {
     chatId: string;
     memoryEnabled: boolean;
@@ -62,7 +62,7 @@ export type AgentLoopInput = {
   parentToolUseId?: string;
 };
 
-export type AgentLoopResult = {
+type AgentLoopResult = {
   messages: ChatCompletionMessageParam[];
   assistantText: string;
   assistantBlocks: SdkContentBlock[];

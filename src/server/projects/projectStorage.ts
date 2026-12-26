@@ -1,5 +1,3 @@
-// @ts-nocheck
-// @ts-nocheck
 import { randomBytes } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
@@ -7,7 +5,6 @@ import { toReadableProjectDir } from "@/agent/sandbox/paths";
 import type { ProjectWorkspace } from "@/types/projectWorkspace";
 import { ObjectId } from "mongodb";
 import type { SandpackCompileInfo } from "@shared/sandpack/compileInfo";
-import { deleteProjectArtifactShares } from "../shares/artifactShareStorage";
 import { getMongoDb } from "../db/mongo";
 import {
   createGetObjectPresignedUrl,
@@ -18,20 +15,8 @@ import {
   uploadObjectToStorage,
 } from "../storage/s3";
 
-export type ProjectFile = {
+type ProjectFile = {
   code: string;
-};
-
-export type ProjectMeta = {
-  token: string;
-  name: string;
-  description?: string;
-  template: string;
-  userId: string;
-  dependencies?: Record<string, string>;
-  sandpackCompileInfo?: SandpackCompileInfo;
-  createdAt: string;
-  updatedAt: string;
 };
 
 export type ProjectData = {
@@ -48,17 +33,7 @@ export type ProjectData = {
   updatedAt: string;
 };
 
-export type ProjectListItem = {
-  workspace?: ProjectWorkspace;
-  token: string;
-  name: string;
-  description?: string;
-  fileCount?: number;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type ProjectOverviewItem = {
+type ProjectOverviewItem = {
   token: string;
   name: string;
   description?: string;
@@ -67,7 +42,7 @@ export type ProjectOverviewItem = {
 };
 
 type ProjectDoc = {
-  workspace?: ProjectWorkspace;
+  workspace?: ProjectWorkspace | null;
   _id: ObjectId;
   token: string;
   name: string;
@@ -86,7 +61,6 @@ type ProjectDoc = {
 const COLLECTION = "projects";
 const PROJECT_STORAGE_PREFIX = "projects";
 const PROJECT_STORAGE_FILES_SEGMENT = "files";
-const CHAT_UPLOAD_ROOT = "chat_uploads";
 const LEGACY_PROJECT_FILES_ROOT = path.join(process.cwd(), "data", "projects");
 
 async function getCollection() {
@@ -103,16 +77,8 @@ function getLegacyProjectDir(token: string): string {
   return path.join(LEGACY_PROJECT_FILES_ROOT, token);
 }
 
-function toSafeSegment(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "unknown";
-}
-
 function getProjectStoragePrefix(token: string): string {
   return path.posix.join(PROJECT_STORAGE_PREFIX, token, PROJECT_STORAGE_FILES_SEGMENT);
-}
-
-function getTokenChatUploadPrefix(token: string): string {
-  return `${CHAT_UPLOAD_ROOT}/${toSafeSegment(token)}`;
 }
 
 function getFilesMetaPath(token: string): string {
@@ -255,14 +221,6 @@ async function deleteProjectStorageFilesByKeys(keys: string[]): Promise<void> {
     keys,
     bucketType: "private",
   });
-}
-
-async function deleteChatUploadStorageByToken(token: string): Promise<void> {
-  const keys = await listStorageObjectKeysByPrefix({
-    prefix: getTokenChatUploadPrefix(token),
-    bucketType: "private",
-  });
-  await deleteProjectStorageFilesByKeys(keys);
 }
 
 async function replaceProjectFilesInStorage(
@@ -409,7 +367,7 @@ async function docToProject(doc: ProjectDoc, coll: Awaited<ReturnType<typeof get
     token: doc.token,
     name: doc.name,
     description: doc.description,
-    workspace: doc.workspace,
+    workspace: doc.workspace ?? undefined,
     template: doc.template,
     userId: doc.userId,
     files,
@@ -437,19 +395,11 @@ export async function getProject(token: string): Promise<ProjectData | null> {
 }
 
 /**
- * 检查对象存储中是否已存在项目文件
- */
-export async function hasProjectFilesDir(token: string): Promise<boolean> {
-  const keys = await listProjectStorageKeys(token);
-  return keys.length > 0;
-}
-
-/**
  * 更新项目元数据（部分更新）
  */
 export async function updateProjectMeta(
   token: string,
-  updates: Partial<Pick<ProjectMeta, "name" | "description" | "template" | "dependencies" | "sandpackCompileInfo">>
+  updates: Partial<Pick<ProjectData, "name" | "description" | "template" | "dependencies" | "sandpackCompileInfo">>
 ): Promise<void> {
   const coll = await getCollection();
   const existing = await coll.findOne({ token }, { projection: { name: 1, workspace: 1 } });
@@ -666,51 +616,6 @@ export async function saveProject(project: ProjectData): Promise<void> {
 }
 
 /**
- * 获取指定用户的项目列表（从 MongoDB 按 userId 查询）
- */
-export async function listProjects(userId: string): Promise<ProjectListItem[]> {
-  if (!userId || typeof userId !== "string") return [];
-
-  const coll = await getCollection();
-  const docs = await coll
-    .find({ userId })
-    .sort({ updatedAt: -1 })
-    .project({ token: 1, name: 1, description: 1, workspace: 1, fileCount: 1, createdAt: 1, updatedAt: 1 })
-    .toArray();
-
-  const resolved = await Promise.all(
-    docs.map(async (d) => {
-      const hasCount = typeof d.fileCount === "number" && Number.isFinite(d.fileCount);
-      if (hasCount) {
-        return {
-          token: d.token,
-          name: d.name,
-          description: d.description,
-          workspace: d.workspace,
-          fileCount: Math.max(0, Math.trunc(d.fileCount as number)),
-          createdAt: d.createdAt,
-          updatedAt: d.updatedAt,
-        };
-      }
-
-      const fileCount = await countProjectStorageFiles(d.token);
-      void coll.updateOne({ token: d.token }, { $set: { fileCount } }).catch(() => undefined);
-      return {
-        token: d.token,
-        name: d.name,
-        description: d.description,
-        workspace: d.workspace,
-        fileCount,
-        createdAt: d.createdAt,
-        updatedAt: d.updatedAt,
-      };
-    })
-  );
-
-  return resolved;
-}
-
-/**
  * 获取指定用户的项目概览数据（含 createdAt，用于首页统计）
  */
 export async function listProjectOverviewItems(userId: string): Promise<ProjectOverviewItem[]> {
@@ -752,23 +657,4 @@ export async function getProjectAccessState(
     return "forbidden";
   }
   return "ok";
-}
-
-/**
- * 删除项目（删除 Mongo 元数据 + 对象存储文件）
- */
-export async function deleteProject(token: string): Promise<boolean> {
-  const coll = await getCollection();
-  const result = await coll.deleteOne({ token });
-  const keys = await listProjectStorageKeys(token);
-  await deleteProjectStorageFilesByKeys(keys);
-  const artifactKeys = await listStorageObjectKeysByPrefix({
-    prefix: getArtifactVersionPrefix(token),
-    bucketType: "private",
-  });
-  if (artifactKeys.length) await deleteProjectStorageFilesByKeys(artifactKeys);
-  await deleteProjectArtifactShares(token);
-  await deleteChatUploadStorageByToken(token);
-  await cleanupLegacyDir(token);
-  return result.deletedCount > 0;
 }

@@ -37,21 +37,16 @@ const mergeSkillOptions = (
 export const useChatSkills = ({
   token,
   defaultSelectedSkill,
-  hideSkillsManager,
-  openSkillsSignal,
   skillsProjectToken,
   managedSkillsRevision,
   fileOptions,
 }: {
   token: string;
   defaultSelectedSkill?: string;
-  hideSkillsManager?: boolean;
-  openSkillsSignal?: number;
   skillsProjectToken?: string;
   managedSkillsRevision?: number;
   fileOptions?: string[];
 }) => {
-  const [isSkillsOpen, setIsSkillsOpen] = useState(false);
   const [selectedSkills, setSelectedSkills] = useState<string[]>(
     defaultSelectedSkill ? [defaultSelectedSkill] : []
   );
@@ -65,12 +60,6 @@ export const useChatSkills = ({
         .join("|"),
     [fileOptions]
   );
-
-  const [lastOpen, setLastOpen] = useState<number>();
-  if (!hideSkillsManager && openSkillsSignal && openSkillsSignal !== lastOpen) {
-    setLastOpen(openSkillsSignal);
-    setIsSkillsOpen(true);
-  }
 
   const skillOptions = useMemo(() => mergeSkillOptions(
     [...inferSkillOptionsFromFiles(fileOptions), ...selectedSkills.map(name => ({ name }))],
@@ -135,8 +124,6 @@ export const useChatSkills = ({
   ]);
 
   return {
-    isSkillsOpen,
-    setIsSkillsOpen,
     selectedSkills,
     setSelectedSkills,
     skillOptions,

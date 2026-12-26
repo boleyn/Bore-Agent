@@ -93,7 +93,7 @@ export function nextOccurrence(spec: ScheduleSpec, now: number): number | null {
   return withinEndDate(candidate.toMillis() > now ? candidate : first.plus({ days: days + step }));
 }
 
-export async function checkScope(scope: Scope, requireChat = true) {
+async function checkScope(scope: Scope, requireChat = true) {
   if ((await getProjectAccessState(scope.token, scope.owner)) !== "ok")
     throw new Error("项目不可访问");
   if (requireChat && !(await getConversation(scope.token, scope.chatId)))

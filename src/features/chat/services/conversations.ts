@@ -3,14 +3,11 @@ import { createChatId } from "@shared/chat/ids";
 import type { ChatHistoryItemType } from "../types/conversationApi";
 
 import {
-  clearConversationHistories,
   deleteConversationMessage,
-  deleteConversationHistory,
   getConversationHistories,
   getConversationInit,
   getConversationRecordsV2,
   putConversationHistory,
-  rewindConversationLatestTurn,
   truncateConversationFromMessage,
 } from "./conversationApi";
 
@@ -56,15 +53,6 @@ export async function createConversation(
     return getConversation(token, chatId);
   } catch {
     return null;
-  }
-}
-
-export async function deleteAllConversations(token: string): Promise<number> {
-  try {
-    const payload = await clearConversationHistories({ token });
-    return payload.deletedCount ?? 0;
-  } catch {
-    return 0;
   }
 }
 
@@ -165,15 +153,6 @@ export async function getConversation(
   }
 }
 
-export async function deleteConversation(token: string, id: string): Promise<boolean> {
-  try {
-    await deleteConversationHistory({ token, chatId: id });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function replaceConversationMessages(
   token: string,
   chatId: string,
@@ -220,20 +199,5 @@ export async function truncateConversationFromMessageId(
     return true;
   } catch {
     return false;
-  }
-}
-
-export async function rewindLatestConversationTurn(
-  token: string,
-  chatId: string
-): Promise<{ success: boolean; files?: Record<string, { code: string }> }> {
-  try {
-    const payload = await rewindConversationLatestTurn({ token, chatId });
-    return {
-      success: payload?.success !== false,
-      ...(payload?.files && typeof payload.files === "object" ? { files: payload.files } : {}),
-    };
-  } catch {
-    return { success: false };
   }
 }

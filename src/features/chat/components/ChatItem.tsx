@@ -1,3 +1,4 @@
+import { workspaceFileCandidates } from "../utils/workspacePaths";
 import AttachmentFilename from "./AttachmentFilename";
 import { Box, Button, Collapse, Flex, Grid, Icon, IconButton, Link, Modal, ModalBody, ModalCloseButton, ModalContent, ModalHeader, ModalOverlay, Spinner, Text, useToast } from "@chakra-ui/react";
 import LibraryItemIcon from "@/components/agent-workspace/LibraryItemIcon";
@@ -106,7 +107,8 @@ const ChatItem = ({
   hideInteractiveCards?: boolean;
   onOpenWorkspaceFile?: (filePath: string, version?: string) => boolean;
 }) => {
-  const {token,activeConversationId} = useChatPanelViewContext();
+  const { token, activeConversationId, workspaceComposer } = useChatPanelViewContext();
+  const projectWorkspace = workspaceComposer?.projectWorkspace;
   const [preview,setPreview] = React.useState<{name:string;url:string;alternateUrls?:string[];html:boolean;libraryItemId?:string}>();
   const [failedImages,setFailedImages] = React.useState<Set<string>>(() => new Set());
   const [previewText,setPreviewText] = React.useState<string>();
@@ -222,23 +224,8 @@ const ChatItem = ({
     : [], [artifactPaths]);
 
   const findReplyArtifact = React.useCallback((path: string) => {
-    let decodedPath = path;
-    try {
-      decodedPath = decodeURIComponent(path);
-    } catch {
-      // Tool paths can contain literal percent signs.
-    }
-    const candidates = [path, decodedPath];
-    for (const candidate of [path, decodedPath]) {
-      const normalized = `/${candidate.replace(/^\/+/, "")}`;
-      candidates.push(normalized, normalized.slice(1));
-      if (normalized.startsWith("/mnt/data/")) {
-        const relative = normalized.slice("/mnt/data/".length);
-        candidates.push("/" + relative, relative);
-      }
-    }
-    return candidates.find((candidate) => workspaceArtifacts.includes(candidate));
-  }, [workspaceArtifacts]);
+    return workspaceFileCandidates(path, projectWorkspace).find((candidate) => workspaceArtifacts.includes(candidate));
+  }, [projectWorkspace, workspaceArtifacts]);
 
   const openReplyArtifact = React.useCallback((path: string) => {
     if (!onOpenWorkspaceFile) return false;

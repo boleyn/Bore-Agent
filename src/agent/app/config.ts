@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 
-export type AgentRuntimeConfig = {
+type AgentRuntimeConfig = {
   provider: "openai" | string;
   toolCallModel: string;
   normalModel: string;

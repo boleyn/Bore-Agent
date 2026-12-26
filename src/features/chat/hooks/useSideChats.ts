@@ -6,6 +6,7 @@ import {
   streamSideChatCompletion,
 } from "../services/sideChats";
 import type { SideChatMessage, SideChatThread } from "../types/selectionChat";
+import { restoreSideChatSession, saveSideChatSession, writeSideDraft } from "../utils/sideChatSession";
 
 export interface UseSideChatsOptions {
   token: string;
@@ -21,13 +22,14 @@ export const useSideChats = ({
   modelChannel,
 }: UseSideChatsOptions) => {
   const scopeKey = `${token}:${conversationId || ""}`;
+  const restored = useMemo(() => restoreSideChatSession(token, conversationId ?? ""), [token, conversationId]);
   const [trackedScopeKey, setTrackedScopeKey] = useState(scopeKey);
-  const [threads, setThreads] = useState<SideChatThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
+  const [threads, setThreads] = useState(restored.threads);
+  const [activeThreadId, setActiveThreadId] = useState(restored.activeThreadId);
+  const [isOpen, setIsOpen] = useState(restored.isOpen);
   const [isStreaming, setIsStreaming] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [pendingQuote, setPendingQuote] = useState<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState(restored.pendingQuote);
   const [focusSignal, setFocusSignal] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const threadsRef = useRef<SideChatThread[]>(threads);
@@ -36,15 +38,21 @@ export const useSideChats = ({
     setTrackedScopeKey(scopeKey);
     setIsStreaming(false);
     setErrorMessage(null);
-    setIsOpen(false);
-    setActiveThreadId(null);
-    setPendingQuote(null);
-    setThreads([]);
+    setIsOpen(restored.isOpen);
+    setActiveThreadId(restored.activeThreadId);
+    setPendingQuote(restored.pendingQuote);
+    setThreads(restored.threads);
   }
 
   useEffect(() => {
     threadsRef.current = threads;
   }, [threads]);
+
+  useEffect(() => {
+    if (!isStreaming) {
+      saveSideChatSession(token, conversationId ?? "", { activeThreadId, pendingQuote, isOpen, threads });
+    }
+  }, [token, conversationId, activeThreadId, pendingQuote, isOpen, threads, isStreaming]);
 
   useEffect(() => {
     abortControllerRef.current?.abort();
@@ -58,14 +66,16 @@ export const useSideChats = ({
     void listSideChats({ token, conversationId, signal: controller.signal })
       .then((loaded) => {
         if (!controller.signal.aborted) {
-          setThreads(loaded);
+          // A new tab can already contain a draft when the initial request finishes.
+          setThreads(current => {
+            const saved = new Set(loaded.map(item => item.id));
+            const local = current.filter(item => item.messages.length || !saved.has(item.id));
+            const present = new Set(local.map(item => item.id));
+            return [...local, ...loaded.filter(item => !present.has(item.id))];
+          });
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setThreads([]);
-        }
-      });
+      .catch(() => { /* Keep any local drafts if history is unavailable. */ });
 
     return () => {
       controller.abort();
@@ -173,11 +183,13 @@ export const useSideChats = ({
   const openSideChatById = useCallback((threadId: string) => {
     setActiveThreadId(threadId);
     const target = threadsRef.current.find((item) => item.id === threadId);
-    setPendingQuote(target && target.messages.length === 0 && target.quoteText ? target.quoteText : null);
+    if (threadId !== activeThreadId) {
+      setPendingQuote(target && target.messages.length === 0 && target.quoteText ? target.quoteText : null);
+    }
     setIsOpen(true);
     setErrorMessage(null);
     setFocusSignal((prev) => prev + 1);
-  }, []);
+  }, [activeThreadId]);
 
   const closeSideChat = useCallback(() => {
     setIsOpen(false);
@@ -195,6 +207,7 @@ export const useSideChats = ({
 
   const deleteThread = useCallback(
     async (threadId: string) => {
+      writeSideDraft({ token, chatId: conversationId ?? "", id: threadId }, "");
       if (activeThreadId === threadId && isStreaming) {
         stopSideChat();
       }
@@ -341,29 +354,14 @@ export const useSideChats = ({
     [activeThreadId, conversationId, isStreaming, model, modelChannel, pendingQuote, token]
   );
 
-  // Only show inline badges on messages for side chats that actually have messages or are saved
-  const sideChatsByMessageId = useMemo(() => {
-    const map: Record<string, SideChatThread[]> = {};
-    for (const thread of threads) {
-      if (!thread.sourceMessageId || thread.messages.length === 0) continue;
-      if (!map[thread.sourceMessageId]) {
-        map[thread.sourceMessageId] = [];
-      }
-      map[thread.sourceMessageId].push(thread);
-    }
-    return map;
-  }, [threads]);
-
   return {
     threads,
     activeThread,
-    activeThreadId,
     isOpen,
     isStreaming,
     errorMessage,
     pendingQuote,
     focusSignal,
-    sideChatsByMessageId,
     openSideChatForSelection,
     startNewSideChat,
     openSideChatById,

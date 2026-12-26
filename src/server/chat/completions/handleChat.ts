@@ -5,9 +5,6 @@ import { z } from "zod";
 import { loadConversationGoal, saveConversationGoal, loadAgentContext, saveAgentContext } from "@server/conversations/agentContextStorage";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import type {
-  ChatCompletionMessageParam,
-} from "@aistudio/ai/compat/global/core/ai/type";
 import { getAgentRuntimeConfig } from "@/agent/app/config";
 import { userModelConnection } from "@/agent/gateway/modelConnection";
 import { toTokenBudget } from "@/agent/app/context";
@@ -39,6 +36,7 @@ import {
   sdkContentToText,
   type SdkContentBlock,
   type SdkMessage,
+  type SdkMessagePayload,
 } from "@shared/chat/sdkMessages";
 import { SdkStreamEventEnum, type SdkStreamEventName } from "@shared/network/sdkStreamEvents";
 import { sendSseEvent, startSse, startSseHeartbeat } from "@server/http/sse";
@@ -277,9 +275,9 @@ const toSdkMessages = (messages: unknown): SdkMessage[] => {
     .filter((item): item is SdkMessage => Boolean(item));
 };
 
-const toAgentMessages = (messages: SdkMessage[]): ChatCompletionMessageParam[] =>
+const toAgentMessages = (messages: SdkMessage[]): SdkMessagePayload[] =>
   messages
-    .map((message) => {
+    .map((message): SdkMessagePayload | null => {
       const role = message.message?.role || "user";
       if (role !== "user" && role !== "assistant" && role !== "system" && role !== "tool") {
         return null;
@@ -290,7 +288,7 @@ const toAgentMessages = (messages: SdkMessage[]): ChatCompletionMessageParam[] =
           role: "tool",
           tool_call_id: createDataId(),
           content: sdkContentToText(content),
-        } as ChatCompletionMessageParam;
+        };
       }
       const selectionQuotes =
         role === "user"
@@ -305,19 +303,19 @@ const toAgentMessages = (messages: SdkMessage[]): ChatCompletionMessageParam[] =
           return {
             role,
             content: content.trim() ? `${quotePrefix}\n\n${content}` : quotePrefix,
-          } as ChatCompletionMessageParam;
+          };
         }
         if (Array.isArray(content)) {
           return {
             role,
             content: [{ type: "text", text: quotePrefix }, ...content],
-          } as ChatCompletionMessageParam;
+          };
         }
         const extracted = sdkContentToText(content);
         return {
           role,
           content: extracted.trim() ? `${quotePrefix}\n\n${extracted}` : quotePrefix,
-        } as ChatCompletionMessageParam;
+        };
       }
       return {
         role,
@@ -327,9 +325,9 @@ const toAgentMessages = (messages: SdkMessage[]): ChatCompletionMessageParam[] =
             : Array.isArray(content)
             ? content
             : sdkContentToText(content),
-      } as ChatCompletionMessageParam;
+      };
     })
-    .filter((item): item is ChatCompletionMessageParam => Boolean(item));
+    .filter((item): item is SdkMessagePayload => Boolean(item));
 
 const toConversationMessage = (message: SdkMessage): ConversationMessage => {
   const role = message.message?.role || "assistant";
@@ -713,6 +711,7 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
       token,
       projectName: isProjectToken ? project?.name : skill?.name,
       projectDirectory: workspace?.kind === "remote-vm" ? workspace.directoryName : undefined,
+      legacyProjectDirectory: workspace?.kind === "remote-vm" ? workspace.legacyDirectoryName : undefined,
       userId: String(auth.user._id),
       chatId,
       selectedModel,

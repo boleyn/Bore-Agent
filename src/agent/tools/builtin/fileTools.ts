@@ -11,7 +11,7 @@ const IGNORED_DIRS = new Set(["node_modules", ".git", ".next", "dist", "build", 
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** 递归列出文件（虚拟路径），跳过常见大目录 */
-export const walkFiles = async (sandbox: Sandbox, root: string, limit = 5000): Promise<string[]> => {
+const walkFiles = async (sandbox: Sandbox, root: string, limit = 5000): Promise<string[]> => {
   const out: string[] = [];
   const queue = [normalizeVirtualPath(root)];
   while (queue.length && out.length < limit) {
@@ -39,12 +39,12 @@ export const ReadTool = defineTool<{ file_path: string; offset?: number; limit?:
   toolset: "file",
   readOnly: true,
   description:
-    "Read a file from the workspace. Paths are virtual absolute paths rooted at the workspace (e.g. /src/App.tsx). " +
+    "Read a file from the workspace. Use a project-relative path such as src/App.tsx or a full path within the cloud project. " +
     "Returns content with line numbers (cat -n format). Use offset/limit for large files, or char_offset/char_limit for long single-line logs (zero-based character offset).",
   parameters: {
     type: "object",
     properties: {
-      file_path: { type: "string", description: "Virtual absolute path of the file" },
+      file_path: { type: "string", description: "Path of the file in the current project" },
       char_offset: { type: "integer", minimum: 0 },
       char_limit: { type: "integer", minimum: 1, maximum: 12000 },
       offset: { type: "number", description: "1-based line number to start reading from" },
@@ -93,7 +93,7 @@ export const WriteTool = defineTool<{ file_path: string; content: string }>({
   parameters: {
     type: "object",
     properties: {
-      file_path: { type: "string", description: "Virtual absolute path of the file" },
+      file_path: { type: "string", description: "Path of the file in the current project" },
       content: { type: "string", description: "Full file content" },
     },
     required: ["file_path", "content"],
@@ -156,12 +156,12 @@ export const GlobTool = defineTool<{ pattern: string; path?: string }>({
   name: "Glob",
   toolset: "file",
   readOnly: true,
-  description: 'Find files by glob pattern (e.g. "**/*.tsx", "src/**/index.ts"). Returns matching virtual paths.',
+  description: 'Find files by glob pattern (e.g. "**/*.tsx", "src/**/index.ts"). Returns matching file paths.',
   parameters: {
     type: "object",
     properties: {
       pattern: { type: "string" },
-      path: { type: "string", description: "Directory to search in (default /)" },
+      path: { type: "string", description: "Directory to search in (defaults to the project directory)" },
     },
     required: ["pattern"],
   },
@@ -197,7 +197,7 @@ export const GrepTool = defineTool<{
     type: "object",
     properties: {
       pattern: { type: "string" },
-      path: { type: "string", description: "Directory or file to search (default /)" },
+      path: { type: "string", description: "Directory or file to search (defaults to the project directory)" },
       glob: { type: "string", description: 'Filter files by glob, e.g. "*.ts"' },
       output_mode: { type: "string", enum: ["content", "files_with_matches", "count"] },
       case_insensitive: { type: "boolean" },

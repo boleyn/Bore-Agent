@@ -62,35 +62,6 @@ export interface UpdateHistoryMessageActionBodyType {
   afterMessageId?: string;
 }
 
-export interface DelChatHistoryType {
-  token?: string;
-  appId?: string;
-  shareId?: string;
-  outLinkUid?: string;
-  teamId?: string;
-  teamToken?: string;
-  chatId: string;
-}
-
-export interface ClearChatHistoriesType {
-  token?: string;
-  appId?: string;
-  shareId?: string;
-  outLinkUid?: string;
-  teamId?: string;
-  teamToken?: string;
-}
-
-export interface ClearChatHistoriesResponseType {
-  deletedCount?: number;
-}
-
-export interface ChatBatchDeleteBodyType {
-  token?: string;
-  appId?: string;
-  chatIds: string[];
-}
-
 export interface InitChatQueryType {
   token: string;
   chatId: string;

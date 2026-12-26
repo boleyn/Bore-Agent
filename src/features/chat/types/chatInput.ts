@@ -84,6 +84,7 @@ export interface WorkspaceComposerDeviceOption {
 }
 
 export interface WorkspaceComposerConfig {
+  projectWorkspace?: import("@/types/projectWorkspace").ProjectWorkspace;
   libraryDraft?: { chatId:string; files:File[]; text?:string; imageMode?:boolean; skills?:string[] };
   onLibraryDraftConsumed?: () => void;
   projectDeviceLabel?: string;
@@ -111,10 +112,10 @@ export interface WorkspaceComposerConfig {
 }
 
 export interface ChatInputProps {
+  attachFilesRef?: React.Ref<(files: File[]) => void>;
   placeholder?: string;
   artifactRevision?: { text: string; onApplied: () => void };
   draftStorageKey?: string;
-  workspaceLayout?: boolean;
   workspaceComposer?: WorkspaceComposerConfig;
   isSending: boolean;
   conversationLoading?: boolean;
@@ -126,8 +127,6 @@ export interface ChatInputProps {
   reasoningEffort?: ReasoningEffortLevel;
   showThinkingToggle?: boolean;
   mode?: "default" | "plan" | "goal";
-  thinkingTooltipEnabled?: string;
-  thinkingTooltipDisabled?: string;
   selectedSkill?: string;
   selectedSkills?: string[];
   skillOptions?: Array<{
@@ -137,7 +136,6 @@ export interface ChatInputProps {
   fileOptions?: string[];
   prefillText?: string;
   prefillVersion?: number;
-  addFileRequest?: { path: string; version: number } | null;
   selectionQuotes?: SelectionQuote[];
   onRemoveSelectionQuote?: (id: string) => void;
   focusInputSignal?: number;

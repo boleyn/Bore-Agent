@@ -97,7 +97,6 @@ services:
 
 volumes:
   db:
-  workspaces:
   worker-control:
   data:
   objects:

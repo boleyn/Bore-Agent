@@ -17,7 +17,7 @@ import { resolveModelConnection } from "./modelConnection";
 import { loadPluginPolicy } from "../plugins/config";
 import { createWebInteractionTransport } from "./interactions";
 import path from "node:path";
-import type { ChatCompletionMessageParam } from "@aistudio/ai/compat/global/core/ai/type";
+import type { SdkMessagePayload } from "@shared/chat/sdkMessages";
 import { createSdkMessage, type SdkMessage } from "@shared/chat/sdkMessages";
 import type { SdkStreamEventName } from "@shared/network/sdkStreamEvents";
 import {
@@ -63,10 +63,11 @@ export type AgentSessionInput = {
   nonInteractive?: boolean;
   subagentRole?: string;
   checkpoint?: ContextCheckpoint;
-  currentMessages?: ChatCompletionMessageParam[];
+  currentMessages?: SdkMessagePayload[];
   token: string;
   projectName?: string;
   projectDirectory?: string;
+  legacyProjectDirectory?: string;
   userId?: string;
   reasoningEffort?: "low" | "medium" | "high" | "xhigh";
   chatId: string;
@@ -76,7 +77,7 @@ export type AgentSessionInput = {
   historyMessages?: unknown;
   projectFiles?: ProjectFiles;
   permissionMode?: unknown;
-  messages: ChatCompletionMessageParam[];
+  messages: SdkMessagePayload[];
   abortSignal?: AbortSignal;
   sandboxKind?: SandboxKind;
   connector?: { url?: string; token?: string; deviceId?: string; grantId?: string; workdir?: string; userId?: string };
@@ -177,6 +178,7 @@ export async function runAgentSession(
     workspaceKey: input.token || "project",
     projectName: input.projectName,
     projectDirectory: input.projectDirectory,
+    legacyProjectDirectory: input.legacyProjectDirectory,
     hostUserId: input.userId,
     kind: input.sandboxKind,
     projectFiles: input.projectFiles,
@@ -325,6 +327,7 @@ export async function runAgentSession(
     const availableSkillNames = new Map(availableSkills.map(({ name }) => [name.toLowerCase(), name]));
     const promptContext = {
       sandboxKind: sandbox.kind,
+      projectRoot: sandbox.projectRoot,
       isSubagent: input.isSubagent,
       toolNames,
       permissionMode,
@@ -418,7 +421,7 @@ export async function runAgentSession(
       executionPrompt: buildSystemPrompt({ ...promptContext, permissionMode: "default" }),
       backgroundTasks,
       isSubagent: input.isSubagent,
-      client: createAgentModelClient(model, maxContext, connection, { userId: input.userId, channel: input.modelConnection ? "user" : "system" }),
+      client: createAgentModelClient(model, connection, { userId: input.userId, channel: input.modelConnection ? "user" : "system" }),
       model,
       temperature,
       reasoningEffort: input.reasoningEffort,

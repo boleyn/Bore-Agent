@@ -38,8 +38,32 @@ owner="user-$(openssl rand -hex 12)"
 home="$scope-$owner-home"
 docker volume create --label "bore.worker.scope=$scope" --label "bore.worker.owner=$owner" "$home" >/dev/null
 docker run --rm --network none -v "$volume:/run/bore" -v "$home:/workspace" "$image" \
-  sh -ec 'mkdir -m 700 "/run/bore/$1" "/workspace/$1"; echo preserved > "/workspace/$1/legacy"; chown -R 1000:1000 "/run/bore/$1" "/workspace/$1"' \
+  sh -ec '
+    mkdir -m 700 "/run/bore/$1" "/workspace/$1" "/workspace/$1/.hermes"
+    echo preserved > "/workspace/$1/legacy"
+    echo private > "/workspace/$1/.hermes/legacy"
+    chmod 640 "/workspace/$1/legacy"
+    chmod 600 "/workspace/$1/.hermes/legacy"
+    chown -R 1000:1000 "/run/bore/$1" "/workspace/$1"
+  ' \
   fixture "$owner"
+# An empty destination or dangling link must not be replaced during migration.
+docker run --rm --network none --user 1000:1000 --tmpfs /home:uid=1000,gid=1000,mode=0700 \
+  -e "BORE_WORKSPACE_KEY=$owner" -e BORE_CLOUD_RUNTIME=hermes "$image" sh -ec '
+    old="/home/$BORE_WORKSPACE_KEY"
+    mkdir "$old" /home/user
+    echo preserved > "$old/legacy"
+    reject() {
+      if timeout 5 bore-host worker >/tmp/check 2>&1; then exit 1; fi
+      grep -q "$1" /tmp/check
+      test "$(cat "$old/legacy")" = preserved
+    }
+    reject home_conflict
+    rmdir /home/user
+    ln -s /missing /home/user
+    reject bad_home
+    test -L /home/user
+  '
 docker run -d --init --name "$name" --network none \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$volume:/run/bore" \
   -e USER_CLOUD_HOST_IDLE_MS=3000 -e BORE_MAX_WORKERS=2 -e FASTGPT_EXEC_TOKEN \

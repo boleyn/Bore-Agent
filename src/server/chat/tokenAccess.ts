@@ -1,7 +1,7 @@
 import { getProjectAccessState } from "@server/projects/projectStorage";
 import { getUserSkill } from "@server/skills/skillStorage";
 
-export type ChatTokenAccessStatus = "ok_project" | "ok_skill" | "forbidden" | "not_found";
+type ChatTokenAccessStatus = "ok_project" | "ok_skill" | "forbidden" | "not_found";
 
 export const getChatTokenAccessState = async (
   token: string,

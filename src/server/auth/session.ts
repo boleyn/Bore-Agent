@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { verifyAuthToken } from "./jwt";
 import { findUserById } from "./userStore";
 
-export const getAuthTokenFromRequest = (req: NextApiRequest) => {
+const getAuthTokenFromRequest = (req: NextApiRequest) => {
   const header = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
   if (header.startsWith("Bearer ")) {
     return header.replace("Bearer ", "").trim();

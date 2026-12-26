@@ -23,6 +23,7 @@ export const CONNECTOR_PROTOCOL_VERSION = 2;
 type CloudScope = { workspaceKey: string; projectDirectory: string };
 type CloudMirror = {
   files: SandboxSnapshotFile[];
+  migration?: { legacyProjectDirectory: string; projectToken: string };
   checkpoint(snapshot: SandboxWorkspaceSnapshot): Promise<void>;
   exportFiles: Sandbox["exportProjectFiles"];
   release(): Promise<void>;
@@ -206,6 +207,7 @@ export async function createHostWorkspace(
       await cloud?.release();
     }
   };
+  let projectRoot: string | undefined;
   let before: Awaited<ReturnType<typeof manifest>> = null;
   try {
     const runtime = Object.entries(params.runtimeFiles || {}).map(
@@ -219,11 +221,15 @@ export async function createHostWorkspace(
         };
       },
     );
-    const seeded = await client.call("seed", { files: cloud?.files || [], runtime });
+    const seeded = await client.call("seed", { files: cloud?.files || [], runtime, ...cloud?.migration });
     if (cloud && seeded.runtime !== "hermes") {
       throw new Error("云电脑未加载 Hermes Agent，请更新沙盒镜像。");
     }
-    if (!cloud) before = await manifest();
+    if (cloud) {
+      if (typeof seeded.projectRoot !== "string" || !seeded.projectRoot.startsWith("/home/user/projects/"))
+        throw new Error("云电脑未返回有效项目路径，请更新沙盒镜像。");
+      projectRoot = seeded.projectRoot;
+    } else before = await manifest();
   } catch (error) {
     await dispose();
     throw error;
@@ -231,6 +237,7 @@ export async function createHostWorkspace(
   return {
     kind: cloud ? "remote-vm" : params.local ? "local" : "connector",
     workspaceKey: params.workspaceKey,
+    projectRoot,
     fs,
     host,
     async exec(

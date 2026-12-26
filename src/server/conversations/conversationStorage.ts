@@ -1,13 +1,7 @@
-// @ts-nocheck
-// @ts-nocheck
 import { ObjectId } from "mongodb";
 
-import { createChatId, createDataId } from "@shared/chat/ids";
-import { buildConversationTitle, extractText } from "@shared/chat/messages";
+import { createDataId } from "@shared/chat/ids";
 import type { ToolCall } from "../../types/conversation";
-import type { ChatCompletionMessageParam } from "@aistudio/ai/compat/global/core/ai/type";
-import { getConfiguredContextWindow as getContextWindowForModel } from "@/agent/gateway/modelConnection";
-
 import { getMongoDb } from "../db/mongo";
 
 export type ConversationMessage = {
@@ -41,14 +35,14 @@ export type ConversationMessage = {
   artifact?: unknown;
 };
 
-export type ConversationSummary = {
+type ConversationSummary = {
   id: string;
   title: string;
   createdAt: string;
   updatedAt: string;
 };
 
-export type Conversation = ConversationSummary & {
+type Conversation = ConversationSummary & {
   messages: ConversationMessage[];
 };
 
@@ -96,161 +90,6 @@ type ConversationItemDoc = {
 
 const META_COLLECTION = "conversations";
 const ITEM_COLLECTION = "conversation_items";
-const MAX_LIST_CONVERSATIONS = 200;
-const MAX_RECORD_PAGE_SIZE = 2000;
-const VALID_CHAT_ID_FILTER = { $type: "string", $ne: "" } as const;
-type ContextWindowUsage = {
-  model: string;
-  usedTokens: number;
-  maxContext: number;
-  remainingTokens: number;
-  usedPercent: number;
-};
-
-const toContextWindowUsage = (value: unknown): ContextWindowUsage | null => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.model !== "string" ||
-    typeof record.usedTokens !== "number" ||
-    typeof record.maxContext !== "number" ||
-    typeof record.remainingTokens !== "number" ||
-    typeof record.usedPercent !== "number"
-  ) {
-    return null;
-  }
-  return {
-    model: record.model,
-    usedTokens: record.usedTokens,
-    maxContext: record.maxContext,
-    remainingTokens: record.remainingTokens,
-    usedPercent: record.usedPercent,
-  };
-};
-
-const getLatestStoredContextWindow = (messages: ConversationMessage[]): ContextWindowUsage | null => {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const kwargs = messages[i].additional_kwargs;
-    if (!kwargs || typeof kwargs !== "object") continue;
-    const value = toContextWindowUsage((kwargs as Record<string, unknown>).contextWindow);
-    if (value) return value;
-  }
-  return null;
-};
-
-const extractUsageFromConversationMessage = (entry: ConversationMessage): Record<string, unknown> | null => {
-  const directUsage =
-    entry.message && typeof entry.message === "object" && !Array.isArray(entry.message)
-      ? ((entry.message as Record<string, unknown>).usage as unknown)
-      : undefined;
-  if (directUsage && typeof directUsage === "object" && !Array.isArray(directUsage)) {
-    return directUsage as Record<string, unknown>;
-  }
-
-  const kwargs =
-    entry.additional_kwargs && typeof entry.additional_kwargs === "object" && !Array.isArray(entry.additional_kwargs)
-      ? (entry.additional_kwargs as Record<string, unknown>)
-      : null;
-  if (!kwargs) return null;
-
-  const sdkMessage =
-    kwargs.sdkMessage && typeof kwargs.sdkMessage === "object" && !Array.isArray(kwargs.sdkMessage)
-      ? (kwargs.sdkMessage as Record<string, unknown>)
-      : null;
-  if (!sdkMessage) return null;
-
-  const sdkPayload =
-    sdkMessage.message && typeof sdkMessage.message === "object" && !Array.isArray(sdkMessage.message)
-      ? (sdkMessage.message as Record<string, unknown>)
-      : null;
-  const sdkUsage = sdkPayload?.usage;
-  if (sdkUsage && typeof sdkUsage === "object" && !Array.isArray(sdkUsage)) {
-    return sdkUsage as Record<string, unknown>;
-  }
-  return null;
-};
-
-const extractModelFromConversationMessage = (entry: ConversationMessage): string | null => {
-  const directModel =
-    entry.message && typeof entry.message === "object" && !Array.isArray(entry.message)
-      ? (entry.message as Record<string, unknown>).model
-      : undefined;
-  if (typeof directModel === "string" && directModel.trim()) {
-    return directModel.trim();
-  }
-
-  const kwargs =
-    entry.additional_kwargs && typeof entry.additional_kwargs === "object" && !Array.isArray(entry.additional_kwargs)
-      ? (entry.additional_kwargs as Record<string, unknown>)
-      : null;
-  if (!kwargs) return null;
-
-  const sdkMessage =
-    kwargs.sdkMessage && typeof kwargs.sdkMessage === "object" && !Array.isArray(kwargs.sdkMessage)
-      ? (kwargs.sdkMessage as Record<string, unknown>)
-      : null;
-  if (!sdkMessage) return null;
-
-  const sdkPayload =
-    sdkMessage.message && typeof sdkMessage.message === "object" && !Array.isArray(sdkMessage.message)
-      ? (sdkMessage.message as Record<string, unknown>)
-      : null;
-  const sdkModel = sdkPayload?.model;
-  if (typeof sdkModel === "string" && sdkModel.trim()) {
-    return sdkModel.trim();
-  }
-  return null;
-};
-
-const getLatestUsageContextWindow = (
-  messages: ConversationMessage[],
-  model?: string
-): ContextWindowUsage | null => {
-  const fallbackModel = model?.trim() || "agent";
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const entry = messages[i];
-    if (entry.role !== "assistant") continue;
-    const usageRecord = extractUsageFromConversationMessage(entry);
-    if (!usageRecord) continue;
-    const resolvedModel = extractModelFromConversationMessage(entry) || fallbackModel;
-    const maxContext = Math.max(1, getContextWindowForModel(resolvedModel));
-    const inputTokens = usageRecord.input_tokens;
-    if (typeof inputTokens !== "number" || !Number.isFinite(inputTokens)) continue;
-
-    const cacheCreationInputTokens =
-      typeof usageRecord.cache_creation_input_tokens === "number" &&
-      Number.isFinite(usageRecord.cache_creation_input_tokens)
-        ? usageRecord.cache_creation_input_tokens
-        : 0;
-    const cacheReadInputTokens =
-      typeof usageRecord.cache_read_input_tokens === "number" &&
-      Number.isFinite(usageRecord.cache_read_input_tokens)
-        ? usageRecord.cache_read_input_tokens
-        : 0;
-    const outputTokens =
-      typeof usageRecord.output_tokens === "number" &&
-      Number.isFinite(usageRecord.output_tokens)
-        ? usageRecord.output_tokens
-        : 0;
-    // Match Claude Code's getTokenCountFromUsage: full context window is
-    // input_tokens + cache_creation + cache_read + output_tokens.
-    // The previous formula dropped cache_read and output, underestimating
-    // context usage by 30-50% and causing incorrect UI display.
-    const usedTokens = Math.max(0, inputTokens + cacheCreationInputTokens + cacheReadInputTokens + outputTokens);
-    // Keep percentage strictly derived from the same usedTokens/maxContext pair
-    // shown in UI, so ring/tooltip/counters always stay consistent.
-    const usedPercent = Math.max(0, Math.min(100, Math.round((usedTokens / maxContext) * 100)));
-    return {
-      model: resolvedModel,
-      usedTokens,
-      maxContext,
-      remainingTokens: Math.max(0, maxContext - usedTokens),
-      usedPercent,
-    };
-  }
-  return null;
-};
-
 const getMetaCollection = async () => {
   const db = await getMongoDb();
   const col = db.collection<ConversationMetaDoc>(META_COLLECTION);
@@ -270,8 +109,6 @@ const getItemCollection = async () => {
   ]);
   return col;
 };
-
-const getChatId = () => createChatId();
 
 const toDate = (value: unknown, fallback: Date) => {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
@@ -345,9 +182,6 @@ const docToMessage = (doc: ConversationItemDoc): ConversationMessage => ({
 const summaryTitle = (doc: ConversationMetaDoc) =>
   (doc.customTitle || doc.title || "历史记录").trim() || "历史记录";
 
-const deriveTitleFromMessage = (content: unknown): string | null =>
-  buildConversationTitle(extractText(content));
-
 const toSummary = (doc: ConversationMetaDoc): ConversationSummary => {
   const now = new Date();
   const created = toDate(doc.createTime, now);
@@ -364,14 +198,13 @@ const toSummary = (doc: ConversationMetaDoc): ConversationSummary => {
 const getMetaByChatId = async (
   token: string,
   chatId: string,
-  opts?: { includeDeleted?: boolean }
 ) => {
   const col = await getMetaCollection();
 
   return col.findOne({
     token,
     chatId,
-    ...(opts?.includeDeleted ? {} : { deleteTime: null }),
+    deleteTime: null,
   });
 };
 
@@ -416,58 +249,6 @@ const ensureMetaByChatId = async ({
   );
 };
 
-export async function listConversations(token: string): Promise<ConversationSummary[]> {
-  const metaCol = await getMetaCollection();
-  const docs = await metaCol
-    .find({ token, deleteTime: null, chatId: VALID_CHAT_ID_FILTER })
-    .sort({ top: -1, updateTime: -1 })
-    .limit(MAX_LIST_CONVERSATIONS)
-    .toArray();
-  const itemCol = await getItemCollection();
-  const chatIds = docs.map((doc) => doc.chatId).filter(Boolean);
-  if (chatIds.length === 0) return [];
-  const nonEmptyChatIds = new Set(
-    await itemCol.distinct("chatId", {
-      token,
-      chatId: { $in: chatIds },
-    })
-  );
-  const filteredDocs = docs.filter((doc) => nonEmptyChatIds.has(doc.chatId));
-  const summaries = filteredDocs.map(toSummary);
-
-  await Promise.all(
-    filteredDocs.map(async (doc, index) => {
-      const summary = summaries[index];
-      const chatId = doc.chatId;
-      if (!chatId || summary.title !== "历史记录") return;
-
-      const latestUser = await itemCol.findOne(
-        { token, chatId, role: "user" },
-        { sort: { time: -1, _id: -1 } }
-      );
-      const derivedTitle = deriveTitleFromMessage(latestUser?.content);
-      if (!derivedTitle) return;
-
-      summaries[index] = {
-        ...summary,
-        title: derivedTitle,
-      };
-
-      await metaCol.updateOne(
-        { token, chatId },
-        {
-          $set: {
-            title: derivedTitle,
-            updateTime: new Date(),
-          },
-        }
-      );
-    })
-  );
-
-  return summaries;
-}
-
 export async function getConversation(token: string, id: string): Promise<Conversation | null> {
   const meta = await getMetaByChatId(token, id);
   if (!meta || !meta.chatId) return null;
@@ -476,35 +257,6 @@ export async function getConversation(token: string, id: string): Promise<Conver
   return {
     ...toSummary(meta),
     messages,
-  };
-}
-
-export async function createConversation(
-  token: string,
-  input: { title?: string; messages?: ConversationMessage[]; chatId?: string } = {}
-): Promise<Conversation> {
-  const itemCol = await getItemCollection();
-
-  const now = new Date();
-  const chatId = input.chatId || getChatId();
-  const title = input.title?.trim() || "历史记录";
-
-  await ensureMetaByChatId({ token, chatId, title });
-
-  const sourceMessages = Array.isArray(input.messages) ? input.messages : [];
-  const itemDocs = sourceMessages.map((message, index) =>
-    messageToDoc({ token, chatId, message, time: new Date(now.getTime() + index) })
-  );
-  if (itemDocs.length > 0) {
-    await itemCol.insertMany(itemDocs);
-  }
-
-  return {
-    id: chatId,
-    title,
-    createdAt: now.toISOString(),
-    updatedAt: now.toISOString(),
-    messages: itemDocs.map(docToMessage),
   };
 }
 
@@ -573,336 +325,6 @@ export async function appendConversationMessages(
       },
     }))
   );
-}
-
-export async function replaceConversationMessages(
-  token: string,
-  id: string,
-  messages: ConversationMessage[],
-  title?: string
-): Promise<void> {
-  const chatId = id;
-  const itemCol = await getItemCollection();
-  await ensureMetaByChatId({ token, chatId, title });
-  const now = new Date();
-
-  await itemCol.deleteMany({ token, chatId });
-
-  if (messages.length > 0) {
-    await itemCol.insertMany(
-      messages.map((message, index) =>
-        messageToDoc({
-          token,
-          chatId,
-          message,
-          time: new Date(now.getTime() + index),
-        })
-      )
-    );
-  }
-
-  await ensureMetaByChatId({ token, chatId, title });
-}
-
-export async function deleteConversationMessageById(
-  token: string,
-  id: string,
-  messageId: string
-): Promise<boolean> {
-  const chatId = id;
-  const itemCol = await getItemCollection();
-  const result = await itemCol.deleteOne({ token, chatId, dataId: messageId });
-  if (!result.deletedCount) return false;
-  await ensureMetaByChatId({ token, chatId });
-  return true;
-}
-
-export async function truncateConversationFromMessageId(
-  token: string,
-  id: string,
-  messageId: string
-): Promise<boolean> {
-  const chatId = id;
-  const itemCol = await getItemCollection();
-  const docs = await itemCol.find({ token, chatId }).sort({ time: 1, _id: 1 }).toArray();
-  const startIndex = docs.findIndex((doc) => doc.dataId === messageId);
-  if (startIndex < 0) return false;
-  const deleteIds = docs.slice(startIndex).map((doc) => doc._id);
-  if (deleteIds.length > 0) {
-    await itemCol.deleteMany({ _id: { $in: deleteIds } });
-  }
-  await ensureMetaByChatId({ token, chatId });
-  return true;
-}
-
-export async function truncateConversationAfterMessageId(
-  token: string,
-  id: string,
-  messageId: string
-): Promise<boolean> {
-  const chatId = id;
-  const itemCol = await getItemCollection();
-  const docs = await itemCol.find({ token, chatId }).sort({ time: 1, _id: 1 }).toArray();
-  const anchorIndex = docs.findIndex((doc) => doc.dataId === messageId);
-  if (anchorIndex < 0) return false;
-  const deleteIds = docs.slice(anchorIndex + 1).map((doc) => doc._id);
-  if (deleteIds.length > 0) {
-    await itemCol.deleteMany({ _id: { $in: deleteIds } });
-  }
-  await ensureMetaByChatId({ token, chatId });
-  return true;
-}
-
-export async function updateConversation(
-  token: string,
-  id: string,
-  data: { title?: string; customTitle?: string; top?: boolean }
-): Promise<void> {
-  await ensureMetaByChatId({ token, chatId: id, title: data.title });
-
-  const update: Record<string, unknown> = {
-    updateTime: new Date(),
-  };
-  if (typeof data.title === "string") {
-    update.title = data.title.trim() || "历史记录";
-  }
-  if (typeof data.customTitle === "string") {
-    update.customTitle = data.customTitle.trim();
-  }
-  if (typeof data.top === "boolean") {
-    update.top = data.top;
-  }
-
-  const metaCol = await getMetaCollection();
-  await metaCol.updateOne(
-    { token, chatId: id },
-    {
-      $set: update,
-    }
-  );
-}
-
-export async function getConversationRecords({
-  token,
-  chatId,
-  offset = 0,
-  pageSize = 50,
-  includeDeleted = false,
-}: {
-  token: string;
-  chatId: string;
-  offset?: number;
-  pageSize?: number;
-  includeDeleted?: boolean;
-}): Promise<{ list: ConversationMessage[]; total: number }> {
-  const meta = await getMetaByChatId(token, chatId, { includeDeleted });
-  if (!meta?.chatId) {
-    return { list: [], total: 0 };
-  }
-
-  const itemCol = await getItemCollection();
-  const [docs, total] = await Promise.all([
-    itemCol
-      .find({ token, chatId })
-      .sort({ time: -1, _id: -1 })
-      .skip(Math.max(0, offset))
-      .limit(Math.max(1, Math.min(MAX_RECORD_PAGE_SIZE, pageSize)))
-      .toArray(),
-    itemCol.countDocuments({ token, chatId }),
-  ]);
-
-  return {
-    list: docs.reverse().map(docToMessage),
-    total,
-  };
-}
-
-export async function getConversationRecordsV2({
-  token,
-  chatId,
-  pageSize = 50,
-  initialId,
-  prevId,
-  nextId,
-  includeDeleted = false,
-  model,
-}: {
-  token: string;
-  chatId: string;
-  pageSize?: number;
-  initialId?: string;
-  prevId?: string;
-  nextId?: string;
-  includeDeleted?: boolean;
-  model?: string;
-}): Promise<{
-  list: ConversationMessage[];
-  total: number;
-  hasMorePrev: boolean;
-  hasMoreNext: boolean;
-  contextWindow?: ContextWindowUsage;
-}> {
-  const meta = await getMetaByChatId(token, chatId, { includeDeleted });
-  if (!meta?.chatId) {
-    return { list: [], total: 0, hasMorePrev: false, hasMoreNext: false };
-  }
-
-  const itemCol = await getItemCollection();
-  const docs = await itemCol.find({ token, chatId }).sort({ time: 1, _id: 1 }).toArray();
-  const total = docs.length;
-  const size = Math.max(1, Math.min(MAX_RECORD_PAGE_SIZE, pageSize));
-
-  if (total === 0) {
-    return { list: [], total: 0, hasMorePrev: false, hasMoreNext: false };
-  }
-  const allMessages = docs.map(docToMessage);
-
-  const findIndex = (id?: string) => (id ? docs.findIndex((item) => item.dataId === id) : -1);
-
-  let selected: ConversationItemDoc[] = [];
-  let hasMorePrev = false;
-  let hasMoreNext = false;
-
-  if (prevId) {
-    const index = findIndex(prevId);
-    if (index <= 0) {
-      return { list: [], total, hasMorePrev: false, hasMoreNext: true };
-    }
-    const start = Math.max(0, index - size);
-    selected = docs.slice(start, index);
-    hasMorePrev = start > 0;
-    hasMoreNext = true;
-  } else if (nextId) {
-    const index = findIndex(nextId);
-    if (index === -1 || index >= total - 1) {
-      return { list: [], total, hasMorePrev: true, hasMoreNext: false };
-    }
-    const start = index + 1;
-    const end = Math.min(total, start + size);
-    selected = docs.slice(start, end);
-    hasMorePrev = true;
-    hasMoreNext = end < total;
-  } else if (initialId) {
-    const index = findIndex(initialId);
-    if (index === -1) {
-      return { list: [], total, hasMorePrev: false, hasMoreNext: false };
-    }
-    const half = Math.floor(size / 2);
-    const start = Math.max(0, index - half);
-    const end = Math.min(total, start + size);
-    selected = docs.slice(start, end);
-    hasMorePrev = start > 0;
-    hasMoreNext = end < total;
-  } else {
-    const start = Math.max(0, total - size);
-    selected = docs.slice(start, total);
-    hasMorePrev = start > 0;
-    hasMoreNext = false;
-  }
-
-  return {
-    list: selected.map(docToMessage),
-    total,
-    hasMorePrev,
-    hasMoreNext,
-    contextWindow: getLatestStoredContextWindow(allMessages) || getLatestUsageContextWindow(allMessages, model),
-  };
-}
-
-export async function deleteConversation(token: string, id: string): Promise<boolean> {
-  const meta = await getMetaByChatId(token, id);
-  if (!meta?.chatId) return false;
-
-  const col = await getMetaCollection();
-  const result = await col.updateOne(
-    { token, chatId: meta.chatId, deleteTime: null },
-    {
-      $set: {
-        deleteTime: new Date(),
-        updateTime: new Date(),
-      },
-    }
-  );
-
-  return (result.modifiedCount ?? 0) > 0;
-}
-
-export async function deleteAllConversations(token: string): Promise<number> {
-  const col = await getMetaCollection();
-  const now = new Date();
-  const result = await col.updateMany(
-    { token, deleteTime: null, chatId: VALID_CHAT_ID_FILTER },
-    {
-      $set: {
-        deleteTime: now,
-        updateTime: now,
-      },
-    }
-  );
-
-  return result.modifiedCount ?? 0;
-}
-
-export async function purgeAllConversations(token: string): Promise<{
-  deletedMetaCount: number;
-  deletedItemCount: number;
-}> {
-  const [metaCol, itemCol] = await Promise.all([getMetaCollection(), getItemCollection()]);
-  const [metaResult, itemResult] = await Promise.all([
-    metaCol.deleteMany({ token, chatId: VALID_CHAT_ID_FILTER }),
-    itemCol.deleteMany({ token }),
-  ]);
-
-  return {
-    deletedMetaCount: metaResult.deletedCount ?? 0,
-    deletedItemCount: itemResult.deletedCount ?? 0,
-  };
-}
-
-export async function updateConversationMessageFeedback({
-  token,
-  chatId,
-  messageId,
-  feedback,
-}: {
-  token: string;
-  chatId: string;
-  messageId: string;
-  feedback?: "up" | "down";
-}): Promise<boolean> {
-  const meta = await getMetaByChatId(token, chatId);
-  if (!meta?.chatId) return false;
-
-  const itemCol = await getItemCollection();
-  const result = await itemCol.updateOne(
-    { token, chatId, dataId: messageId, role: "assistant" },
-    feedback
-      ? {
-          $set: {
-            "additional_kwargs.userFeedback": feedback,
-          },
-        }
-      : {
-          $unset: {
-            "additional_kwargs.userFeedback": "",
-          },
-        }
-  );
-
-  if ((result.modifiedCount ?? 0) > 0) {
-    const metaCol = await getMetaCollection();
-    await metaCol.updateOne(
-      { token, chatId },
-      {
-        $set: {
-          updateTime: new Date(),
-        },
-      }
-    );
-    return true;
-  }
-
-  return false;
 }
 
 export async function updateConversationMessageAdditionalKwargs({

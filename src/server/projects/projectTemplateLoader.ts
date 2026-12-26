@@ -1,5 +1,3 @@
-// @ts-nocheck
-// @ts-nocheck
 import { promises as fs } from "fs";
 import path from "path";
 
@@ -10,7 +8,7 @@ type TemplateManifest = {
   dependencies?: Record<string, string>;
 };
 
-export type ProjectTemplateDefaults = {
+type ProjectTemplateDefaults = {
   files: Record<string, { code: string }>;
   dependencies: Record<string, string>;
 };

@@ -8,6 +8,7 @@ use axum::{
     routing::any,
 };
 use std::collections::BTreeSet;
+mod web_preview;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -28,6 +29,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/chat/completions", post(conversation))
         .route("/api/v2/chat/completions", post(conversation))
         .route("/api/v2/chat/side-completions", post(conversation))
+        .route("/api/core/sandbox/terminal", post(conversation))
+        .route(
+            "/api/core/web-preview",
+            post(web_preview::policy).layer(DefaultBodyLimit::max(8192)),
+        )
         .route("/api/v2/chat/stop", post(conversation))
         .route("/api/v2/chat/resolve-interaction", post(conversation))
         .route("/api/v2/chat/pending-interactions", get(conversation))

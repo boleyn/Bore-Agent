@@ -37,7 +37,7 @@ const APP_COMPONENT_CANDIDATES = [
 const HTML_CANDIDATES = ["/index.html", "/public/index.html"] as const;
 const RESOLVE_EXTENSIONS = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".json", ".css"] as const;
 
-export type StaticSiteBuildMeta = {
+type StaticSiteBuildMeta = {
   shareId: string;
   projectToken: string;
   projectUpdatedAt: string;
@@ -49,7 +49,7 @@ export type StaticSiteBuildMeta = {
   assetCount: number;
 };
 
-export type StaticSiteBuildResult = StaticSiteBuildMeta & {
+type StaticSiteBuildResult = StaticSiteBuildMeta & {
   ok: boolean;
   outputDir: string;
 };
@@ -61,7 +61,7 @@ const safeShareId = (shareId: string): string => {
   return shareId;
 };
 
-export function getPublishedSiteDir(shareId: string): string {
+function getPublishedSiteDir(shareId: string): string {
   return path.join(PUBLISHED_SITES_ROOT, safeShareId(shareId));
 }
 
@@ -73,7 +73,7 @@ export async function removeStaticSiteBuild(shareId: string): Promise<void> {
   }
 }
 
-export async function readStaticSiteBuildMeta(shareId: string): Promise<StaticSiteBuildMeta | null> {
+async function readStaticSiteBuildMeta(shareId: string): Promise<StaticSiteBuildMeta | null> {
   try {
     const metaPath = path.join(getPublishedSiteDir(shareId), BUILD_META_FILE);
     const raw = await fs.readFile(metaPath, "utf8");

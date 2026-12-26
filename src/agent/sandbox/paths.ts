@@ -19,49 +19,6 @@ export const resolveInsideRoot = (root: string, virtualPath: string): string => 
   return resolved;
 };
 
-/** 宿主机绝对路径 → 虚拟路径 */
-export const toVirtualPath = (root: string, absolutePath: string): string => {
-  const rel = path.relative(path.resolve(root), path.resolve(absolutePath)).replace(/\\/g, "/");
-  if (!rel) return "/";
-  if (rel.startsWith("..")) return absolutePath;
-  return `/${rel}`;
-};
-
-/** 把文本中出现的宿主机根目录替换为 `/`，避免向模型/用户泄露服务器路径。 */
-export const maskHostPaths = (text: string, root: string, replacement = "/"): string => {
-  if (!text) return text;
-  const normalizedRoot = path.resolve(root);
-  const suffix = replacement.endsWith("/") ? replacement : `${replacement}/`;
-  return text.split(`${normalizedRoot}/`).join(suffix).split(normalizedRoot).join(replacement);
-};
-
-export const CLOUD_HOST_HOME = "/home/user";
-
-/** 将容器物理路径 (/workspace/<workspaceKey>) 虚拟化为云电脑标准路径 (/home/user)。 */
-export const virtualizeCloudHostPaths = (
-  text: string,
-  workspaceKey: string,
-  mirrorRoot?: string,
-): string => {
-  if (!text) return text;
-  let out = text;
-  if (workspaceKey) {
-    const containerRoot = `/workspace/${workspaceKey}`;
-    out = out.split(`${containerRoot}/`).join(`${CLOUD_HOST_HOME}/`).split(containerRoot).join(CLOUD_HOST_HOME);
-  }
-  if (mirrorRoot) {
-    out = maskHostPaths(out, mirrorRoot, CLOUD_HOST_HOME);
-  }
-  return out;
-};
-
-/** 将命令中出现的云电脑路径 (/home/user) 还原为容器物理路径 (/workspace/<workspaceKey>)。 */
-export const devirtualizeCloudHostPaths = (command: string, workspaceKey: string): string => {
-  if (!command || !workspaceKey) return command;
-  const containerRoot = `/workspace/${workspaceKey}`;
-  return command.replace(/\/home\/user(?=\/|\s|['";&|)]|$)/g, containerRoot);
-};
-
 /** 生成安全的目录名片段 */
 export const toSafeSegment = (raw: string): string => {
   const trimmed = (raw || "").trim();

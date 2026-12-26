@@ -27,9 +27,6 @@
       "@/*": [
         "./src/*"
       ],
-      "@aistudio/*": [
-        "./src/*"
-      ],
       "@agent/*": [
         "./src/agent/*"
       ],
@@ -44,13 +41,6 @@
       ],
       "@shared/*": [
         "./src/shared/*"
-      ],
-      "@fastgpt/global/*": [
-        "./src/global/*",
-        "./src/ai/compat/global/*"
-      ],
-      "@fastgpt/web/styles/theme": [
-        "./src/styles/theme.ts"
       ]
     }
   },

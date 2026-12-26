@@ -7,10 +7,7 @@ import {
 } from "../conversations/conversationStorage";
 import { getProjectAccessState } from "../projects/projectStorage";
 import { createAgentModelClient } from "@/agent/app/modelClient";
-import {
-  getConfiguredContextWindow,
-  resolveModelConnection,
-} from "@/agent/gateway/modelConnection";
+import { resolveModelConnection } from "@/agent/gateway/modelConnection";
 import {
   nextOccurrence,
   schedules,
@@ -41,7 +38,6 @@ async function reply(task: StoredSchedule) {
   if (task.model && !catalog.models.some(option => option.id === model)) throw new Error("所选模型已不可用");
   const client = createAgentModelClient(
     model,
-    getConfiguredContextWindow(model),
     await resolveModelConnection(model),
     { userId: task.owner, channel: "system" },
   );
@@ -82,7 +78,7 @@ async function reply(task: StoredSchedule) {
   );
 }
 
-export async function tick() {
+async function tick() {
   const col = await schedules();
   const now = Date.now();
   await col.updateMany(

@@ -1,6 +1,3 @@
-// @ts-nocheck
-// @ts-nocheck
-import path from "node:path";
 import { Agent } from "node:https";
 import { lookup } from "node:dns";
 import { isIP } from "node:net";
@@ -34,7 +31,7 @@ export function isStorageUnavailable(error: unknown) {
     transientStorageCodes.has(failure?.name ?? "") || transientStorageCodes.has(failure?.code ?? "");
 }
 
-export type StorageBucketType = "public" | "private";
+type StorageBucketType = "public" | "private";
 
 const parseBoolean = (value: string | undefined, fallback: boolean) => {
   if (!value) return fallback;
@@ -46,7 +43,6 @@ const STORAGE_REGION = process.env.STORAGE_REGION?.trim() || "us-east-1";
 const STORAGE_ACCESS_KEY_ID = process.env.STORAGE_ACCESS_KEY_ID?.trim() || "";
 const STORAGE_SECRET_ACCESS_KEY = process.env.STORAGE_SECRET_ACCESS_KEY?.trim() || "";
 const STORAGE_S3_ENDPOINT = process.env.STORAGE_S3_ENDPOINT?.trim() || "";
-const STORAGE_PUBLIC_BASE_URL = process.env.STORAGE_PUBLIC_BASE_URL?.trim() || "";
 const STORAGE_S3_FORCE_PATH_STYLE = parseBoolean(process.env.STORAGE_S3_FORCE_PATH_STYLE, true);
 const STORAGE_S3_MAX_RETRIES = Number.parseInt(process.env.STORAGE_S3_MAX_RETRIES || "3", 10) || 3;
 const STORAGE_PUBLIC_BUCKET = process.env.STORAGE_PUBLIC_BUCKET?.trim() || "";
@@ -64,13 +60,12 @@ const getBucketName = (bucketType: StorageBucketType) => {
   return bucket;
 };
 
-const trimSlash = (value: string) => value.replace(/\/+$/, "");
 const clampSigV4ExpiresIn = (expiresIn: number) => {
   if (!Number.isFinite(expiresIn) || expiresIn <= 0) return 900;
   return Math.min(Math.floor(expiresIn), MAX_SIGV4_EXPIRES_IN_SECONDS);
 };
 
-export const getS3Client = () => {
+const getS3Client = () => {
   if (s3Client) return s3Client;
 
   if (!STORAGE_ACCESS_KEY_ID || !STORAGE_SECRET_ACCESS_KEY) {
@@ -276,79 +271,12 @@ export const deleteStorageObjects = async ({
   }
 };
 
-export const buildChatFileViewUrl = ({
-  storagePath,
-  token,
-  chatId,
-  download,
-}: {
-  storagePath: string;
-  token?: string;
-  chatId?: string;
-  download?: boolean;
-}) => {
-  const normalizedPath = normalizeStorageKey(storagePath);
-  const params = new URLSearchParams({
-    storagePath: normalizedPath,
-  });
-  if (token) {
-    params.set("token", token);
-  }
-  if (chatId) {
-    params.set("chatId", chatId);
-  }
-  if (download) {
-    params.set("download", "1");
-  }
-  return `/api/core/chat/files/view?${params.toString()}`;
-};
-
-export const getStorageFileName = (storagePath: string) => {
-  const normalizedPath = normalizeStorageKey(storagePath);
-  return path.posix.basename(normalizedPath) || "file";
-};
-
 export const assertChatStoragePath = (storagePath: string) => {
   const normalizedPath = normalizeStorageKey(storagePath);
   if (!normalizedPath.startsWith("chat_uploads/")) {
     throw new Error("无权限访问该文件");
   }
   return normalizedPath;
-};
-
-export const createPutObjectPresignedUrl = async ({
-  key,
-  contentType,
-  expiresIn = 900,
-  bucketType = "private",
-}: {
-  key: string;
-  contentType?: string;
-  expiresIn?: number;
-  bucketType?: StorageBucketType;
-}) => {
-  const client = getS3Client();
-  const storageKey = normalizeStorageKey(key);
-  const bucket = getBucketName(bucketType);
-  const command = new PutObjectCommand({
-    Bucket: bucket,
-    Key: storageKey,
-    ContentType: contentType,
-  });
-
-  const url = await getSignedUrl(client, command, {
-    expiresIn: clampSigV4ExpiresIn(expiresIn),
-  });
-
-  return {
-    url,
-    bucket,
-    key: storageKey,
-    method: "PUT" as const,
-    headers: {
-      ...(contentType ? { "Content-Type": contentType } : {}),
-    },
-  };
 };
 
 export const createGetObjectPresignedUrl = async ({
@@ -378,31 +306,4 @@ export const createGetObjectPresignedUrl = async ({
     key: storageKey,
     method: "GET" as const,
   };
-};
-
-export const buildPublicObjectUrl = ({
-  key,
-  bucketType = "public",
-}: {
-  key: string;
-  bucketType?: StorageBucketType;
-}) => {
-  const storageKey = normalizeStorageKey(key);
-  const bucket = getBucketName(bucketType);
-
-  if (STORAGE_PUBLIC_BASE_URL) {
-    return `${trimSlash(STORAGE_PUBLIC_BASE_URL)}/${storageKey}`;
-  }
-
-  if (STORAGE_S3_ENDPOINT) {
-    const endpoint = trimSlash(STORAGE_S3_ENDPOINT);
-    if (STORAGE_S3_FORCE_PATH_STYLE) {
-      return `${endpoint}/${bucket}/${storageKey}`;
-    }
-    const withoutProtocol = endpoint.replace(/^https?:\/\//i, "");
-    const protocol = endpoint.startsWith("http://") ? "http://" : "https://";
-    return `${protocol}${bucket}.${withoutProtocol}/${storageKey}`;
-  }
-
-  return `https://${bucket}.s3.${STORAGE_REGION}.amazonaws.com/${storageKey}`;
 };

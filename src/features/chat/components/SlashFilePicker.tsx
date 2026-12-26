@@ -1,6 +1,6 @@
 import { Box, Flex, Text } from "@chakra-ui/react";
 import { keyframes } from "@emotion/react";
-import { getFileIcon } from "@fastgpt/global/common/file/icon";
+import { getFileIcon } from "@/global/common/file/icon";
 import type { ReactNode, RefObject } from "react";
 
 const slashPickerEnter = keyframes`

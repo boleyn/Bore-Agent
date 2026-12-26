@@ -1,4 +1,7 @@
 mod cli;
+mod project;
+#[cfg(unix)]
+mod pty;
 mod tools;
 mod turn;
 #[cfg(unix)]
@@ -41,6 +44,8 @@ impl Drop for ActiveTurn {
 struct Server {
     root: Workspace,
     owner: Option<String>,
+    #[cfg(unix)]
+    terminals: pty::Sessions,
     token: Option<String>,
     turns: Mutex<HashMap<Uuid, ActiveTurn>>,
     commands: Mutex<HashMap<String, oneshot::Sender<()>>>,
@@ -53,6 +58,8 @@ impl Server {
             token,
             turns: Mutex::default(),
             commands: Mutex::default(),
+            #[cfg(unix)]
+            terminals: pty::Sessions::default(),
         })
     }
     fn workspace(&self, input: &Value) -> Result<Workspace> {
@@ -60,14 +67,9 @@ impl Server {
         if let Some(owner) = &self.owner {
             ensure!(input["workspaceKey"] == *owner, "wrong_workspace");
             if let Some(p) = input.get("projectDirectory") {
-                let dir = p.as_str().context("invalid_project")?;
-                ensure!(
-                    !matches!(dir, "" | "." | "..") && !dir.contains(['/', '\\', '\0']),
-                    "invalid_project"
-                );
-                let path = ws.resolve(&format!("projects/{dir}"))?;
-                fs::create_dir_all(&path)?;
-                ws = Workspace::new(path, ws.home, true)?;
+                let seed = (input["op"] == "rpc" && input["frame"]["op"] == "seed")
+                    .then_some(&input["frame"]);
+                ws = project::open(ws, p.as_str().context("invalid_project")?, seed)?;
             }
         } else {
             ensure!(input.get("projectDirectory").is_none(), "invalid_project");
@@ -76,6 +78,15 @@ impl Server {
     }
     async fn rpc(&self, ws: Workspace, v: &Value) -> Result<Value> {
         let mut response = match string(v, "op")? {
+            #[cfg(unix)]
+            op @ ("pty_open" | "pty_read" | "pty_write" | "pty_resize" | "pty_close") => {
+                ensure!(
+                    self.owner.is_some() && self.root.root != ws.root,
+                    "cloud_project_required"
+                );
+                ensure!(self.root.allow_exec && ws.allow_exec, "exec_disabled");
+                self.terminals.rpc(&ws, op, v).await?
+            }
             "exec" => {
                 let id = v["requestId"]
                     .as_str()
@@ -242,6 +253,8 @@ fn app(server: Arc<Server>) -> Router {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
+            #[cfg(unix)]
+            server.terminals.expire();
             server.turns.lock().unwrap().retain(|_, active| {
                 active
                     .turn
@@ -254,6 +267,8 @@ fn app(server: Arc<Server>) -> Router {
 }
 #[cfg(unix)]
 async fn worker() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+
     let owner = env::var("BORE_WORKSPACE_KEY")?;
     ensure!(
         owner.len() == 29
@@ -263,9 +278,27 @@ async fn worker() -> Result<()> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "invalid_owner"
     );
-    let home = PathBuf::from("/workspace").join(&owner);
-    fs::create_dir_all(&home)?;
-    ensure!(!home.is_symlink(), "bad_home");
+    // This worker is the sole user of its volume and has not registered yet.
+    // Move the old directory within the same filesystem, preserving dotfiles,
+    // modes and ownership. Never replace a second home or follow symlinks.
+    let home = PathBuf::from("/home/user");
+    let legacy = PathBuf::from("/home").join(&owner);
+    let directory = |path: &std::path::Path| -> Result<bool> {
+        match path.symlink_metadata() {
+            Ok(meta) => {
+                ensure!(meta.is_dir(), "bad_home");
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    };
+    match (directory(&legacy)?, directory(&home)?) {
+        (true, true) => bail!("home_conflict"),
+        (true, false) => fs::rename(legacy, &home)?,
+        (false, false) => fs::DirBuilder::new().mode(0o700).create(&home)?,
+        (false, true) => {}
+    }
     turn::hermes::check_install(&home)?;
     let server = Server::new(
         Workspace::new(home.clone(), Some(home), true)?,

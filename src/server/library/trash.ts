@@ -2,7 +2,7 @@ import { type Db, ObjectId } from "mongodb";
 import { getMongoDb } from "@server/db/mongo";
 import { deleteStorageObjects } from "@server/storage/s3";
 
-export async function purgeLibraryItem(db: Db, owner: string, id: string, cutoff?: string) {
+async function purgeLibraryItem(db: Db, owner: string, id: string, cutoff?: string) {
   const settings = db.collection<{_id:string; owner:string; folderId?:string; deleted?:boolean; deletedAt?:string; purged?:boolean}>("library_file_settings");
   const deleted = {owner, deleted:true, ...(cutoff ? {deletedAt:{$lte:cutoff}} : {})};
   if (id.length === 64) {
@@ -20,7 +20,7 @@ export async function purgeLibraryItem(db: Db, owner: string, id: string, cutoff
   return 204;
 }
 
-export async function expireLibraryTrash(db: Db, now = Date.now()) {
+async function expireLibraryTrash(db: Db, now = Date.now()) {
   const cutoff = new Date(now - 30 * 86400000).toISOString();
   // Older entries have no reliable deletion date. Give them a full retention window.
   const undated = {deleted:true, deletedAt:null, purged:{$ne:true}};

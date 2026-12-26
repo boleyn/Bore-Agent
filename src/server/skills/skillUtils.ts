@@ -1,13 +1,10 @@
-// @ts-nocheck
-// @ts-nocheck
 import yaml from "js-yaml";
-import { SkillSourceType } from "@/types/skill";
 
-export const DEFAULT_DESCRIPTION = "Describe what this skill does and when to use it.";
-export const SKILLS_ROOT = "/skills";
-export const SKILL_FILE_PATTERN = /^\/skills\/[^/]+\/SKILL\.md$/i;
+const DEFAULT_DESCRIPTION = "Describe what this skill does and when to use it.";
+const SKILLS_ROOT = "/skills";
+const SKILL_FILE_PATTERN = /^\/skills\/[^/]+\/SKILL\.md$/i;
 
-export const toKebab = (value: string) =>
+const toKebab = (value: string) =>
   value
     .toLowerCase()
     .trim()
@@ -52,33 +49,6 @@ export const writeFrontmatter = (
   }
 };
 
-export const buildDefaultContent = (name: string, description: string, body?: string) => {
-  const safeName = toKebab(name);
-  const safeDescription = (description || DEFAULT_DESCRIPTION).trim();
-  const safeBody =
-    body?.trim() ||
-    [
-      "# Skill",
-      "",
-      "## Goal",
-      "Describe what this skill should help accomplish.",
-      "",
-      "## Workflow",
-      "1. Read context before action.",
-      "2. Keep changes scoped.",
-      "3. Validate before finishing.",
-    ].join("\n");
-
-  return [
-    "---",
-    `name: ${safeName}`,
-    `description: ${safeDescription}`,
-    "---",
-    "",
-    safeBody,
-  ].join("\n");
-};
-
 export const ensureUserId = (userId: string) => {
   if (!userId?.trim()) throw new Error("用户身份无效");
   return userId.trim();
@@ -96,7 +66,7 @@ export const ensureDescription = (description?: string) => {
   return text;
 };
 
-export const normalizeSkillPath = (input: string) => {
+const normalizeSkillPath = (input: string) => {
   const trimmed = input.trim();
   if (!trimmed) return null;
   const withSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;

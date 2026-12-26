@@ -21,6 +21,7 @@ import { type PermissionApprovalPayload } from "../types/chatPanelRuntime";
 import { derivePlanModeFromMessages, parseToolPayload } from "../utils/planModeDisplay";
 
 import ChatPanelView from "./ChatPanelView";
+import type { WorkspacePanelProps } from "@/components/agent-workspace/WorkspacePanel";
 import type { MessageRating } from "./message/MessageActionBar";
 
 import type { ConversationMessage } from "@/types/conversation";
@@ -109,62 +110,42 @@ export type ConversationResources = {
 const ChatPanel = ({
   token,
   onFilesUpdated,
-  onAttachmentsAvailable,
   onConversationResourcesChanged,
-  addFileRequest,
   onFilesRefresh,
-  height = "100%",
   completionsPath = "/api/v2/chat/completions",
   completionsStream = true,
   completionsExtraBody,
-  hideSkillsManager = false,
-  defaultHeaderTitle = "代码助手",
   emptyStateTitle,
-  emptyStateDescription,
-  roundTop: _roundTop = true,
   defaultSelectedSkill,
   fileOptions = [],
   skillsProjectToken,
-  openSkillsSignal = 0,
-  thinkingTooltipEnabled,
-  thinkingTooltipDisabled,
   artifactRevision,
   onOpenWorkspaceFile,
   externalActiveConversationId,
   externalConversationRevision,
   onConversationsChanged,
-  hideHeader = false,
   customHeader,
+  workspacePanel,
   workspaceComposer,
 }: {
   token: string;
-  onFilesUpdated?: (files: Record<string, { code: string }>) => void;
+  onFilesUpdated?: (files: Record<string, { code: string }>, removed?: string[]) => void;
   onConversationResourcesChanged?: (resources: ConversationResources) => void;
-  onAttachmentsAvailable?: (files: UploadedFileArtifact[]) => void;
-  addFileRequest?: { path: string; version: number } | null;
   onFilesRefresh?: () => Promise<Record<string, { code: string }> | null>;
-  height?: string;
   completionsPath?: string;
   completionsStream?: boolean;
   completionsExtraBody?: Record<string, unknown>;
-  hideSkillsManager?: boolean;
-  defaultHeaderTitle?: string;
   emptyStateTitle?: string;
-  emptyStateDescription?: string;
-  roundTop?: boolean;
   defaultSelectedSkill?: string;
   fileOptions?: string[];
   skillsProjectToken?: string;
-  openSkillsSignal?: number;
-  thinkingTooltipEnabled?: string;
-  thinkingTooltipDisabled?: string;
   artifactRevision?: { text: string; onApplied: () => void };
   onOpenWorkspaceFile?: (filePath: string, version?: string) => boolean;
   externalActiveConversationId?: string;
   externalConversationRevision?: string;
   onConversationsChanged?: () => void;
-  hideHeader?: boolean;
   customHeader?: ReactNode;
+  workspacePanel: WorkspacePanelProps;
   workspaceComposer?: WorkspaceComposerConfig;
 }) => {
   const libraryToast = useToast();
@@ -176,12 +157,8 @@ const ChatPanel = ({
     activeConversation,
     isLoadingConversation,
     isInitialized,
-    selectConversation,
-    startNewConversation,
     ensureConversation,
     loadConversation,
-    deleteConversation,
-    deleteAllConversations,
     updateConversationTitle,
   } = useConversations(token, router, {
     externalConversationId: externalActiveConversationId,
@@ -257,8 +234,6 @@ const ChatPanel = ({
   );
   
   const {
-    isSkillsOpen,
-    setIsSkillsOpen,
     selectedSkills,
     setSelectedSkills,
     skillOptions,
@@ -266,8 +241,6 @@ const ChatPanel = ({
     token,
     managedSkillsRevision: workspaceComposer?.managedSkillsRevision,
     defaultSelectedSkill,
-    hideSkillsManager,
-    openSkillsSignal,
     skillsProjectToken,
     fileOptions,
   });
@@ -278,9 +251,7 @@ const ChatPanel = ({
     if (!activeConversation?.messages?.length && !isSending) return null;
     return usageCache[usageKey] ?? getLatestContextUsageFromMessages(activeConversation?.messages || [], model) ?? null;
   }, [activeConversation?.messages, isSending, model, usageCache, usageKey]);
-  const [pendingStatus, setContextStatus] = useState<"idle" | "pending" | "ready">("idle");
   const contextUsageRef = useRef<ContextWindowUsage | null>(null);
-  const contextStatus: "ready" | "pending" | "idle" = pendingStatus === "pending" ? "pending" : contextUsage ? "ready" : "idle";
   useEffect(() => { contextUsageRef.current = contextUsage; }, [contextUsage, usageKey]);
   const streamAbortRef = useRef<AbortController | null>(null);
   const streamingConversationIdRef = useRef<string | null>(null);
@@ -403,10 +374,7 @@ const ChatPanel = ({
         if (conversationId && cacheModelId) {
           setUsageCache(prev => ({ ...prev, [buildContextUsageCacheKey(conversationId, cacheModelId)]: next }));
         }
-        setContextStatus("ready");
-        return;
       }
-      setContextStatus("idle");
     },
     []
   );
@@ -654,7 +622,6 @@ const ChatPanel = ({
       });
       const hasArtifacts = finalArtifacts.length > 0;
       const selectionQuotesPayload = payload.selectionQuotes?.length ? payload.selectionQuotes : undefined;
-      if (hasArtifacts) onAttachmentsAvailable?.(finalArtifacts);
       if ((text.length === 0 && !hasArtifacts && !payload.selectedFilePaths?.length && !selectionQuotesPayload?.length) || isSending) return;
       const echoUserMessage = options?.echoUserMessage ?? true;
       const persistIncomingMessages = options?.persistIncomingMessages ?? true;
@@ -776,7 +743,6 @@ const ChatPanel = ({
       }
       options?.onAccepted?.();
       setIsSending(true);
-      setContextStatus("pending");
 
       const requestMessage: ConversationMessage = {
         ...userMessage,
@@ -1806,10 +1772,6 @@ const ChatPanel = ({
         }
         setStreamingMessageId(null);
         setIsSending(false);
-        setContextStatus((prev) => {
-          if (prev !== "pending") return prev;
-          return contextUsageRef.current ? "ready" : "idle";
-        });
       }
     },
     [
@@ -1824,7 +1786,6 @@ const ChatPanel = ({
       completionsStream,
       onFilesUpdated,
       onOpenWorkspaceFile,
-      onAttachmentsAvailable,
       token,
       updateConversationTitle,
       scheduleAssistantReasoningFlush,
@@ -1869,7 +1830,7 @@ const ChatPanel = ({
     clearPendingInteraction,
   });
 
-  const { handleRateMessage, handleDeleteMessage, handleRegenerateMessage, handleRewindLatestTurn } = useChatMessageActions({
+  const { handleRateMessage, handleDeleteMessage, handleRegenerateMessage } = useChatMessageActions({
     token,
     activeConversationId: activeConversation?.id,
     isSending,
@@ -1880,46 +1841,22 @@ const ChatPanel = ({
     setMessageRatings,
     selectedSkills,
     handleSend,
-    onFilesUpdated,
   });
-
-  const activeConversationTitle = useMemo(
-    () => activeConversation?.title || defaultHeaderTitle,
-    [activeConversation?.title, defaultHeaderTitle]
-  );
-
-  const handleUseSkill = useCallback((skillName: string) => {
-    setSelectedSkills((prev) => (prev.includes(skillName) ? prev : [...prev, skillName]));
-  }, []);
 
   const showInitialLoading = !isInitialized && messages.length === 0;
 
   const chatPanelViewContextValue = useMemo(
     () => ({
-      height,
-      hideHeader,
       customHeader,
       t,
       activeConversationId: activeConversation?.id,
-      conversations,
-      contextUsage,
       goalStatus,
-      contextStatus,
-      messageCount: messages.length,
       model,
       modelLoading,
       modelOptions,
       modelGroups,
       onChangeModel: handleChangeModel,
       onChangeMode: setChatMode,
-      onDeleteAllConversations: () => deleteAllConversations(),
-      onDeleteConversation: (id: string) => void deleteConversation(id),
-      onNewConversation: () => {
-        setContextUsageSnapshot(null);
-        startNewConversation();
-      },
-      onSelectConversation: selectConversation,
-      activeConversationTitle,
       scrollRef,
       onScroll: (event: { currentTarget: { scrollHeight: number; scrollTop: number; clientHeight: number } }) => {
         const el = event.currentTarget;
@@ -1928,7 +1865,6 @@ const ChatPanel = ({
       },
       showInitialLoading,
       emptyStateTitle,
-      emptyStateDescription,
       messages,
       chatInteractionContextValue,
       isLoadingConversation,
@@ -1937,32 +1873,24 @@ const ChatPanel = ({
       onDeleteMessage: (messageId: string) => void handleDeleteMessage(messageId),
       onRateMessage: (messageId: string, rating: MessageRating) => void handleRateMessage(messageId, rating),
       onRegenerateMessage: (messageId: string) => void handleRegenerateMessage(messageId),
-      onRewindLatestTurn: () => void handleRewindLatestTurn(),
       streamingMessageId,
       thinkingEnabled,
       reasoningEffort,
       chatMode,
       selectedModelSupportsReasoning,
-      thinkingTooltipEnabled,
-      thinkingTooltipDisabled,
       selectedSkills,
       skillOptions,
       fileOptions,
-      addFileRequest,
       onChangeThinkingEnabled: handleChangeThinkingEnabled,
       onChangeReasoningEffort: handleChangeReasoningEffort,
       onChangeSelectedSkills: setSelectedSkills,
       onUploadFiles: prepareUploadFiles,
       onSend: handleSend,
       onStop: handleStop,
-      hideSkillsManager,
-      isSkillsOpen,
-      onCloseSkills: () => setIsSkillsOpen(false),
       token,
       onFilesApplied: onFilesUpdated,
       artifactRevision,
       onOpenWorkspaceFile,
-      onUseSkill: handleUseSkill,
       workspaceComposer,
       selectionQuotes,
       focusInputSignal,
@@ -1985,32 +1913,18 @@ const ChatPanel = ({
       onDeleteSideChatThread: sideChats.deleteThread,
     }),
     [
-      height,
-      hideHeader,
       customHeader,
       t,
       activeConversation?.id,
-      conversations,
-      contextUsage,
       goalStatus,
-      contextStatus,
-      messages.length,
       model,
       modelLoading,
       modelOptions,
       modelGroups,
       handleChangeModel,
-      deleteAllConversations,
-      deleteConversation,
-      setContextUsageSnapshot,
-      selectConversation,
-      startNewConversation,
-      loadConversation,
-      activeConversationTitle,
       scrollRef,
       showInitialLoading,
       emptyStateTitle,
-      emptyStateDescription,
       messages,
       chatInteractionContextValue,
       isLoadingConversation,
@@ -2019,31 +1933,24 @@ const ChatPanel = ({
       handleDeleteMessage,
       handleRateMessage,
       handleRegenerateMessage,
-      handleRewindLatestTurn,
       streamingMessageId,
       thinkingEnabled,
       reasoningEffort,
       chatMode,
       selectedModelSupportsReasoning,
-      thinkingTooltipEnabled,
-      thinkingTooltipDisabled,
       selectedSkills,
       skillOptions,
       fileOptions,
-      addFileRequest,
       handleChangeThinkingEnabled,
       handleChangeReasoningEffort,
       setSelectedSkills,
       prepareUploadFiles,
       handleSend,
       handleStop,
-      hideSkillsManager,
-      isSkillsOpen,
       token,
       onFilesUpdated,
       artifactRevision,
       onOpenWorkspaceFile,
-      handleUseSkill,
       workspaceComposer,
       selectionQuotes,
       focusInputSignal,
@@ -2069,7 +1976,7 @@ const ChatPanel = ({
 
   return (
     <ChatPanelViewProvider value={chatPanelViewContextValue}>
-      <ChatPanelView />
+      <ChatPanelView workspacePanel={workspacePanel} />
     </ChatPanelViewProvider>
   );
 };

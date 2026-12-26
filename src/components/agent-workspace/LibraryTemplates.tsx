@@ -2,8 +2,9 @@ import { withAuthHeaders } from "@features/auth/client/authClient";
 import { workbookTemplates } from "@/types/libraryWorkbookTemplates";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuList, Modal, ModalBody, ModalCloseButton, ModalContent, ModalHeader, ModalOverlay, Input, SimpleGrid, Box, Button, Flex, Heading, IconButton, Text } from "@chakra-ui/react";
-import { FileText, Presentation, Upload, BookOpen, ChartNoAxesColumn, GraduationCap, Calendar, Notebook, ClipboardList, Plane, Plus, MoreHorizontal, Search, Target, Wallet, X } from "lucide-react";
+import { FileText, Presentation, Upload, BookOpen, Plus, MoreHorizontal, Search, X } from "lucide-react";
 
+import { templates } from "./pageTemplates";
 import LibraryMarkdown from "./LibraryMarkdown";
 
 function TemplatePreview({body}: {body: string}) {
@@ -15,22 +16,7 @@ function TemplatePreview({body}: {body: string}) {
               </Text>)}</>;
 }
 
-export const templates = [
-  { name:"页面使用指南", pageTitle:"页面入门指南", body:"试着把这页变成一份旅行计划，边写边熟悉资料空间。\n\n## 开始使用\n\n- [ ] 把页面标题改成目的地，在正文里写下出发日期。\n- [ ] 在桌面端点击「保存」，另起一行输入 /page 并按回车，创建一个记录住宿备选的子页面。\n- [ ] 用右上角的「分享」邀请同行的人查看行程。\n\n## 在聊天中使用页面\n\n另起一行输入 @ChatGPT 和你的问题，按回车即可带着页面内容打开聊天。也可以点击「在聊天中引用」。如果只想讨论某一天的安排，先选中那段文字，再点击「引用选中文字」。\n\n## 试着问问 ChatGPT\n\n- 根据这份行程，列出出发前需要确认的三件事。\n- 把每天的计划整理成表格，标出仍然缺少的信息。", icon:GraduationCap, color:"#008cff" },
-  { name:"待办事项清单", body:"## 今天\n\n### 首要任务\n\n- [ ] 进行推进系统测试\n- [ ] 验证航线计算结果\n- [ ] 检查燃料箱\n\n### 如果时间允许\n\n- [ ] 检查辐射防护罩\n- [ ] 测试通信系统\n- [ ] 撰写状态报告", icon:Notebook, color:"#14b95d" },
-  { name:"项目跟踪表", body:"## 🔴 需要立即处理\n\n- 发布前通信系统测试\n\n## ⛰️ 里程碑\n\n| 里程碑 | 状态 |\n| --- | --- |\n| ☐ 项目简介 | 已完成 |\n| ☐ 原型评审 | 处理中 |\n| ☐ 发布准备 | 即将开始 |", icon:ChartNoAxesColumn, color:"#168cff" },
-  { name:"Trip planner", body:"Travelers: Maya and Sam\nPace: One main activity a day\n\n🧭 The plan\n\nPlan two nights near a mountain observatory.", icon:Plane, color:"#168cff" },
-  { name:"Weekly planner", body:"🎯 Priorities\n\n- [ ] Confirm plans\n- [ ] Review progress\n\n📅 Schedule", icon:Calendar, color:"#d26e69" },
-  { name:"Budget tracker", body:"Monthly budget\n\nIncome\n\nExpenses\n\nSavings goals", icon:Wallet, color:"#1a995e" },
-  { name:"Apartment hunter", body:"Apartment shortlist\n\nAddress and neighborhood\nMonthly rent and utilities\nViewing date\n\nQuestions for the landlord", icon:ClipboardList, color:"#168cff" },
-  { name:"Personal goals", body:"My goals\n\nGoal\nWhy it matters\nNext step\n\nWeekly reflection", icon:Target, color:"#14b95d" },
-  { name:"周报", body:"本周进展\n\n已完成的工作\n\n风险与阻碍\n\n下周计划", icon:Calendar, color:"#168cff" },
-  { name:"反馈跟踪表", body:"待处理反馈\n\n反馈内容\n来源\n负责人\n处理状态\n\n后续跟进", icon:ClipboardList, color:"#14b95d" },
-  { name:"更新日志", body:"版本与日期\n\n新增功能\n\n改进\n\n问题修复", icon:BookOpen, color:"#168cff" },
-  { name:"Feature backlog", body:"Feature requests\n\nUser need\nPriority\nOwner\n\nNext steps", icon:ClipboardList, color:"#168cff" },
-  { name:"Learning plan", body:"Learning objective\n\nTopics to explore\nResources\nPractice activities\n\nProgress review", icon:BookOpen, color:"#14b95d" },
-  { name:"Event Plan", body:"Event overview\n\nDate and venue\nGuests\nAgenda\n\nPreparation checklist", icon:Calendar, color:"#d26e69" },
-];
+export { templates } from "./pageTemplates";
 const slideTemplates = [
   "Photography Portfolio",
   "Creative Campaign Brief",

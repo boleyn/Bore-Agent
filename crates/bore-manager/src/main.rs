@@ -42,6 +42,25 @@ struct Frame {
     timeout_ms: Option<u64>,
     op: Option<String>,
     run_id: Option<String>,
+    #[serde(default, rename = "frame", deserialize_with = "pty_io")]
+    pty_io: bool,
+}
+
+// Keep arbitrary turn payloads opaque. Only inspect the nested operation,
+// without allocating a second copy of a potentially large seed or snapshot.
+fn pty_io<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    struct Rpc {
+        op: String,
+    }
+    let raw = <&serde_json::value::RawValue>::deserialize(deserializer)?.get();
+    Ok(raw.starts_with('{')
+        && serde_json::from_str::<Rpc>(raw).is_ok_and(|rpc| {
+            matches!(
+                rpc.op.as_str(),
+                "pty_read" | "pty_write" | "pty_resize" | "pty_close"
+            )
+        }))
 }
 
 struct StateData {
@@ -124,7 +143,11 @@ fn status(state: &str) -> Response {
     Json(json!({"status":state})).into_response()
 }
 fn ready(id: &str) -> Response {
-    Json(json!({"status":"ready","sandboxId":&id[..12],"runtime":"hermes"})).into_response()
+    Json(json!({
+        "status":"ready", "sandboxId":&id[..12], "runtime":"hermes",
+        "hostname":docker::WORKER_HOSTNAME, "username":docker::WORKER_USER
+    }))
+    .into_response()
 }
 
 impl Manager {
@@ -194,10 +217,11 @@ impl Manager {
             return Ok(error(StatusCode::BAD_REQUEST, "invalid_agent_request"));
         }
 
-        // next and cancel address live turns. Recreating a container here loses
-        // the turn and adds an Engine round trip to every model stream packet.
-        let continuation =
-            action == "/agent" && matches!(frame.op.as_deref(), Some("next" | "cancel"));
+        // Live turns and open terminals belong to the current worker. Avoid an
+        // Engine round trip per token or keystroke. pty_open still starts it.
+        let continuation = action == "/agent"
+            && (matches!(frame.op.as_deref(), Some("next" | "cancel"))
+                || (frame.op.as_deref() == Some("rpc") && frame.pty_io));
         let allocate = !continuation && matches!(action, "/ensure" | "/exec" | "/agent");
         let Some(host) = self.fleet.get(key, allocate) else {
             return Ok(match action {

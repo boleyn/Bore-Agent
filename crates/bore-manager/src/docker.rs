@@ -18,6 +18,8 @@ const OWNER: &str = "bore.worker.owner";
 const ICC: &str = "com.docker.network.bridge.enable_icc";
 const CONTROL: &str = "/run/bore";
 const API: &str = "http://localhost/v1.47";
+pub const WORKER_HOSTNAME: &str = "bore-cloud";
+pub const WORKER_USER: &str = "bore";
 pub const MAX_BODY: usize = 140 * 1024 * 1024;
 
 fn client(path: &Path) -> Result<Client> {
@@ -192,15 +194,21 @@ impl Docker {
     fn config(&self, key: &str) -> Value {
         json!({
             "Image": self.image, "Labels": {(LABEL): self.scope, (OWNER): key},
-            "User": "1000:1000",
+            // Hostnames are local to each worker's UTS namespace. Docker IDs,
+            // owner labels and home volume names remain distinct per account.
+            "Hostname": WORKER_HOSTNAME, "User": "1000:1000",
             "Entrypoint": ["/usr/local/bin/bore-host", "worker"], "Cmd": [],
-            "Env": ["FASTGPT_WORKDIR=/workspace", "BORE_CLOUD_RUNTIME=hermes", format!("BORE_WORKSPACE_KEY={key}")],
+            "Env": [format!("USER={WORKER_USER}"), format!("LOGNAME={WORKER_USER}"),
+                "HOME=/home/user", "FASTGPT_WORKDIR=/home/user", "BORE_CLOUD_RUNTIME=hermes", format!("BORE_WORKSPACE_KEY={key}")],
             "HostConfig": {
                 "Init": true, "NetworkMode": self.network,
                 "Memory": 2147483648_u64, "NanoCpus": 1000000000, "PidsLimit": 256,
-                "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges:true"],
+                // sudo needs setuid execution. Keep the capability bounding
+                // set limited to user switching, sudo audit, process and file management.
+                "CapDrop": ["ALL"],
+                "CapAdd": ["SETUID", "SETGID", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETFCAP", "AUDIT_WRITE"],
                 "Mounts": [
-                    {"Type":"volume","Source":format!("{}-home", self.name(key)),"Target":"/workspace"},
+                    {"Type":"volume","Source":format!("{}-home", self.name(key)),"Target":"/home"},
                     {"Type":"volume","Source":self.socket_volume,"Target":"/run/worker","ReadOnly":true,"VolumeOptions":{"Subpath":key}}
                 ]
             }

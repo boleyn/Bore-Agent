@@ -1,5 +1,5 @@
 export type ProjectWorkspace =
-  | { kind: "remote-vm"; directoryName: string }
+  | { kind: "remote-vm"; directoryName: string; legacyDirectoryName?: string }
   | { kind: "connector"; deviceId: string; grantId: string; workdir: string };
 
 export type DeviceAccess =

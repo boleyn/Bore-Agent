@@ -48,20 +48,6 @@ const toSideChatThread = (doc: SideChatDoc): SideChatThread => ({
   updatedAt: (doc.updateTime instanceof Date ? doc.updateTime : new Date()).toISOString(),
 });
 
-export const listSideChats = async (
-  token: string,
-  chatId: string
-): Promise<SideChatThread[]> => {
-  if (!token || !chatId) return [];
-  const collection = await getCollection();
-  const docs = await collection
-    .find({ token, chatId })
-    .sort({ updateTime: -1 })
-    .limit(50)
-    .toArray();
-  return docs.map(toSideChatThread);
-};
-
 export const getSideChat = async (
   token: string,
   chatId: string,
@@ -131,15 +117,4 @@ export const upsertSideChat = async ({
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };
-};
-
-export const deleteSideChat = async (
-  token: string,
-  chatId: string,
-  threadId: string
-): Promise<boolean> => {
-  if (!token || !chatId || !threadId) return false;
-  const collection = await getCollection();
-  const result = await collection.deleteOne({ token, chatId, threadId });
-  return result.deletedCount > 0;
 };

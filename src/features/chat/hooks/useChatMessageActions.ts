@@ -5,7 +5,6 @@ import type { ConversationMessage } from "@/types/conversation";
 import { updateMessageFeedback } from "../services/feedback";
 import {
   deleteConversationMessageById,
-  rewindLatestConversationTurn,
   truncateConversationFromMessageId,
 } from "../services/conversations";
 import type { ChatInputSubmitPayload } from "../types/chatInput";
@@ -30,7 +29,6 @@ export const useChatMessageActions = ({
   setMessageRatings,
   selectedSkills,
   handleSend,
-  onFilesUpdated,
 }: {
   token: string;
   activeConversationId?: string;
@@ -49,7 +47,6 @@ export const useChatMessageActions = ({
       continueAssistantMessageId?: string;
     }
   ) => Promise<void>;
-  onFilesUpdated?: (files: Record<string, { code: string }>) => void;
 }) => {
   const handleRateMessage = useCallback(
     async (messageId: string, nextRating: MessageRating) => {
@@ -262,61 +259,9 @@ export const useChatMessageActions = ({
     ]
   );
 
-  const handleRewindLatestTurn = useCallback(async () => {
-    if (isSending) return false;
-    const snapshot = [...messages];
-    const lastAssistantIndex = [...snapshot]
-      .map((message, index) => ({ message, index }))
-      .reverse()
-      .find(({ message }) => message.role === "assistant" && Boolean(message.id))?.index ?? -1;
-    if (lastAssistantIndex < 0) return false;
-
-    let anchorUserIndex = -1;
-    for (let index = lastAssistantIndex - 1; index >= 0; index -= 1) {
-      if (snapshot[index].role === "user" && snapshot[index].id) {
-        anchorUserIndex = index;
-        break;
-      }
-    }
-    if (anchorUserIndex < 0) return false;
-
-    const conversationId = activeConversationId;
-    if (!conversationId) return false;
-    const rewindResult = await rewindLatestConversationTurn(token, conversationId);
-    if (!rewindResult.success) return false;
-    const nextMessages = snapshot.slice(0, anchorUserIndex);
-    setMessages(nextMessages);
-    setMessageRatings((prev) => {
-      const next = { ...prev };
-      for (const message of snapshot.slice(anchorUserIndex)) {
-        if (!message.id) continue;
-        delete next[message.id];
-      }
-      return next;
-    });
-    if (streamingMessageId && snapshot.slice(anchorUserIndex).some((message) => message.id === streamingMessageId)) {
-      setStreamingMessageId(null);
-    }
-    if (rewindResult.files && onFilesUpdated) {
-      onFilesUpdated(rewindResult.files);
-    }
-    return true;
-  }, [
-    activeConversationId,
-    isSending,
-    messages,
-    onFilesUpdated,
-    setMessageRatings,
-    setMessages,
-    setStreamingMessageId,
-    streamingMessageId,
-    token,
-  ]);
-
   return {
     handleRateMessage,
     handleDeleteMessage,
     handleRegenerateMessage,
-    handleRewindLatestTurn,
   };
 };

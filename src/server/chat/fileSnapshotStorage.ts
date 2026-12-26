@@ -77,27 +77,3 @@ export const saveChatFileSnapshot = async ({
     await col.deleteMany({ _id: { $in: overflowDocs.map((doc) => doc._id) } });
   }
 };
-
-export const getChatFileSnapshotByAssistantMessageId = async ({
-  token,
-  chatId,
-  assistantMessageId,
-}: {
-  token: string;
-  chatId: string;
-  assistantMessageId: string;
-}): Promise<SnapshotFileMap | null> => {
-  const safeToken = token.trim();
-  const safeChatId = chatId.trim();
-  const safeAssistantMessageId = assistantMessageId.trim();
-  if (!safeToken || !safeChatId || !safeAssistantMessageId) return null;
-  const col = await getCollection();
-  const doc = await col.findOne({
-    token: safeToken,
-    chatId: safeChatId,
-    assistantMessageId: safeAssistantMessageId,
-  });
-  if (!doc?.files || typeof doc.files !== "object") return null;
-  const normalized = normalizeFiles(doc.files);
-  return Object.keys(normalized).length > 0 ? normalized : {};
-};

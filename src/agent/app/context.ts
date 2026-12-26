@@ -1,4 +1,4 @@
-export const MODEL_CONTEXT_WINDOW_DEFAULT = 200_000;
+const MODEL_CONTEXT_WINDOW_DEFAULT = 200_000;
 
 export function getContextWindowForModel(model: string): number {
   const trimmed = (model || "").trim();
@@ -10,7 +10,7 @@ export function getContextWindowForModel(model: string): number {
   return MODEL_CONTEXT_WINDOW_DEFAULT;
 }
 
-export type TokenBudgetPayload = {
+type TokenBudgetPayload = {
   used: number;
   total: number;
   percentage: number;

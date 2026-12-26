@@ -1,8 +1,7 @@
 import type { ChatCompletionContentPart, ChatCompletionMessageParam } from "openai/resources/chat/completions";
-import type { ChatCompletionMessageParam as CompatMessageParam } from "@aistudio/ai/compat/global/core/ai/type";
-import { sdkContentToText } from "@shared/chat/sdkMessages";
+import { sdkContentToText, type SdkMessagePayload } from "@shared/chat/sdkMessages";
 
-export const normalizeMessageContent = (content: unknown): string => {
+const normalizeMessageContent = (content: unknown): string => {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return sdkContentToText(content);
   const parts: string[] = [];
@@ -23,19 +22,18 @@ export const normalizeMessageContent = (content: unknown): string => {
   return parts.join("\n") || sdkContentToText(content);
 };
 
-export const extractSystemDirectives = (messages: CompatMessageParam[]): string[] =>
+export const extractSystemDirectives = (messages: SdkMessagePayload[]): string[] =>
   messages
     .filter((m) => m.role === "system")
-    .map((m) => normalizeMessageContent((m as { content?: unknown }).content).trim())
+    .map((m) => normalizeMessageContent(m.content).trim())
     .filter(Boolean);
 
-export const extractCurrentAttachments = (messages: CompatMessageParam[]): string[] => {
+export const extractCurrentAttachments = (messages: SdkMessagePayload[]): string[] => {
   const lastUser = [...messages].reverse().find((m) => m.role === "user");
-  const content = (lastUser as { content?: unknown } | undefined)?.content;
+  const content = lastUser?.content;
   if (!Array.isArray(content)) return [];
   return content
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-    .filter((item) => item.type === "attachment")
+    .filter((item) => item?.type === "attachment")
     .map((item) => {
       const name = typeof item.name === "string" ? item.name.trim() : "file";
       const filePath = typeof item.storage_path === "string" ? item.storage_path.trim() : "";
@@ -44,7 +42,7 @@ export const extractCurrentAttachments = (messages: CompatMessageParam[]): strin
 };
 
 /** 从历史消息的 additional_kwargs 中提取用户在上一轮提交的交互审批/回答，附带给模型继续执行 */
-export const extractInteractionNotes = (historyMessages: unknown): string[] => {
+const extractInteractionNotes = (historyMessages: unknown): string[] => {
   if (!Array.isArray(historyMessages)) return [];
   const notes: string[] = [];
   for (const raw of historyMessages) {
@@ -83,14 +81,14 @@ export const extractInteractionNotes = (historyMessages: unknown): string[] => {
 };
 
 export const toOpenAIHistory = (
-  messages: CompatMessageParam[],
+  messages: SdkMessagePayload[],
   historyMessages?: unknown,
 ): ChatCompletionMessageParam[] => {
   const result: ChatCompletionMessageParam[] = [];
   for (const entry of messages) {
     if (!entry || typeof entry !== "object") continue;
     if (entry.role !== "user" && entry.role !== "assistant") continue;
-    const content = normalizeMessageContent((entry as { content?: unknown }).content).trim();
+    const content = normalizeMessageContent(entry.content).trim();
     if (entry.role === "user" && Array.isArray(entry.content)) {
       const blocks: ChatCompletionContentPart[] = [];
       for (const item of entry.content as unknown[]) {

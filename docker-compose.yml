@@ -27,8 +27,6 @@ services:
       args:
         NPM_REGISTRY: https://registry.npmmirror.com
         NODE_IMAGE: docker.1ms.run/library/node:24.24.0-alpine
-        PIP_INDEX_URL: https://pypi.mirrors.ustc.edu.cn/simple
-        PIP_TRUSTED_HOST: pypi.mirrors.ustc.edu.cn
     ports:
       - 18367:3000
     env_file:
@@ -39,16 +37,11 @@ services:
       RIPGREP_PATH: /usr/bin/rg
       NPM_REGISTRY: https://registry.npmmirror.com
       NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
-      PIP_INDEX_URL: https://pypi.mirrors.ustc.edu.cn/simple
-      PIP_TRUSTED_HOST: pypi.mirrors.ustc.edu.cn
       CHAT_MODEL_CONFIG_FILE: config/config.json
       AISTUDIO_CUSTOMIZATION_DIR: /app/data/customization
 
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
 
-      AGENT_SKILL_FILE: skills/aistudio-mcp-code-workflow/SKILL.md
-
-      STORAGE_VENDOR: minio
       STORAGE_REGION: us-east-1
       STORAGE_S3_FORCE_PATH_STYLE: "true"
       STORAGE_S3_MAX_RETRIES: "3"
@@ -59,9 +52,6 @@ services:
       AGENT_SANDBOX_SYNC_MAX_FILES: "5000"
       AGENT_SANDBOX_SYNC_MAX_TOTAL_BYTES: "104857600"
       AGENT_SANDBOX_SYNC_MAX_FILE_BYTES: "26214400"
-
-      # 自动压缩阈值覆盖（默认为根据模型动态计算，设置为 80 可以在使用 80% 上下文时主动触发压缩）
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80"
 
     volumes:
       - ./config:/app/config:ro

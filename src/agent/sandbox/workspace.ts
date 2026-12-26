@@ -16,7 +16,7 @@ import {
   uploadObjectToStorage,
 } from '@server/storage/s3'
 
-export type ProjectFilesInput = Record<string, { code?: string }>
+type ProjectFilesInput = Record<string, { code?: string }>
 
 const STORAGE_ENV_KEYS = [
   'STORAGE_ACCESS_KEY_ID',
@@ -214,7 +214,7 @@ async function persistWorkspaceToS3(
   }
 }
 
-export type AgentSandboxWorkspace = {
+type AgentSandboxWorkspace = {
   workspaceRoot: string
   projectRoot: string
   workspaceKey: string
@@ -295,18 +295,4 @@ export async function prepareAgentSandboxWorkspace(params: {
       )
     },
   }
-}
-
-export async function clearAgentSandboxWorkspace(params: {
-  baseCwd: string
-  workspaceIdentity: string
-}): Promise<void> {
-  const workspaceKey = sanitizeWorkspaceKey(params.workspaceIdentity)
-  const workspaceRoot = path.resolve(
-    params.baseCwd,
-    '.aistudio',
-    'sandboxes',
-    workspaceKey,
-  )
-  await fsRm(workspaceRoot, { recursive: true, force: true })
 }

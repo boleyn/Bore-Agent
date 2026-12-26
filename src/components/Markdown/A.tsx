@@ -4,7 +4,7 @@ import MyIcon from '@/components/common/MyIcon';
 import MyTooltip from '@/components/common/MyTooltip';
 import React, { useMemo } from 'react';
 import { isObjectId } from '@/global/common/string/utils';
-import { getFileIcon } from '@fastgpt/global/common/file/icon';
+import { getFileIcon } from '@/global/common/file/icon';
 import type { OutLinkChatAuthProps } from '@/global/support/permission/chat';
 import { ChatGptSkillsNavIcon } from "@components/customize/CustomizeIcons";
 import { getSkillDisplayName } from "@/features/chat/utils/chatPanelUtils";

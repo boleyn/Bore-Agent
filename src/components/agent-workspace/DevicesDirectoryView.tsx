@@ -67,7 +67,8 @@ type PairedDeviceItem = {
 
 type CloudHostInfo = {
   status: CloudHostStatus;
-  sandboxId?: string;
+  username?: string;
+  hostname?: string;
   runtime?: string;
   host?: string;
   updatedAt?: string;
@@ -277,8 +278,8 @@ export default function DevicesDirectoryView() {
       id: "cloud-host-default",
       category: "cloud",
       name: "我的云服务器",
-      subtitle: cloudHost?.sandboxId
-        ? `${cloudHost.runtime === "hermes" ? "Hermes Agent" : "内置云端主机"} · ${cloudHost.sandboxId}`
+      subtitle: cloudHost?.hostname && cloudHost.username
+        ? `${cloudHost.runtime === "hermes" ? "Hermes Agent" : "内置云端主机"} · ${cloudHost.username}@${cloudHost.hostname}`
         : "内置云端执行环境",
       statusLabel: cloudMeta.label,
       statusDotColor: cloudMeta.dotColor,

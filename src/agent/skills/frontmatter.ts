@@ -1,6 +1,6 @@
 import { load, JSON_SCHEMA } from "js-yaml";
 
-export type SkillMetadata = {
+type SkillMetadata = {
   name?: string;
   tools?: string[];
   description?: string;

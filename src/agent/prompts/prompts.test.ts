@@ -69,3 +69,14 @@ test("introduces Bore in the user's cloud computer project", () => {
   expect(prompt).toContain("active project directory on the user's cloud computer");
   expect(prompt).not.toContain("DeviceBash");
 });
+
+test("cloud tasks use the worker's real current directory and relative file list", () => {
+  const cloud = {
+    ...context, sandboxKind: "remote-vm" as const, projectRoot: "/home/user/projects/云电脑 测试",
+    projectFilePaths: ["/check.txt"], toolNames: new Set(["Bash", "Read"]),
+  };
+  const prompt = buildSystemPrompt(cloud);
+  expect(prompt).toContain(cloud.projectRoot);
+  expect(prompt).not.toContain("virtual absolute");
+  expect(buildTurnContext(cloud)).toContain("\ncheck.txt");
+});

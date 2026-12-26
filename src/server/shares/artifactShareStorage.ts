@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { getMongoDb } from "@server/db/mongo";
-import { deleteStorageObjects, getObjectFromStorage, uploadObjectToStorage } from "@server/storage/s3";
+import { getObjectFromStorage, uploadObjectToStorage } from "@server/storage/s3";
 
-export type ArtifactShareMember = { userId: string; username: string; canEdit?: boolean; invitedAt?: string };
+type ArtifactShareMember = { userId: string; username: string; canEdit?: boolean; invitedAt?: string };
 
 type ArtifactShare = {
   _id: string;
@@ -82,16 +82,6 @@ export async function updateArtifactShareMember(id: string, ownerId: string, mem
 
 export async function readArtifactShareSnapshot(id: string) {
   return getObjectFromStorage({ key: objectKey(id), bucketType: "private" });
-}
-
-
-export async function deleteProjectArtifactShares(projectToken: string) {
-  const shares = await collection();
-  const records = await shares.find({ projectToken }, { projection: { _id: 1 } }).toArray();
-  if (!records.length) return;
-  const ids = records.map(({ _id }) => _id);
-  await deleteStorageObjects({ keys: ids.map(objectKey), bucketType: "private" });
-  await shares.deleteMany({ projectToken, _id: { $in: ids } });
 }
 
 export async function listReceivedArtifactShares(userId:string) {

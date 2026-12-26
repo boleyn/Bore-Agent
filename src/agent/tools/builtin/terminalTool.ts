@@ -9,8 +9,8 @@ export const BashTool = defineTool<{ command: string; timeout?: number; cwd?: st
   name: "Bash",
   toolset: "terminal",
   description: [
-    "Run a shell command with its working directory set to the workspace. The cwd parameter uses virtual paths rooted at `/`.",
-    "Inside command text use workspace-relative paths (e.g. bash ./script.sh or cat .aistudio/context/output.txt). Absolute shell paths refer to the execution host, not the virtual file-tool root; they are not rewritten.",
+    "Run a shell command with its working directory set to the workspace. Use cwd to select a subdirectory.",
+    "Inside command text use relative paths (e.g. bash ./script.sh) or actual absolute paths on the execution host.",
     "Use it for installing packages, running scripts, tests, git, etc.",
     "Do NOT start long-running dev servers; for frontend preview use compile_project instead.",
     "Prefer the Read/Write/Edit/Glob/Grep tools for file operations.",
@@ -20,7 +20,7 @@ export const BashTool = defineTool<{ command: string; timeout?: number; cwd?: st
     properties: {
       command: { type: "string", description: "The command to execute" },
       timeout: { type: "number", description: `Timeout in ms (default ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS})` },
-      cwd: { type: "string", description: "Virtual working directory (default /)" },
+      cwd: { type: "string", description: "Working directory (defaults to the project directory)" },
       description: { type: "string", description: "Short description of what this command does" },
     },
     required: ["command"],

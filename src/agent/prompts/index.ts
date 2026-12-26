@@ -1,8 +1,9 @@
 import type { SandboxKind } from "../sandbox";
 import type { SkillSummary } from "../skills/workspace";
 
-export type PromptContext = {
+type PromptContext = {
   sandboxKind: SandboxKind;
+  projectRoot?: string;
   toolNames: ReadonlySet<string>;
   permissionMode: string;
   selectedSkills: string[];
@@ -35,7 +36,12 @@ export function buildSystemPrompt(params: PromptContext): string {
       params.sandboxKind === "remote-vm"
         ? "Use search_tools to discover additional tools and call_dynamic_tool to execute them. Read instructionSkills with skill_view when available. Only use tools exposed for the current mode."
         : "Tools are progressively disclosed: use search_tools to discover the exact schema, then call_dynamic_tool to execute it. Load any instructionSkills returned by discovery with Skill before executing the tool. An empty search lists capability groups. Read, Bash and Skill are directly callable when available. Use the current capability overview for general questions. Use selected skill instructions supplied with this turn directly. Load Skill for other skills, truncated instructions, or named references.",
-      "File-tool paths and Bash cwd use virtual absolute paths rooted at `/` (e.g. `/src/App.tsx`). Inside shell command text use workspace-relative paths; absolute shell paths are not remapped.",
+      params.sandboxKind === "remote-vm"
+        ? [
+            params.projectRoot ? `The current project directory is ${JSON.stringify(params.projectRoot)}.` : "Use pwd to check the current project directory.",
+            "File tools and Bash share this directory. Use relative paths within it or their full absolute paths. Quote paths containing spaces in shell commands. When asked where a file is, give its actual absolute path. Prefer the current directory over old paths in chat history.",
+          ].join(" ")
+        : "File-tool paths and Bash cwd use virtual absolute paths rooted at `/` (e.g. `/src/App.tsx`). Inside shell command text use workspace-relative paths; absolute shell paths are not remapped.",
       "If validation rejects a tool call before execution, correct the reported arguments and try again. Respect permission denials. If execution may already have happened, inspect the outcome before repeating an action.",
       ...(!params.isSubagent && params.toolNames.has("Agent") ? [
         "For independent investigations, discover Agent and issue explore or review calls together in one response. Give each a distinct question, evidence requirements and expected output. Synthesize every result and report failures. Handle small or dependent steps directly. Use background only for detached work or when you can work concurrently; use AgentTask wait before answering if the result is needed.",
@@ -118,7 +124,9 @@ export function buildTurnContext(params: PromptContext): string {
   }
 
   if (params.projectFilePaths.length > 0) {
-    const shown = params.projectFilePaths.slice(0, 80);
+    const shown = params.projectFilePaths.slice(0, 80).map(file =>
+      params.sandboxKind === "remote-vm" ? file.replace(/^\/+/, "") : file,
+    );
     parts.push(
       `Project files in scope (${params.projectFilePaths.length}):\n${shown.join("\n")}`,
     );

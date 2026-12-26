@@ -51,6 +51,8 @@ sequenceDiagram
 
 ### 云端的一轮请求
 
+云电脑里的 Shell、Python 和文件工具共用真实项目目录。例如在「周报」项目中，`pwd -P` 返回 `/home/user/projects/周报`，`Read` 可以直接读取 `/home/user/projects/周报/check.txt` 或 `check.txt`。旧工具请求中的 `/check.txt` 仍可读取项目文件。编辑器和历史版本保留项目相对路径，网页会将本项目的绝对路径链接解析为对应文件。
+
 1. `bore-host` 在项目目录启动镜像内的 `/opt/hermes/venv/bin/python -I -u /opt/bore/hermes-runtime/runner.py`。子进程只获得运行需要的环境，`HERMES_HOME` 指向当前账号的持久卷。
 2. [Python 入口](../projects/hermes-runtime/runner.py)调用 `AIAgent.run_conversation`，传入本轮消息、历史、提示词和获准使用的工具。Hermes 决定何时请求模型、执行哪项工具及何时结束。模型客户端通过标准输入输出与 Rust 宿主交换消息，平台密钥留在 Web 服务。
 3. Hermes 直接处理 `skills_list`、`skill_view` 和 `memory`。文件、命令、审批与平台工具通过宿主执行。`session_search` 由 Web 侧带上已验证的账号、项目与会话信息，在 Rust 内部接口检索 MongoDB。
@@ -62,6 +64,28 @@ sequenceDiagram
 - **桌面**通过已授权的 WebSocket 会话分片传输。连接器启动 `bore-host stdio`，每行一条 JSON。一次会话复用同一进程，子任务有独立的 `runId`。设备暂停、授权撤销或失联会关闭进程。桌面进程占用一个执行槽，支持前台子任务及并行只读研究，独立后台委派限其他支持的宿主。
 - **协议 v2** 使用 `protocolVersion`、`runId`、`op` 和可选的 `frame`。云端还绑定 `workspaceKey` 与 `projectDirectory`。操作包括 `start`、`next`、`cancel`、`rpc`。宿主通过 `model` 与 `more` 接收模型流，通过 `tool` 或 `parallel` 请求平台工具，返回 `poll`、`done` 或 `error`。工具审批由网关确认，计划模式在宿主再次检查写权限。旧版执行器不能运行新会话，请同时更新 Web、调度器和桌面连接器。
 - **平台能力**包括 MCP、项目资料、计划审批、定时任务和额外设备访问。网页会话依赖网关，即使模型选择直连，进度、审批、计划和结果仍会经过工作台。需要离线于工作台运行时请使用 CLI。
+
+### 右侧工作区
+
+浏览器按项目和对话把右侧工作区状态写入当前标签页的 `sessionStorage`。刷新时还原标签顺序、当前选择、分栏宽度、完整视图、收起状态、搜索输入和文件版本。侧边聊天按线程保留引用和输入草稿，刷新不会自动发送消息。
+
+点击「页面」直接进入[富文本编辑器](../src/components/agent-workspace/WorkspacePages.tsx)。每个标签对应一份文档。空白页不占用资料空间，开始编辑或应用模板后会自动保存，也可以按 ⌘/Ctrl + S。点右上角头像可切换到资料空间中已有的页面。
+
+- 页面以 Markdown 存储，支持清单、表格、标题、代码块和图片。在图片按钮中选择图片，或直接粘贴、拖入 JPEG、PNG、WebP 图片，编辑器会根据页面余量压缩图片。每页最多 500,000 个 UTF-16 代码单元，包含图片的编码。
+- [页面状态](../src/components/agent-workspace/workspacePageState.ts)将未保存的草稿暂存在当前标签页中。恢复已保存的页面时会检查访问权限和版本。检测到冲突时保留草稿，用户可以另存副本，远端版本保持不变。
+
+网页标签内的地址栏可直接输入网址。每个标签分别保留通过地址栏访问的前后各 25 条历史记录。点击「提出修改要求」可点选或拖选网页区域，工作区会将网页地址（不含查询参数和片段）以及相对位置写入聊天草稿，等待用户确认发送。当前站点的 `/login` 以隔离的只读表单预览，避免嵌套打开已登录的工作区。
+
+打开普通 HTTPS 网页时，工作区通过[网页预览接口](../crates/bore-server/src/gateway/web_preview.rs)检查允许嵌入的响应头。服务端只向公开地址发起 HEAD 请求，地址不包含查询参数和片段，不转发用户凭据。检测到网站禁止嵌入时提供「复制网址」。服务端无法判断时，已知拒绝嵌入的 GitHub 站点会提示复制网址，其他网站由浏览器在隔离框架中直接加载并执行网站的安全策略。百度搜索脚本需要访问站点自身的 Cookie 和存储，只有跨域的 `https://www.baidu.com` 和 `https://baidu.com` 额外启用 `allow-same-origin`。工作区无法读取跨域网页内部跳转后的地址、表单或滚动位置。
+
+### 云电脑终端
+
+在右侧工作区点「＋」→「终端」，即可在当前项目目录打开交互式 Bash。提示符里的用户名和主机名来自云电脑，标签名跟随当前目录。输入 `tty`、`pwd -P`、`stty size` 可以查看终端设备、真实路径和行列数。
+
+- [终端组件](../src/components/agent-workspace/WorkspaceTerminal.tsx)使用 xterm.js 绘制输出，随面板大小调整行列数。每个工作区最多同时打开三个终端，各自保留当前目录和环境变量，共享同一账号的文件。
+- [终端接口](../src/integrations/routes/core/sandbox/terminal.ts)通过网关校验账号和项目，再由[云端宿主](../crates/bore-host/src/pty.rs)分配伪终端。键盘输入直接交给 Shell 执行，无需模型调用。Bash 返回提示符时，工作区检查并同步项目文件变更。
+- 刷新网页时，工作区按项目和对话恢复终端标签，重新连接原 Shell。当前目录、环境变量和前台任务都留在原进程。服务端在内存中为每个会话保留最近 512 KiB 的终端输出。浏览器按字节位置接收后续输出，回放历史时关闭输入，避免重复执行命令。
+- 切换标签或收起工作区时，Shell 继续运行。点击终端标签的「×」会结束该会话。关闭网页或网络中断后，服务端等待五分钟，期间可以用原浏览器标签恢复连接。超时或服务重启后不能恢复原会话，项目文件仍在云电脑的持久卷里。
 
 ## 模块边界
 
@@ -137,13 +161,13 @@ MCP 服务器由用户在插件页添加或导入，启用后只加载当前账�
 
 ## 插件与技能
 
-插件页显示内置工具和当前账号自己的插件。用户通过表单或压缩包安装 MCP 后，服务端按账号保存配置。响应会省略认证凭据，运行时仅为当前账号发现已安装且启用的工具。插件详情的「测试连接」使用同一套工具发现逻辑。
+插件页显示内置工具和当前账号自己的插件。用户通过表单或压缩包安装 MCP 后，服务端按账号保存配置。响应会省略认证凭据，运行时仅为当前账号发现已安装且启用的工具。
 
-MCP 服务使用公开 HTTPS 上的 Streamable HTTP。连接层校验并固定公网地址，保留原域名的 TLS 校验。系统 DNS 只返回 Fake IP 时，通过 HTTPS DNS 复查域名后重新校验公网地址。压缩包只读取配置清单，其中文件不会作为 Node 模块执行。
+MCP 服务使用公开 HTTPS 上的 Streamable HTTP。插件详情的「测试连接」由 [Rust 服务](../crates/bore-server/src/plugins/mcp.rs)执行，拒绝保留地址。[运行时连接](../src/agent/mcp/importedTransport.ts)会校验并固定公网地址，保留原域名的 TLS 校验。系统 DNS 只返回代理的 Fake IP 时，运行时通过 HTTPS DNS 复查域名后重新校验公网地址。压缩包只读取配置清单，其中文件不会作为 Node 模块执行。
 
 创建插件从新对话里的 `plugin-creator` 技能开始。该技能基于 OpenAI 公开的脚手架，并附有伯仁安装包生成脚本。技能以运行时名称发送，界面保留标签在正文中的位置。停用的内置技能会从候选和内置运行时目录中移除。
 
-插件与技能状态默认写入进程目录下的 `data/`，可用 `AISTUDIO_CUSTOMIZATION_DIR` 指定持久化目录。Docker Compose 默认挂载 `data/customization/`。
+插件与技能状态默认写入进程目录下的 `data/`，可用 `AISTUDIO_CUSTOMIZATION_DIR` 指定持久化目录。[本地联调](../compose.local.yaml)把命名卷挂到 `/app/data`。[独立存储部署](../docker-compose.yml)将宿主机的 `data/customization/` 挂到 `/app/data/customization`。
 
 ## 工具与提示词一致性
 
@@ -190,9 +214,8 @@ cargo test --locked --workspace
 cargo build --locked -p bore-host
 bun run typecheck
 bun run lint
-bun test src projects
-# 额外验证桌面通道，需要 Go
-BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host" bun test src/agent/sandbox/environments/desktopAgent.test.ts
+# 包含桌面通道测试，需要 Go。省略 BORE_HOST_TEST_BINARY 可跳过这部分。
+BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host" bun test src projects
 ./local-docker.sh build web sandbox
 docker run --rm --network none --user 1000:1000 \
   -e HOME=/tmp -e HERMES_HOME=/tmp/.hermes bore-local:sandbox \

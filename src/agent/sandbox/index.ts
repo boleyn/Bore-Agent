@@ -25,7 +25,6 @@ export {
   collectSystemSkillFiles,
   excludeProjectOverrides,
 } from "./runtimeFiles";
-export { clearAgentSandboxWorkspace } from "./workspace";
 
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -53,7 +52,7 @@ const withRetry = async (
 };
 
 /** 默认沙盒类型：AGENT_SANDBOX_MODE=remote-vm|local，未配置时生产用 remote-vm，开发用 local */
-export const resolveSandboxKind = (requested?: SandboxKind): SandboxKind => {
+const resolveSandboxKind = (requested?: SandboxKind): SandboxKind => {
   if (requested) return requested;
   const env = (process.env.AGENT_SANDBOX_MODE || "").trim().toLowerCase();
   if (env === "local" || env === "remote-vm" || env === "connector") return env;
@@ -113,7 +112,14 @@ export const createSandbox = async (
   ) {
     throw new Error("Invalid project directory");
   }
-  const projectSubdir = readableDir ? `projects/${readableDir}` : undefined;
+  const legacy = kind === "remote-vm" ? input.legacyProjectDirectory : undefined;
+  if (legacy !== undefined && (
+    !/^[0-9a-f]{32}$/i.test(projectKey) || /[\\/\0]/.test(legacy) ||
+    (legacy !== projectKey && !legacy.endsWith(`-${projectKey}`)) || legacy === readableDir
+  )) throw new Error("Invalid legacy project directory");
+  // Keep historical backup keys stable. Only the live user volume is renamed,
+  // so an upgrade never needs to copy or delete a project's S3 objects.
+  const projectSubdir = readableDir ? `projects/${legacy ?? readableDir}` : undefined;
 
   const prepared = await withWorkspaceLock(hostWorkspaceKey, () =>
     prepareAgentSandboxWorkspace({
@@ -159,6 +165,7 @@ export const createSandbox = async (
     runtimeFiles: input.runtimeFiles,
     cloud: {
       files,
+      migration: legacy ? { legacyProjectDirectory: legacy, projectToken: projectKey } : undefined,
       release: await acquireCloudHost(hostUserId),
       async checkpoint(snapshot) {
         await withWorkspaceLock(hostWorkspaceKey, async () => {

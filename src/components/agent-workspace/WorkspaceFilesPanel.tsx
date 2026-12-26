@@ -1,3 +1,4 @@
+import { workspaceDisplayPath } from "@features/chat/utils/workspacePaths";
 import LibraryMarkdown from "./LibraryMarkdown";
 import { ArtifactSection } from "../workspace/ArtifactSection";
 import ArtifactShareDialog from "../workspace/ArtifactShareDialog";
@@ -11,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 import type { UploadedFileArtifact } from "@features/chat/types/fileArtifact";
 import { buildDownloadUrl, downloadWorkspaceArtifact } from "@features/chat/services/files";
-import { ArrowLeft, ChevronDown, ChevronRight, Download, History, Maximize2, Minimize2, Share2, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Download, History, Share2 } from "lucide-react";
 
 type Props = {
   token: string;
@@ -24,10 +25,10 @@ type Props = {
   onSelect: (path: string) => void;
   onShowList: () => void;
   onRequestRevision: (text: string) => void;
-  onClose: () => void;
+  cwd?: string;
 };
 
-export default function WorkspaceFilesPanel({ token, version, conversationId, sources, onSelectVersion, files, selectedPath, onSelect, onShowList, onRequestRevision, onClose }: Props) {
+export default function WorkspaceFilesPanel({ token, version, conversationId, sources, onSelectVersion, files, selectedPath, onSelect, onShowList, onRequestRevision, cwd }: Props) {
   const versionScope = JSON.stringify([token, selectedPath]);
   const [versionResult, setVersionResult] = useState<{
     scope: string;
@@ -52,31 +53,7 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
   const setViewerHandle = useCallback((viewer: FileViewerHandle | null) => { viewerHandle.current = viewer; }, []);
   const [documentZoom, setDocumentZoom] = useState<{ url: string; percent: number }>();
   const [spreadsheetZoom, setSpreadsheetZoom] = useState(100);
-  const [expanded, setExpanded] = useState(false);
-  const [paneWidth, setPaneWidth] = useState(42);
-  const panelRef = useRef<HTMLElement>(null);
-  const resizePane = (width: number) => setPaneWidth(Math.max(35, Math.min(75, width)));
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const backButtonRef = useRef<HTMLButtonElement>(null);
-  const listButtons = useRef(new Map<string, HTMLButtonElement>());
-  const listFocusPath = useRef<string>(undefined);
-  useEffect(() => {
-    if (selectedPath) {
-      if (listFocusPath.current === selectedPath) backButtonRef.current?.focus();
-      return;
-    }
-    const path = listFocusPath.current;
-    if (path) listButtons.current.get(path)?.focus();
-    listFocusPath.current = undefined;
-  }, [selectedPath]);
-  useEffect(() => {
-    const previousFocus = document.activeElement;
-    closeButtonRef.current?.focus();
-    return () => {
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
-    };
-  }, []);
-
+  const fullPath = (path: string) => workspaceDisplayPath(path, cwd);
   const paths = Object.keys(files).sort();
   const [historicalResult, setHistoricalResult] = useState<
     { url: string; content: string } | { url: string; error: true }
@@ -143,62 +120,23 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
   };
 
   return (
-    <Flex as="aside" ref={panelRef} aria-label="工作成果" onKeyDown={(event) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      onClose();
-    }} position={{ base: "absolute", lg: expanded ? "absolute" : "relative" }}
-      inset={{ base: 0, lg: expanded ? 0 : "auto" }} zIndex={{ base: 4, md: 2 }} w={{ base: "full", lg: expanded ? "full" : `${paneWidth}%` }}
-      minW={{ lg: "360px" }} maxW={{ lg: expanded ? "none" : "900px" }} direction="column" bg="white"
-      borderLeftWidth={{ base: 0, lg: "1px" }} borderColor="gray.200" minH={0}>
-      {!expanded && (
-        <Box
-          role="separator"
-          aria-label="调整成果面板宽度"
-          aria-orientation="vertical"
-          aria-valuemin={35}
-          aria-valuemax={75}
-          aria-valuenow={paneWidth}
-          tabIndex={0}
-          display={{ base: "none", lg: "block" }}
-          position="absolute"
-          insetY={0}
-          left="-4px"
-          w="8px"
-          zIndex={1}
-          cursor="col-resize"
-          sx={{ touchAction: "none" }}
-          _hover={{ bg: "gray.200" }}
-          _focusVisible={{ bg: "gray.200", outline: "none" }}
-          onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
-          onPointerMove={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            const bounds = panelRef.current?.parentElement?.getBoundingClientRect();
-            if (bounds?.width) resizePane(Math.round((bounds.right - event.clientX) / bounds.width * 100));
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            resizePane(paneWidth + (event.key === "ArrowLeft" ? 5 : -5));
-          }}
-        />
-      )}
-      <Flex px={{ base: 2, md: 4 }} py={3} align="center" gap={{ base: 1, md: 2 }} borderBottom="1px solid" borderColor="gray.100">
+    <Flex direction="column" h="full" minH={0} bg="white" aria-label="工作成果">
+      <Flex px={{ base: 2, md: 4 }} py={2} align="center" gap={1} borderBottom="1px solid" borderColor="gray.100">
         {selected ? <>
-          <IconButton ref={backButtonRef} aria-label="返回工作成果列表" icon={<ArrowLeft size={20} />} size="sm" variant="ghost"
-            onClick={() => { listFocusPath.current = selectedPath; setExpanded(false); onShowList(); }} />
+          <IconButton aria-label="返回工作成果列表" icon={<ArrowLeft size={20} />} size="sm" variant="ghost"
+            onClick={onShowList} />
           <Menu>
           <MenuButton as={Button} variant="ghost" size="sm" rightIcon={<ChevronDown size={19} />}
             leftIcon={<ArtifactFileIcon name={selectedPath} compact />}
-            minW={0} flex="1 1 auto" aria-label="选择工作成果" title={selectedPath}>
+            minW={0} flex="1 1 auto" aria-label="选择工作成果" title={fullPath(selectedPath)}>
             <Text as="span" isTruncated>{selectedPath.split("/").pop() || "工作成果"}</Text>
             {version && <Text as="span" fontSize="xs" fontWeight="normal" color="gray.500" ml={2}>{selectedVersionLabel}</Text>}
           </MenuButton>
           <MenuList maxH="min(45vh, 320px)" overflowY="auto" maxW="min(84vw, 460px)">
             {paths.length ? paths.map((path) => (
               <MenuItem key={path} bg={!version && path === selectedPath ? "gray.100" : undefined}
-                onClick={() => onSelect(path)} title={path} icon={<ArtifactFileIcon name={path} compact />}>
-                <Text isTruncated>{path}</Text>
+                onClick={() => onSelect(path)} title={fullPath(path)} icon={<ArtifactFileIcon name={path} compact />}>
+                <Text isTruncated>{fullPath(path)}</Text>
               </MenuItem>
             )) : <MenuItem isDisabled>暂无工作成果</MenuItem>}
           </MenuList>
@@ -250,16 +188,6 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
           <IconButton aria-label="下载文件" title="下载文件" icon={<Download size={19} />}
             size="sm" variant="ghost" isLoading={downloading} onClick={() => void download()} />
         )}
-        {selected && <IconButton
-          display={{ base: "none", lg: "inline-flex" }}
-          aria-label={expanded ? "退出完整视图" : "进入完整视图"}
-          aria-pressed={expanded}
-          icon={expanded ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
-          size="sm"
-          variant="ghost"
-          onClick={() => setExpanded((value) => !value)}
-        />}
-        <IconButton ref={closeButtonRef} aria-label="关闭工作成果" icon={<X size={20} />} size="sm" variant="ghost" onClick={onClose} />
       </Flex>
       <Box flex={1} minH={0} overflow="auto" p={showMarkdown ? 4 : 0}>
         {version && showMarkdown && historicalStatus !== "ready" ? (
@@ -274,7 +202,7 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
             onSelectSpreadsheetCell={revisionTarget === fileUrl
               ? (sheet, address) => {
                 setRevisionTarget(undefined);
-                onRequestRevision(`请修改文件「${selectedPath}」的工作表「${sheet}」中 ${address} ${address.includes(":") ? "单元格区域" : "单元格"}：`);
+                onRequestRevision(`请修改文件「${fullPath(selectedPath)}」的工作表「${sheet}」中 ${address} ${address.includes(":") ? "单元格区域" : "单元格"}：`);
               }
               : undefined}
             localOnly version={version} token={token} activeFile={selectedPath} sourceCode={version ? "" : selected.code} />
@@ -290,15 +218,11 @@ export default function WorkspaceFilesPanel({ token, version, conversationId, so
             <ArtifactSection label="输出">
               {paths.length ? paths.map((path) => {
               const name = path.split("/").pop() || path;
-              const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+              const dir = fullPath(path).split("/").slice(0, -1).join("/");
               return (
                 <Flex as="button" type="button" key={path} align="center" textAlign="left" gap={3} px={2} py={2}
-                  w="full" borderRadius="lg" title={path} _hover={{ bg: "gray.50" }}
-                  ref={(button: HTMLButtonElement | null) => {
-                    if (button) listButtons.current.set(path, button);
-                    else listButtons.current.delete(path);
-                  }}
-                  onClick={() => { listFocusPath.current = path; onSelect(path); }}>
+                  w="full" borderRadius="lg" title={fullPath(path)} _hover={{ bg: "gray.50" }}
+                  onClick={() => onSelect(path)}>
                   <ArtifactFileIcon name={name} />
                   <Box flex={1} minW={0}>
                     <Text isTruncated fontSize="sm" fontWeight={500}>{name}</Text>

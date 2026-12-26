@@ -38,7 +38,7 @@ export function isImportedMcpUrl(value: string): boolean {
   }
 }
 
-export class ImportedMcpAddressError extends Error {}
+class ImportedMcpAddressError extends Error {}
 
 export async function createImportedMcpTransport(value: string) {
   if (!isImportedMcpUrl(value)) throw new ImportedMcpAddressError("MCP 服务器需要公开 HTTPS 地址。");

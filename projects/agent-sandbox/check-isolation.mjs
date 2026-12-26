@@ -34,6 +34,66 @@ async function exec(key, command) {
   return data.stdout.trim();
 }
 
+async function checkLegacyHome() {
+  const result = await exec(
+    a,
+    `set -e
+     test "$(stat -c %u:%a "$HOME/legacy")" = 1000:640
+     test "$(stat -c %u:%a "$HOME/.hermes/legacy")" = 1000:600
+     cat "$HOME/legacy" "$HOME/.hermes/legacy"`,
+  );
+  assert.equal(result, "preserved\nprivate");
+}
+
+async function checkProjectHome(key) {
+  const project = "我的 项目";
+  const expected = "/home/user/projects/" + project;
+  const projectToken = randomBytes(16).toString("hex");
+  const legacyProjectDirectory = project + "-" + projectToken;
+  if (key === a) {
+    await exec(
+      key,
+      `mkdir -p 'projects/${legacyProjectDirectory}/.git' &&
+       echo preserved > 'projects/${legacyProjectDirectory}/.git/config'`,
+    );
+  }
+  const { agent } = turn(key, project);
+  const seeded = await agent("rpc", {
+    op: "seed",
+    projectToken,
+    legacyProjectDirectory,
+    files: [],
+  });
+  assert.equal(seeded.runtime, "hermes");
+  assert.equal(seeded.projectRoot, expected);
+  if (key === a) {
+    const git = await agent("rpc", { op: "read", path: "/.git/config" });
+    assert.equal(
+      Buffer.from(git.contentBase64, "base64").toString(),
+      "preserved\n",
+    );
+    await exec(key, `test ! -e 'projects/${legacyProjectDirectory}'`);
+  }
+  // Check inside the interpreter as well as the shell. Rewriting command
+  // text or stdout cannot substitute for a real home and working directory.
+  const result = await agent("rpc", {
+    op: "exec",
+    command: `set -e
+pwd -P
+python3 -I - <<'PY'
+import os, pwd
+home = os.path.join("/", "home", "user")
+assert os.environ["USER"] == os.environ["LOGNAME"] == pwd.getpwuid(os.getuid()).pw_name == "bore"
+assert os.uname().nodename == "bore-cloud"
+assert os.environ["HOME"] == pwd.getpwuid(os.getuid()).pw_dir == home
+assert os.getcwd() == os.path.join(home, "projects", "${project}")
+print(os.getcwd())
+PY`,
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), expected + "\n" + expected);
+}
+
 function turn(key, projectDirectory) {
   const runId = randomUUID();
   const events = [];
@@ -64,7 +124,7 @@ async function checkAgent() {
   const input = {
     model: "isolation-test",
     chatId: randomUUID(),
-    projectToken: randomUUID(),
+    projectToken: randomBytes(16).toString("hex"),
     messages: [
       { role: "user", content: "Use the marker skill and save the result." },
     ],
@@ -154,7 +214,10 @@ async function checkAgent() {
     assert.equal(JSON.parse(saved).success, true);
   }
   const path = "/marker.txt";
-  await tool("Write", { file_path: path, content: "one" });
+  await tool("Write", {
+    file_path: "/home/user/projects/" + projectDirectory + path,
+    content: "one",
+  });
   const done = await reply({ content: "saved" }, "stop");
   assert.equal(done.result.assistantText, "saved");
   const summary = events.find((e) => e.data.phase === "session_summary");
@@ -182,7 +245,10 @@ async function checkAgent() {
     const model = await chat.receive("model", "start", {
       ...input,
       chatId: randomUUID(),
-      projectToken: project === "one" ? input.projectToken : randomUUID(),
+      projectToken:
+        project === "one"
+          ? input.projectToken
+          : randomBytes(16).toString("hex"),
       skillsEnabled: false,
     });
     const prompt = model.body.messages[0].content;
@@ -230,7 +296,7 @@ for (let i = 0; i < 50; i++) {
 }
 if (process.env.TEST_RECONNECT === "prepare") {
   await call(a, "ensure", { lease });
-  assert.equal(await exec(a, 'cat "$HOME/legacy"'), "preserved");
+  await checkLegacyHome();
   process.exit(0);
 }
 try {
@@ -243,7 +309,7 @@ try {
     }
     assert.equal(host.sandboxId, process.env.TEST_RECONNECT);
     assert.equal(host.runtime, "hermes");
-    assert.equal(await exec(a, 'cat "$HOME/legacy"'), "preserved");
+    await checkLegacyHome();
     console.log("PASS: existing home, worker reconnect after manager restart");
   }
   const denied = await fetch("http://127.0.0.1:8091/ensure", {
@@ -259,8 +325,11 @@ try {
   ]);
   assert.equal(first.sandboxId, same.sandboxId);
   assert.notEqual(first.sandboxId, second.sandboxId);
-  for (const host of [first, same, second])
+  for (const host of [first, same, second]) {
     assert.equal(host.runtime, "hermes");
+    assert.equal(host.username, "bore");
+    assert.equal(host.hostname, "bore-cloud");
+  }
   if (process.env.BORE_MAX_WORKERS === "2")
     await call(user(), "ensure", {}, 503);
   const [one, two] = await Promise.all(
@@ -268,23 +337,29 @@ try {
       exec(
         key,
         'set -e; test "$(id -u)" = 1000; test ! -e /var/run/docker.sock; test -z "$FASTGPT_EXEC_TOKEN"; ' +
+          'test "$(whoami)@$(hostname)" = bore@bore-cloud; test "$(sudo -n -i id -u 2>&1)" = 0; ' +
+          `sudo -n sh -ec 'test ! -e /var/run/docker.sock; test ! -w /run/worker; test ! -e /run/bore; test -w /root'; ` +
           "test -S /run/worker/manager.sock; test ! -e /run/worker/exec.sock; test ! -w /run/worker; " +
           "mkdir -p projects/one projects/two; cd projects/one; echo " +
           i +
-          ' > "$HOME/.config/marker"; hostname',
+          ' > "$HOME/.config/marker"; readlink /proc/self/ns/uts',
       ),
     ),
   );
+  // The same friendly hostname must still live in separate UTS namespaces.
+  assert.match(one, /^uts:\[\d+\]$/);
+  assert.match(two, /^uts:\[\d+\]$/);
   assert.notEqual(one, two);
   for (const [i, key] of [a, b].entries()) {
     assert.equal(
       await exec(key, 'cd projects/two && cat "$HOME/.config/marker"'),
       String(i),
     );
-    assert.equal(await exec(key, "ls -1 /workspace"), key);
+    assert.equal(await exec(key, "ls -1 /home"), "user");
+    await checkProjectHome(key);
   }
   console.log(
-    "PASS: separate user containers, independent homes, concurrent reuse",
+    "PASS: bore@bore-cloud, sandbox sudo, isolated UTS and home volumes, concurrent reuse",
   );
   await exec(
     a,
@@ -301,6 +376,7 @@ try {
   assert.equal((await call(b, "status")).status, "sleeping");
   assert.equal(await exec(b, 'cat "$HOME/.config/marker"'), "1");
   assert.notEqual((await call(b, "status")).sandboxId, second.sandboxId);
+  await checkProjectHome(b);
   console.log(
     "PASS: active lease, idle eviction, new container with persistent home",
   );

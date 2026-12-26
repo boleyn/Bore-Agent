@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 444" width="1280" height="444" role="img" aria-labelledby="title desc">
+  <title id="title">伯仁 · 在同一台云电脑中交付和检查周报</title>
+  <desc id="desc">示意图。左侧的智能体生成周报.md，右侧终端用 pwd -P 和 cat 查看相同的目录和文件。100 条工单中 7 条超时，超时率为 7%。</desc>
+  <defs>
+    <linearGradient id="paper" x2="0.7" y2="1">
+      <stop stop-color="#f4f5f7"/><stop offset="1" stop-color="#e6e9ee"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="135%">
+      <feDropShadow dx="0" dy="7" stdDeviation="10" flood-color="#141924" flood-opacity=".09"/>
+    </filter>
+    <g id="file" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 5a3 3 0 0 1 3-3h8l7 7v16H3Zm11-3v7h7M8 14h8m-8 5h6"/>
+    </g>
+    <style>
+      text {fill:#23252a;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif;font-size:21px}
+      .label {font-weight:600;font-size:20px}
+      .muted {fill:#70757f;font-size:19px}
+      .shell {font-family:Menlo,Consolas,'Liberation Mono','PingFang SC',monospace;font-size:21px}
+      .path {fill:#206a59}
+    </style>
+  </defs>
+  <rect width="1280" height="444" rx="26" fill="url(#paper)"/>
+  <rect x="34" y="29" width="1212" height="380" rx="19" stroke="#d4d7dc" fill="#fff" filter="url(#shadow)"/>
+  <path d="M34 96h1212M529 29v380" stroke="#e2e4e8" stroke-width="1.4"/>
+  <text class="label" x="65" y="69">客服周报</text>
+  <path d="m165 60 6 6 6-6" fill="none" stroke="#727781" stroke-width="2.2" stroke-linecap="round"/>
+  <rect x="107" y="129" width="391" height="89" rx="25" fill="#eaf3ff"/>
+  <text x="130" y="165" style="fill:#233e5d">本周 100 条工单，7 条首次响应</text>
+  <text x="130" y="197" style="fill:#233e5d">超时。算出超时率，写进周报。</text>
+  <path d="m68 260 5 5 10-12" fill="none" stroke="#21836a" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="muted" x="97" y="266">已写入项目文件</text>
+  <text x="66" y="307">本周首次响应超时率为 <tspan font-weight="700">7%</tspan>。</text>
+  <rect x="64" y="330" width="434" height="53" rx="13" fill="white" stroke="#dde0e4"/>
+  <use href="#file" x="81" y="343" color="#4c5667"/>
+  <text x="118" y="364" class="label">周报.md</text>
+  <path d="m465 349 7 7-7 7" fill="none" stroke="#9297a0" stroke-width="2.2" stroke-linecap="round"/>
+  <rect x="545" y="43" width="196" height="40" rx="11" fill="#eff0f2"/>
+  <g fill="none" stroke="#34373d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="561" y="52" width="25" height="22" rx="5"/>
+    <path d="m567 59 4 4-4 4m8 0h5M713 58l10 10m0-10-10 10" />
+    <path d="M1071 54v18m-9-9h18M1162 60v-7h7m-18 13v7h7"/>
+    <rect x="1195" y="52" width="24" height="22" rx="5"/><path d="M1210 52v22"/>
+  </g>
+  <text x="596" y="70" class="label">周报</text>
+  <use href="#file" x="768" y="49" color="#858993"/>
+  <text x="804" y="69" class="muted">周报.md</text>
+  <g stroke="#858993" stroke-width="2" fill="none">
+    <circle cx="941" cy="63" r="11"/><ellipse cx="941" cy="63" rx="5" ry="11"/><path d="M930 63h22"/>
+  </g>
+  <text class="muted" x="965" y="69">网页</text>
+  <text class="shell" x="565" y="149">bore@bore-cloud 周报 % pwd -P</text>
+  <text class="shell path" x="565" y="185">/home/user/projects/周报</text>
+  <text class="shell" x="565" y="238">bore@bore-cloud 周报 % cat 周报.md</text>
+  <text class="shell" x="565" y="274"># 客服周报</text>
+  <text class="shell" x="565" y="312">首次响应超时率 = 7 ÷ 100 × 100% = <tspan class="path" font-weight="700">7%</tspan></text>
+  <text class="shell" x="565" y="368">bore@bore-cloud 周报 %<tspan dx="9" fill="#252a31">▏</tspan></text>
+</svg>

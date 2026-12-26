@@ -4,11 +4,9 @@ import {
   type AgentSessionResult,
 } from "./session";
 
-export type GatewayRunInput = AgentSessionInput;
-
-/** Next.js entry point; session orchestration owns resource lifetime. */
+/** Integration worker entry point; session orchestration owns resource lifetime. */
 export async function runAgentGateway(
-  input: GatewayRunInput,
+  input: AgentSessionInput,
 ): Promise<AgentSessionResult> {
   input.onEvent("status", { phase: "runtime_selected", strategy: "hermes" });
   return runAgentSession(input);

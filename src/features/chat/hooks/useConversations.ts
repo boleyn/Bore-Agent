@@ -4,8 +4,6 @@ import { createChatId } from "@shared/chat/ids";
 import { buildWorkspaceLocation, parseWorkspaceRoute } from "@shared/workspaceRoute";
 
 import {
-  deleteConversation as deleteConversationRequest,
-  deleteAllConversations as deleteAllConversationsRequest,
   getConversation,
   listConversations,
 } from "../services/conversations";
@@ -19,18 +17,14 @@ const conversationListCache = new Map<
 >();
 const conversationListRequests = new Map<string, Promise<ConversationSummary[]>>();
 
-export interface UseConversationsResult {
+interface UseConversationsResult {
   conversations: ConversationSummary[];
   activeConversation: Conversation | null;
   isLoadingConversation: boolean;
   isInitialized: boolean;
   loadConversation: (id: string, options?: { refresh?: boolean }) => Promise<void>;
-  selectConversation: (id: string) => void;
-  startNewConversation: () => void;
   ensureConversation: () => Promise<Conversation | null>;
   updateConversationTitle: (id: string, title: string) => void;
-  deleteConversation: (id: string) => Promise<void>;
-  deleteAllConversations: () => Promise<void>;
 }
 
 interface UseConversationsOptions {
@@ -55,14 +49,14 @@ export function useConversations(
   const isChatRoute = parsedRoute.view === "chat";
   const selectedConversationId = isChatRoute ? parsedRoute.conversationId : options?.externalConversationId;
 
-  const updateChatRoute = useCallback((id?: string, replace = false) => {
+  const updateChatRoute = useCallback((id: string) => {
     if (parseWorkspaceRoute(Router.asPath, Router.query).view !== "chat") return;
     const loc = buildWorkspaceLocation(Router.pathname, {
       view: "chat",
       conversationId: id,
       extraQuery: { di: Router.query.di, workspaceProject: Router.query.workspaceProject },
     });
-    void Router[replace ? "replace" : "push"](loc.href, loc.as, { shallow: true, scroll: false });
+    void Router.replace(loc.href, loc.as, { shallow: true, scroll: false });
   }, []);
 
   const refreshConversations = useCallback(async (): Promise<ConversationSummary[]> => {
@@ -156,10 +150,6 @@ export function useConversations(
     return conversation;
   }, [activeConversation, token]);
 
-  const selectConversation = useCallback((id: string) => {
-    updateChatRoute(id);
-  }, [updateChatRoute]);
-
   const resetConversation = useCallback(() => {
     pendingConversation.current = null;
     activeConversationIdRef.current = null;
@@ -167,19 +157,14 @@ export function useConversations(
     setIsLoadingConversation(false);
   }, []);
 
-  const startNewConversation = useCallback(() => {
-    resetConversation();
-    updateChatRoute();
-  }, [resetConversation, updateChatRoute]);
-
   const ensureConversation = useCallback(async () => {
     if (activeConversation && (!selectedConversationId || activeConversation.id === selectedConversationId)) {
-      if (!selectedConversationId) updateChatRoute(activeConversation.id, true);
+      if (!selectedConversationId) updateChatRoute(activeConversation.id);
       return activeConversation;
     }
     if (selectedConversationId) return null;
     const conversation = await createNewConversation();
-    if (conversation) updateChatRoute(conversation.id, true);
+    if (conversation) updateChatRoute(conversation.id);
     return conversation;
   }, [activeConversation, createNewConversation, selectedConversationId, updateChatRoute]);
 
@@ -205,25 +190,6 @@ export function useConversations(
       ];
     });
   }, []);
-
-  const deleteConversation = useCallback(
-    async (id: string) => {
-      setConversations((prev) => prev.filter((item) => item.id !== id));
-      if (id === selectedConversationId || activeConversationIdRef.current === id) {
-        resetConversation();
-        updateChatRoute(undefined, true);
-      }
-      if (token) await deleteConversationRequest(token, id);
-    },
-    [resetConversation, selectedConversationId, token, updateChatRoute]
-  );
-
-  const deleteAllConversations = useCallback(async () => {
-    setConversations([]);
-    resetConversation();
-    updateChatRoute(undefined, true);
-    if (token) await deleteAllConversationsRequest(token);
-  }, [resetConversation, token, updateChatRoute]);
 
   useEffect(() => {
     if (!token) return;
@@ -260,11 +226,7 @@ export function useConversations(
     isLoadingConversation,
     isInitialized,
     loadConversation,
-    selectConversation,
-    startNewConversation,
     ensureConversation,
     updateConversationTitle,
-    deleteConversation,
-    deleteAllConversations,
   };
 }

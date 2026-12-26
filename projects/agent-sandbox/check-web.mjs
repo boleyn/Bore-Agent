@@ -6,12 +6,14 @@ import { setTimeout as wait } from "node:timers/promises";
 
 const model = "gpt-6.1-sol";
 const marker = randomUUID();
+const projectName = "云电脑 测试";
+const root = "/home/user/projects/" + projectName;
 const personal = "Personal-" + randomUUID();
 const fact = "Fact-" + randomUUID();
 const history = "History-" + randomUUID();
 const conversationId = randomUUID();
 const manual = "Manual-" + randomUUID();
-let expectedHost;
+let expectedOwner;
 let step = 0;
 const failures = [];
 const provider = createServer(async (req, res) => {
@@ -40,20 +42,24 @@ const provider = createServer(async (req, res) => {
     switch (++step) {
       case 1:
         assert(body.tools.some((t) => t.function.name === "Bash"));
+        assert(prompt.includes(root));
+        assert(!prompt.includes("virtual absolute paths"));
         tool("Bash", {
           command:
-            'hostname; test ! -e /var/run/docker.sock && test -z "$CHAT_API_KEY" && test -z "$FASTGPT_EXEC_TOKEN" && printf "' +
+            'whoami; hostname; pwd -P; test "$BORE_WORKSPACE_KEY" = "' + expectedOwner +
+            '" && test ! -e /var/run/docker.sock && test -z "$CHAT_API_KEY" && test -z "$FASTGPT_EXEC_TOKEN" && printf "' +
             marker +
             '" > result.txt',
         });
         break;
       case 2:
         assert(
-          last.content.includes(expectedHost) &&
+          last.content.includes("bore\nbore-cloud\n") &&
+            last.content.split("\n").includes(root) &&
             last.content.includes("exit code: 0"),
           "wrong execution host",
         );
-        tool("Read", { file_path: "/result.txt" });
+        tool("Read", { file_path: root + "/result.txt" });
         break;
       case 3:
         assert(last.content.includes(marker));
@@ -109,6 +115,7 @@ const provider = createServer(async (req, res) => {
         delta.content = "Recall verified";
         break;
       case 15:
+        assert(prompt.includes(root + "-2"));
         assert(prompt.includes(personal) && !prompt.includes(fact));
         assert(prompt.includes("bore-notes"));
         tool("session_search", { query: history });
@@ -118,6 +125,7 @@ const provider = createServer(async (req, res) => {
         delta.content = "Project boundary verified";
         break;
       case 17:
+        assert(prompt.includes(root) && !prompt.includes(root + "-2"));
         assert(!prompt.includes(personal) && !prompt.includes(fact) && !prompt.includes("bore-notes"));
         delta.content = "Account boundary verified";
         break;
@@ -216,9 +224,10 @@ try {
   assert(!JSON.stringify(await api("chat/models", a.token)).includes("local-fixture"));
   console.log("PASS Rust login, warm-up, cookie SSR, redirects, private routes and model list");
   const project = await api("projects", a.token, {
-    name: "Rust 端到端",
+    name: projectName,
     files: {},
   });
+  assert.equal(project.workspace.directoryName, projectName);
   assert((await api("projects", a.token)).some(p => p.token === project.token));
   assert(!(await api("projects", b.token)).some(p => p.token === project.token));
   const headers = { "x-project-token": project.token };
@@ -236,13 +245,15 @@ try {
     if (one.status === "ready" && two.status === "ready") {
       assert.equal(one.runtime, "hermes");
       assert.equal(two.runtime, "hermes");
-      expectedHost = one.sandboxId;
+      expectedOwner = "user-" + a.user.id;
+      assert.equal(one.username, "bore");
+      assert.equal(one.hostname, "bore-cloud");
       assert.notEqual(one.sandboxId, two.sandboxId);
       break;
     }
     await wait(300);
   }
-  assert(expectedHost);
+  assert(expectedOwner);
   console.log("PASS independent cloud hosts and cross-account denial");
   const events = await api("v2/chat/completions", a.token, msg, headers);
   for (const key of [
@@ -286,8 +297,10 @@ try {
   }, "Memory saved");
   await turn(a, project.token, {}, "Recall verified");
   console.log("PASS native skill discovery, loading, memory and project conversation recall");
-  const other = await api("projects", a.token, { name: "Other project", files: {} });
-  const foreign = await api("projects", b.token, { name: "Second account", files: {} });
+  const other = await api("projects", a.token, { name: projectName, files: {} });
+  const foreign = await api("projects", b.token, { name: projectName, files: {} });
+  assert.equal(other.workspace.directoryName, projectName + "-2");
+  assert.equal(foreign.workspace.directoryName, projectName);
   await turn(a, other.token, {}, "Project boundary verified");
   await turn(b, foreign.token, {}, "Account boundary verified");
   await turn(a, project.token, { conversationId }, "Current thread excluded");

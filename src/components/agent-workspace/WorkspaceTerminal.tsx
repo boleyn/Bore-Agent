@@ -1,0 +1,117 @@
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { useToast } from "@chakra-ui/react";
+import { connectTerminal, savedTerminal, type TerminalUpdates } from "./terminalSession";
+import styles from "./WorkspacePanel.module.css";
+
+type Props = {
+  token: string;
+  tabId: string;
+  active: boolean;
+  onTitle: (title: string) => void;
+  onFilesUpdated?: (changes: Record<string, { code: string }>, removed: string[]) => void;
+};
+
+export default function WorkspaceTerminal({ token, tabId, active, onTitle, onFilesUpdated }: Props) {
+  const surface = useRef<HTMLDivElement>(null);
+  const instance = useRef<Terminal | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<string | null>("连接中");
+  const toast = useToast();
+  const changed = useEffectEvent(({ files = {}, removed = [], warning }: TerminalUpdates) => {
+    if (warning) toast({ title: warning, status: "warning" });
+    if (removed.length || Object.keys(files).length) onFilesUpdated?.(files, removed);
+  });
+  const titleChanged = useEffectEvent((title: string) => {
+    const label = title.trim().replace(/[\u202a-\u202e\u2066-\u2069]/g, "").slice(0, 100);
+    if (label) onTitle(label);
+  });
+
+  useEffect(() => {
+    const element = surface.current!;
+    const terminal = new Terminal({
+      disableStdin: true,
+      cursorBlink: true,
+      cursorStyle: "bar",
+      cursorWidth: 2,
+      cursorInactiveStyle: "none",
+      fontFamily: 'Menlo, "SFMono-Regular", Consolas, "Liberation Mono", monospace',
+      fontSize: 14,
+      lineHeight: 1.32,
+      scrollback: 6000,
+      scrollOnUserInput: true,
+      macOptionIsMeta: true,
+      theme: {
+        background: "#ffffff", foreground: "#17181b", cursor: "#252629",
+        selectionBackground: "#bedbff", selectionInactiveBackground: "#e2e4e8",
+        black: "#1d1d1f", red: "#b5262c", green: "#237338", yellow: "#896500",
+        blue: "#224cc5", magenta: "#8c399c", cyan: "#14687d", white: "#e1e1e2",
+        brightBlack: "#66666b", brightRed: "#cf3637", brightGreen: "#258348",
+        brightYellow: "#9c6400", brightBlue: "#0068db", brightMagenta: "#aa3498",
+        brightCyan: "#05778b", brightWhite: "#ffffff",
+      },
+    });
+    instance.current = terminal;
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(element);
+    terminal.textarea?.setAttribute("aria-label", "云电脑终端输入");
+    terminal.onTitleChange(title => titleChanged(title));
+    let detach: (() => void) | undefined;
+    const start = () => {
+      if (element.clientWidth && element.clientHeight) {
+        fit.fit();
+      } else {
+        // Restored background tabs need a live reader too. Preserve their
+        // last size until xterm can measure the visible panel again.
+        if (detach) return;
+        const previous = savedTerminal(token, tabId);
+        if (!previous) return;
+        terminal.resize(previous.cols, previous.rows);
+      }
+      detach ??= connectTerminal(terminal, token, tabId, {
+        ready: () => setStatus(null),
+        disconnected: setStatus,
+        updated: changes => changed(changes),
+      });
+    };
+    const observer = new ResizeObserver(start);
+    observer.observe(element);
+    const hide = () => detach?.();
+    const show = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setStatus("连接中");
+        setAttempt(n => n + 1);
+      }
+    };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+      observer.disconnect();
+      hide();
+      instance.current = null;
+      terminal.dispose();
+    };
+  }, [token, tabId, attempt]);
+
+  useEffect(() => {
+    if (active && !status) instance.current?.focus();
+  }, [active, status]);
+
+  return (
+    <div className={styles.terminal} aria-label="云电脑终端" role="region"
+      onKeyDown={event => event.stopPropagation()}
+      onMouseDown={event => { if (event.target === event.currentTarget) instance.current?.focus(); }}>
+      <div ref={surface} className={styles.terminalSurface} />
+      {status && <div role="status" className={styles.terminalStatus}>
+        {status === "连接中" ? "正在连接云电脑…" : <>
+          {status}
+          <button type="button" onClick={() => { setStatus("连接中"); setAttempt(n => n + 1); }}>重新连接</button>
+        </>}
+      </div>}
+    </div>
+  );
+}

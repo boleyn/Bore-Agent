@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 
-export type RuntimeProjectFiles = Record<string, { code?: string }>;
+type RuntimeProjectFiles = Record<string, { code?: string }>;
 
 const normalizeRuntimePath = (filePath: string): string => {
   const normalized = filePath.replace(/\\/g, "/").trim();

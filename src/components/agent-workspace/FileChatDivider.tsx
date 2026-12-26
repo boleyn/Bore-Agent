@@ -5,10 +5,12 @@ export interface FileChatSizing {
   setFileChatWidth:(width:number)=>void;
 }
 
-export default function FileChatDivider({fileChatWidth,setFileChatWidth,breakpoint="md"}:FileChatSizing & {breakpoint?:"md" | "lg"}) {
-  const clampChatWidth = (width:number) => Math.min(65,Math.max(25,width));
-  return <Box role="separator" aria-label="调整聊天宽度" aria-orientation="vertical"
-          aria-valuemin={25} aria-valuemax={65} aria-valuenow={fileChatWidth} aria-valuetext={fileChatWidth + "%"}
+export default function FileChatDivider({
+  fileChatWidth, setFileChatWidth, breakpoint = "md", label = "调整聊天宽度", min = 25, max = 65,
+}: FileChatSizing & { breakpoint?: "md" | "lg"; label?: string; min?: number; max?: number }) {
+  const clampChatWidth = (width:number) => Math.min(max,Math.max(min,width));
+  return <Box role="separator" aria-label={label} aria-orientation="vertical"
+          aria-valuemin={min} aria-valuemax={max} aria-valuenow={fileChatWidth} aria-valuetext={fileChatWidth + "%"}
           tabIndex={0} display={{base:"none",md:breakpoint === "md" ? "block" : "none",lg:"block"}} position="absolute" insetY={0} left="-4px" w="8px"
           zIndex={5} cursor="col-resize" style={{touchAction:"none"}} _focusVisible={{outline:"2px solid currentColor"}}
           onPointerDown={event => {
@@ -23,7 +25,7 @@ export default function FileChatDivider({fileChatWidth,setFileChatWidth,breakpoi
             setFileChatWidth(clampChatWidth(Math.round(100 * width / containerWidth)));
           }}
           onKeyDown={event => {
-            const widths: Record<string, number> = {ArrowLeft:fileChatWidth + 1, ArrowRight:fileChatWidth - 1, Home:25, End:65};
+            const widths: Record<string, number> = {ArrowLeft:fileChatWidth + 1, ArrowRight:fileChatWidth - 1, Home:min, End:max};
             if (Object.prototype.hasOwnProperty.call(widths, event.key)) {
               event.preventDefault();
               setFileChatWidth(clampChatWidth(widths[event.key]));

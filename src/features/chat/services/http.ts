@@ -10,7 +10,7 @@ const toQuery = (data: object) => {
 };
 
 async function request<T>(
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT",
   url: string,
   data: object = {}
 ): Promise<T> {
@@ -39,5 +39,3 @@ export const httpPost = <T>(url: string, data: object = {}) =>
   request<T>("POST", url, data);
 export const httpPut = <T>(url: string, data: object = {}) =>
   request<T>("PUT", url, data);
-export const httpDelete = <T>(url: string, data: object = {}) =>
-  request<T>("DELETE", url, data);

@@ -1,8 +1,7 @@
 import type {
   ChatCompletion, ChatCompletionChunk, ChatCompletionCreateParamsNonStreaming, ChatCompletionCreateParamsStreaming,
 } from "openai/resources/chat/completions";
-import { createChatCompletion } from "@aistudio/ai/llm/request";
-import { ModelTypeEnum } from "@aistudio/ai/compat/global/core/ai/model";
+import { createNativeChatCompletion } from "@/ai/llm/request";
 import { getOpenAIClient } from "./config";
 
 export type AgentModelConnection = {
@@ -20,7 +19,7 @@ export type AgentModelClient = {
   complete: (body: ChatCompletionCreateParamsNonStreaming, signal?: AbortSignal) => Promise<ChatCompletion>;
 };
 
-export function createAgentModelClient(model: string, maxContext: number, connection?: AgentModelConnection, identity?: { userId?: string; channel?: string }): AgentModelClient {
+export function createAgentModelClient(model: string, connection?: AgentModelConnection, identity?: { userId?: string; channel?: string }): AgentModelClient {
   const broker = process.env.BORE_INTERNAL_TOKEN;
   if (broker && identity?.userId && (!connection || connection.protocol === "openai")) {
     const client = getOpenAIClient({
@@ -50,25 +49,9 @@ export function createAgentModelClient(model: string, maxContext: number, connec
     };
   }
 
+  const { protocol, apiKey, baseURL } = connection;
   const request = (body: ChatCompletionCreateParamsStreaming | ChatCompletionCreateParamsNonStreaming, signal?: AbortSignal) =>
-    createChatCompletion({
-      modelData: {
-        type: ModelTypeEnum.llm,
-        provider: connection.protocol,
-        protocol: connection.protocol,
-        model,
-        name: model,
-        baseUrl: connection.baseURL,
-        key: connection.apiKey,
-        maxContext,
-        reasoning: connection.reasoning,
-        vision: connection.vision,
-        functionCall: true,
-        toolChoice: true,
-      },
-      body,
-      options: { signal },
-    });
+    createNativeChatCompletion({ protocol, apiKey, baseURL, body: { ...body, model }, signal });
 
   return {
     async stream(body, signal) {

@@ -1,5 +1,3 @@
-import { sha256 } from 'js-sha256';
-
 export const getNanoid = (size = 24): string => {
   const firstAlphabet = 'abcdefghijklmnopqrstuvwxyz';
   const restAlphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890';
@@ -23,8 +21,3 @@ export const getNanoid = (size = 24): string => {
 
   return result;
 };
-
-export const hashStr = (str: string): string => sha256(str);
-
-/** Mask sensitive content in error messages (e.g. tokens, keys). */
-export const replaceSensitiveText = (text: string): string => text;

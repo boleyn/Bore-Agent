@@ -1,8 +1,7 @@
 // Private SDK adapter. The gateway authenticates the account and resolves
 // the saved credential before requesting a fixed, non-streaming probe.
 import type { NextApiRequest, NextApiResponse } from "next";
-import { createChatCompletion } from "@aistudio/ai/llm/request";
-import { ModelTypeEnum } from "@aistudio/ai/compat/global/core/ai/model";
+import { createNativeChatCompletion } from "@/ai/llm/request";
 import { requireAuth } from "@server/auth/session";
 
 export default async function testNative(req: NextApiRequest, res: NextApiResponse) {
@@ -17,21 +16,10 @@ export default async function testNative(req: NextApiRequest, res: NextApiRespon
     return res.status(400).json({ error: "模型配置不完整" });
   }
   try {
-    const result = await createChatCompletion({
-      modelData: {
-        type: ModelTypeEnum.llm,
-        provider: protocol,
-        model: model.id,
-        name: model.label || model.id,
-        protocol,
-        baseUrl: model.baseUrl,
-        key: model.key,
-        maxContext: model.maxContext || 16000,
-        reasoning: Boolean(model.reasoning),
-        vision: Boolean(model.vision),
-        functionCall: true,
-        toolChoice: true,
-      },
+    const result = await createNativeChatCompletion({
+      protocol,
+      apiKey: model.key,
+      baseURL: model.baseUrl,
       body: {
         model: model.id,
         stream: false,
@@ -39,7 +27,6 @@ export default async function testNative(req: NextApiRequest, res: NextApiRespon
         max_tokens: 32,
         messages: [{ role: "user", content: "Reply with OK." }],
       },
-      userKey: { baseUrl: model.baseUrl, key: model.key },
       timeout: 20000,
     });
     const text = !result.isStreamResponse && result.response?.choices?.[0]?.message?.content;

@@ -3,7 +3,6 @@ import type { ChatCompletionMessageParam } from "openai/resources/chat/completio
 import { getAgentRuntimeConfig } from "@/agent/app/config";
 import { createAgentModelClient } from "@/agent/app/modelClient";
 import {
-  getConfiguredContextWindow,
   resolveModelConnection,
   userModelConnection,
 } from "@/agent/gateway/modelConnection";
@@ -235,8 +234,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   let accumulatedText = "";
 
   try {
-    const maxContext = resolvedConnection?.maxContext || getConfiguredContextWindow(selectedModel);
-    const client = createAgentModelClient(selectedModel, maxContext, resolvedConnection, { userId: String(auth.user._id), channel });
+    const client = createAgentModelClient(selectedModel, resolvedConnection, { userId: String(auth.user._id), channel });
     const stream = await client.stream(
       {
         model: selectedModel,

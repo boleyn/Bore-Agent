@@ -207,6 +207,7 @@ async fn main() -> anyhow::Result<()> {
     anyhow::ensure!(!secret.trim().is_empty(), "JWT_SECRET required");
     let internal = env::var("BORE_INTERNAL_TOKEN")?;
     anyhow::ensure!(internal.len() >= 32, "BORE_INTERNAL_TOKEN required");
+    projects::prepare_directories(&db).await?;
     let client = || {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())

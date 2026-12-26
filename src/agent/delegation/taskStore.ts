@@ -6,7 +6,7 @@ import { contextIdentity } from "../context/transcript";
 
 const workerLeaseMs = 60_000;
 
-export type AgentTaskRecord = {
+type AgentTaskRecord = {
   id: string;
   prompt: string;
   status: "running" | "completed" | "failed" | "cancelled" | "interrupted";

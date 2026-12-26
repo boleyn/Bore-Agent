@@ -76,12 +76,22 @@ fn docker_identity_preserves_home_volumes_and_rejects_other_owners() {
         spec["HostConfig"]["Mounts"][0]["Source"],
         format!("bore-7e999226e3b1-{USER}-home")
     );
+    assert_eq!(spec["HostConfig"]["Mounts"][0]["Target"], "/home");
     assert_eq!(
         spec["HostConfig"]["Mounts"][1]["VolumeOptions"]["Subpath"],
         USER
     );
     assert_eq!(spec["HostConfig"]["Mounts"][1]["ReadOnly"], true);
     assert_eq!(spec["HostConfig"]["CapDrop"], json!(["ALL"]));
+    assert_ne!(spec["HostConfig"]["Privileged"], true);
+    let caps = spec["HostConfig"]["CapAdd"].as_array().unwrap();
+    assert!(caps.iter().any(|c| c == "SETUID") && caps.iter().any(|c| c == "SETGID"));
+    assert!(
+        !caps
+            .iter()
+            .any(|c| c == "SYS_ADMIN" || c == "NET_ADMIN" || c == "SYS_PTRACE")
+    );
+    assert_eq!(spec["Hostname"], "bore-cloud");
     assert_eq!(spec["User"], "1000:1000");
     assert_eq!(
         spec["Entrypoint"],
@@ -90,7 +100,10 @@ fn docker_identity_preserves_home_volumes_and_rejects_other_owners() {
     assert_eq!(
         spec["Env"],
         json!([
-            "FASTGPT_WORKDIR=/workspace",
+            "USER=bore",
+            "LOGNAME=bore",
+            "HOME=/home/user",
+            "FASTGPT_WORKDIR=/home/user",
             "BORE_CLOUD_RUNTIME=hermes",
             format!("BORE_WORKSPACE_KEY={USER}")
         ])
@@ -240,6 +253,67 @@ async fn rejects_wrong_registration_and_recovers_after_disconnect() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn terminal_io_reuses_the_worker_and_only_open_can_start_one() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let m = manager(tmp.path());
+    let rpc = |frame: Value| json!({"protocolVersion":2, "workspaceKey":USER, "runId":RUN, "op":"rpc", "frame":frame});
+    let io = ["pty_read", "pty_write", "pty_resize", "pty_close"];
+    for op in io {
+        let res = send(m.clone(), "/agent", rpc(json!({"op":op}))).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+    assert!(m.fleet.keys().is_empty());
+
+    let inspections = Arc::new(AtomicUsize::new(0));
+    let count = inspections.clone();
+    let fake = json!({"Id":"a".repeat(64),"Config":{"Labels":m.docker.config(USER)["Labels"]},
+        "State":{"Running":true},"Image":"pinned-image"});
+    serve(
+        &tmp.path().join("docker.sock"),
+        Router::new().route(
+            &format!("/v1.47/containers/{}/json", m.docker.name(USER)),
+            get(async move || {
+                count.fetch_add(1, Ordering::Relaxed);
+                Json(fake)
+            }),
+        ),
+    );
+    let _worker = worker(
+        tmp.path().join(USER).join("manager.sock"),
+        USER,
+        Router::new()
+            .route("/health", get(async || "ok"))
+            .route("/agent", post(async |body: Json<Value>| body)),
+    );
+    let ordinary = [
+        json!({"op":"pty_open"}),
+        json!({"op":"exec"}),
+        json!("legacy"),
+        json!(["pty_write"]),
+        json!({"op":42}),
+        Value::Null,
+    ];
+    let ordinary_count = ordinary.len();
+    for frame in ordinary {
+        let res = send(m.clone(), "/agent", rpc(frame)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    assert_eq!(inspections.load(Ordering::Relaxed), ordinary_count);
+    for op in io {
+        let body = rpc(json!({"op":op, "data":"hi"}));
+        let res = send(m.clone(), "/agent", body.clone()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), MAX_BODY)
+            .await
+            .unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), body);
+    }
+    assert_eq!(inspections.load(Ordering::Relaxed), ordinary_count);
 }
 
 #[tokio::test]

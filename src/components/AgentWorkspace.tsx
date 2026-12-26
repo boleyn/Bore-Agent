@@ -1,8 +1,9 @@
+import { workspaceFileCandidates } from "@/features/chat/utils/workspacePaths";
 import type { CloudHostStatus } from "@shared/sandbox/cloudHostStatus";
 import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { deviceDisplayName } from "@/shared/localDevice/displayName";
 import { useRouter } from "next/router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { WorkspaceRail } from "./agent-workspace/WorkspaceRail";
 import { DrawerContext, useWorkspaceDrawers } from "./agent-workspace/useWorkspaceDrawers";
 import {
@@ -33,6 +34,7 @@ import {
   Text,
   Tooltip,
   useDisclosure,
+  useMediaQuery,
   useToast,
   VStack,
 } from "@chakra-ui/react";
@@ -48,6 +50,7 @@ import {
   Laptop,
   MessageSquare,
   MoreHorizontal,
+  PanelRight,
   Pencil,
   Plus,
   Search,
@@ -59,7 +62,9 @@ import { AppDialog } from "./ui";
 import { createConversation } from "@features/chat/services/conversations";
 import FileChatDivider from "./agent-workspace/FileChatDivider";
 import LibraryView from "./agent-workspace/LibraryView";
-import WorkspaceFilesPanel from "./agent-workspace/WorkspaceFilesPanel";
+import {
+  initialTabs, loadWorkspaceTabs, saveWorkspaceTabs, workspaceTabsKey, workspaceTabs,
+} from "./agent-workspace/workspaceTabs";
 import ProjectWorkspaceSelect from "./agent-workspace/ProjectWorkspaceSelect";
 import DeviceManagementModal from "./agent-workspace/DeviceManagementModal";
 import type { DeviceAccess, ProjectWorkspace } from "@/types/projectWorkspace";
@@ -153,6 +158,10 @@ export default function AgentWorkspace({
       : selectedProjectToken
   );
   const visibleChatId = activeNav === "chat" ? routeChatId : embeddedChatId;
+  const activeProject = useMemo(
+    () => projects.find((p) => p.token === activeToken) || null,
+    [activeToken, projects],
+  );
   const lastChatRoute = useRef<{ token: string; chatId?: string }>(undefined);
 
   const resolvedProjectToken = routeProject?.token;
@@ -172,10 +181,12 @@ export default function AgentWorkspace({
   const [composerPluginId, setComposerPluginId] = useState<string>();
   const [libraryDraft,setLibraryDraft] = useState<{chatId:string;files:File[];text?:string;imageMode?:boolean;skills?:string[]}>();
 
-  // 右侧浮动资源卡（输出 / 来源）与文件预览抽屉
+  // 会话资源与右侧工作区
   const [floatingResourcesOpen, setFloatingResourcesOpen] = useState(false);
   const [conversationResources, setConversationResources] = useState<ConversationResources>();
-  const [filesDrawerOpen, setFilesDrawerOpen] = useState(false);
+  const [tabs, dispatchTab] = useReducer(workspaceTabs, initialTabs);
+  const [wideScreen] = useMediaQuery("(min-width: 1280px)", { fallback: false });
+  const panelOpen = tabs.visible ?? (wideScreen && Boolean(routeChatId));
   const [filesByProject, setFilesByProject] = useState<Record<string, Record<string, { code: string }>>>(
     initialProjectToken ? { [initialProjectToken]: initialFiles } : {},
   );
@@ -195,15 +206,19 @@ export default function AgentWorkspace({
       });
     return () => { cancelled = true; };
   }, [activeToken, toast]);
-  const [artifactVersion, setArtifactVersion] = useState<string>();
   const [artifactRevision, setArtifactRevision] = useState<{ text: string; onApplied: () => void }>();
-  const [selectedFilePath, setSelectedFilePath] = useState<string>("");
 
-  if (useInputsChanged(activeToken, visibleChatId)) {
-    setSelectedFilePath("");
-    setArtifactVersion(undefined);
-    setFilesDrawerOpen(false);
+  // The project list is fetched after hydration. Restore the matching tabs
+  // before the first render of this workspace can save its default launcher.
+  const tabStore = activeProject && (activeNav === "chat" || visibleChatId)
+    ? workspaceTabsKey(activeProject.token, visibleChatId) : undefined;
+  if (useInputsChanged(activeToken, visibleChatId, tabStore)) {
+    setFloatingResourcesOpen(false);
+    dispatchTab({ type: "reset", restored: tabStore ? loadWorkspaceTabs(tabStore) ?? initialTabs : undefined });
   }
+  useEffect(() => {
+    if (tabStore) saveWorkspaceTabs(tabStore, tabs);
+  }, [tabStore, tabs]);
 
   const devicesModal = useDisclosure();
   const [deviceAccessByProject, setDeviceAccessByProject] = useState<Record<string, DeviceAccess | undefined>>({});
@@ -379,11 +394,6 @@ export default function AgentWorkspace({
     }
   }
 
-
-  const activeProject = useMemo(
-    () => projects.find((p) => p.token === activeToken) || null,
-    [activeToken, projects],
-  );
 
   const projectDeviceId = activeProject?.workspace?.kind === "connector"
     ? activeProject.workspace.deviceId
@@ -626,26 +636,10 @@ export default function AgentWorkspace({
 
   const openWorkspaceFile = useCallback((filePath: string, version?: string) => {
     if (version) {
-      setArtifactVersion(version);
-      setSelectedFilePath(filePath);
-      setFilesDrawerOpen(true);
+      dispatchTab({ type: "open", tab: { kind: "file", path: filePath, version } });
       return true;
     }
-    let decodedPath = filePath;
-    try {
-      decodedPath = decodeURIComponent(filePath);
-    } catch {
-      // File paths from tool results can contain a literal percent sign.
-    }
-    const candidates = [filePath, decodedPath];
-    for (const path of [filePath, decodedPath]) {
-      const relativePath = path.replace(/^\/+/, "");
-      candidates.push(`/${relativePath}`, relativePath);
-      if (relativePath.startsWith("mnt/data/")) {
-        const name = relativePath.slice("mnt/data/".length);
-        candidates.push(`/${name}`, name);
-      }
-    }
+    const candidates = workspaceFileCandidates(filePath, activeProject?.workspace);
     const match = candidates.find((path) => Object.hasOwn(workspaceFiles, path));
     if (!match) {
       if (filePath.startsWith("/mnt/data/")) {
@@ -653,11 +647,9 @@ export default function AgentWorkspace({
       }
       return false;
     }
-    setArtifactVersion(undefined);
-    setSelectedFilePath(match);
-    setFilesDrawerOpen(true);
+    dispatchTab({ type: "open", tab: { kind: "file", path: match } });
     return true;
-  }, [toast, workspaceFiles]);
+  }, [toast, workspaceFiles, activeProject?.workspace]);
 
   const fileKeys = useMemo(() => Object.keys(workspaceFiles).sort(), [workspaceFiles]);
   const artifactFiles = useMemo(
@@ -670,9 +662,8 @@ export default function AgentWorkspace({
 
   const workspaceChatHeader = activeNav !== "schedules" && !fileChatOpen ? (
         <Flex
-          minH="64px"
+          minH="52px"
           borderBottom="1px solid" borderColor="stroke.light"
-          flexWrap="wrap"
           gap={2}
           py={2}
           px={4}
@@ -680,7 +671,7 @@ export default function AgentWorkspace({
           justify="space-between"
           flexShrink={0}
         >
-          <HStack spacing={2} minW={0}>
+          <HStack spacing={2} minW={0} flex={1}>
             {activeProject ? (
               <Menu placement="bottom-start" isLazy>
                 <MenuButton
@@ -690,6 +681,8 @@ export default function AgentWorkspace({
                   px={2}
                   fontWeight="600"
                   fontSize="16px"
+                  minW={0}
+                  sx={{ "& > span:not(.chakra-button__icon)": { minWidth: 0 } }}
                   color="ink.primary"
                   leftIcon={
                     activeProject.workspace?.kind === "connector" ? (
@@ -750,18 +743,15 @@ export default function AgentWorkspace({
           </HStack>
 
           {activeProject && (
-            <Popover placement="bottom-end" isLazy isOpen={floatingResourcesOpen && !filesDrawerOpen}
-              onOpen={() => {
-                setFilesDrawerOpen(false);
-                setSelectedFilePath("");
-                setFloatingResourcesOpen(true);
-              }}
+            <HStack spacing={1} flexShrink={0}>
+            <Popover placement="bottom-end" isLazy isOpen={floatingResourcesOpen}
+              onOpen={() => setFloatingResourcesOpen(true)}
               onClose={() => setFloatingResourcesOpen(false)}
             >
               <PopoverTrigger>
-                <IconButton color={filesDrawerOpen ? "brand.action" : "ink.secondary"} aria-label="会话资源" title={`会话资源 (${artifactCount} 项输出)`}
+                <IconButton color="ink.secondary" aria-label="会话资源" title={`会话资源 (${artifactCount} 项输出)`}
                   icon={<SlidersHorizontal size={21} />} size="sm" variant="ghost" borderRadius="lg"
-                  bg={floatingResourcesOpen || filesDrawerOpen ? "surface.active" : "transparent"}
+                  bg={floatingResourcesOpen ? "surface.active" : "transparent"}
                 />
               </PopoverTrigger>
               <Portal>
@@ -776,15 +766,17 @@ export default function AgentWorkspace({
                       resources={currentResources}
                       onSelectFile={(path) => {
                         setFloatingResourcesOpen(false);
-                        setArtifactVersion(undefined);
-                        setSelectedFilePath(path);
-                        setFilesDrawerOpen(true);
+                        openWorkspaceFile(path);
                       }}
                     />
                   </PopoverBody>
                 </PopoverContent>
               </Portal>
             </Popover>
+            {!panelOpen && <IconButton aria-label="打开右侧工作区" title="打开右侧工作区"
+              icon={<PanelRight size={20} strokeWidth={1.7} />} size="sm" variant="ghost" borderRadius="full"
+              onClick={() => dispatchTab({ type: "visibility", visible: true })} />}
+            </HStack>
           )}
         </Flex>
   ) : null;
@@ -794,18 +786,13 @@ export default function AgentWorkspace({
         {fileChatOpen && <Flex align="center" justify="space-between" px={4} h="52px"><Text fontWeight="600">聊天</Text><Button size="sm" variant="ghost" onClick={()=>setFileChat(prev=>prev && {...prev,minimized:true})}>最小化聊天窗口</Button></Flex>}
         {!activeProject && workspaceChatHeader}
 
-        {/* 对话内容区 + 可选右侧文件抽屉 */}
-        <Flex flex="1" minH={0} overflow="hidden" position="relative">
-          <Box flex="1" minW={0} h="100%" position="relative" zIndex={0}>
+        <Box flex="1" minH={0} minW={0} position="relative" zIndex={0}>
             {activeProject ? (
               <ChatPanel
                 key={activeProject.token}
                 token={activeProject.token}
-                hideHeader
                 customHeader={workspaceChatHeader}
                 emptyStateTitle="我们要做什么？"
-                hideSkillsManager
-                defaultHeaderTitle={activeProject.name}
                 completionsExtraBody={completionsExtraBody}
                 externalActiveConversationId={currentFileChat?.chatId ?? (activeNav === "schedules" ? scheduleConversation?.chatId : undefined)}
                 externalConversationRevision={activeNav === "schedules" && scheduleConversation
@@ -813,14 +800,26 @@ export default function AgentWorkspace({
                   : undefined}
                 onConversationsChanged={() => void fetchProjects()}
                 onConversationResourcesChanged={setConversationResources}
-                onFilesUpdated={(files) => {
-                  setFilesByProject((prev) => ({ ...prev, [activeProject.token]: { ...prev[activeProject.token], ...files } }));
+                onFilesUpdated={(files, removed) => {
+                  setFilesByProject((prev) => {
+                    const next = { ...prev[activeProject.token], ...files };
+                    for (const path of removed ?? []) delete next[path];
+                    return { ...prev, [activeProject.token]: next };
+                  });
+                }}
+                workspacePanel={{
+                  storageKey: tabStore, tabs, dispatchTab, visible: panelOpen, files: artifactFiles,
+                  sources: currentResources?.files ?? [],
+                  onRequestRevision: (text, keepOpen) => {
+                    setArtifactRevision({ text, onApplied: () => setArtifactRevision(undefined) });
+                    if (!keepOpen) dispatchTab({ type: "visibility", visible: false });
+                  },
                 }}
                 artifactRevision={artifactRevision}
                 onOpenWorkspaceFile={openWorkspaceFile}
                 fileOptions={fileKeys}
-                height="100%"
                 workspaceComposer={{
+                  projectWorkspace: activeProject.workspace,
                   libraryDraft,
                   onLibraryDraftConsumed: () => setLibraryDraft(undefined),
                   projectDeviceLabel,
@@ -865,16 +864,7 @@ export default function AgentWorkspace({
                 </Button>
               </Flex>
             )}
-          </Box>
-
-          {filesDrawerOpen && (
-            <WorkspaceFilesPanel key={visibleChatId || activeToken} token={activeToken} conversationId={visibleChatId} onSelectVersion={setArtifactVersion} version={artifactVersion} files={artifactFiles} selectedPath={selectedFilePath}
-              onRequestRevision={(text) => { setArtifactRevision({ text, onApplied: () => setArtifactRevision(undefined) }); setFilesDrawerOpen(false); }}
-              sources={currentResources?.files ?? []}
-              onShowList={() => { setArtifactVersion(undefined); setSelectedFilePath(""); }}
-              onSelect={(path) => { setArtifactVersion(undefined); setSelectedFilePath(path); }} onClose={() => setFilesDrawerOpen(false)} />
-          )}
-        </Flex>
+        </Box>
       </Flex>
   );
 
@@ -1487,7 +1477,7 @@ export default function AgentWorkspace({
         }
       >
         <Text fontSize="15px" color="ink.secondary" lineHeight="1.6">
-          确定要删除项目「<strong>{pendingDeleteProject?.name}</strong>」吗？该项目下的所有会话和云端工作区文件将被永久删除，且无法恢复。
+          确定要删除项目「<strong>{pendingDeleteProject?.name}</strong>」吗？项目记录、会话和文件快照将永久删除，相关分享链接会失效。云电脑或本机上的项目目录会保留。
         </Text>
       </AppDialog>
 
