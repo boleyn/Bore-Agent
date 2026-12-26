@@ -1,3 +1,4 @@
+import { renderPage } from "@/shared/renderPage";
 import type { GetServerSideProps } from "next";
 import NextLink from "next/link";
 import {
@@ -15,7 +16,6 @@ import {
 } from "@chakra-ui/react";
 
 import { useAuth } from "@/contexts/AuthContext";
-import { getAuthUserFromRequest } from "@server/auth/ssr";
 
 const AccountPage = () => {
   const { user, loading, logout } = useAuth();
@@ -72,16 +72,4 @@ const AccountPage = () => {
 
 export default AccountPage;
 
-export const getServerSideProps: GetServerSideProps = async (context) => {
-  const authUser = getAuthUserFromRequest(context.req);
-  if (!authUser) {
-    return {
-      redirect: {
-        destination: `/login?lastRoute=${encodeURIComponent(context.resolvedUrl)}`,
-        permanent: false,
-      },
-    };
-  }
-
-  return { props: {} };
-};
+export const getServerSideProps: GetServerSideProps = context => renderPage("account", context);

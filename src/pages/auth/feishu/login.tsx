@@ -12,10 +12,8 @@ const FeishuAutoLoginPage = () => {
   useEffect(() => {
     const rawLastRoute = typeof router.query.lastRoute === "string" ? router.query.lastRoute : "/";
     const lastRoute = getLastRoute(rawLastRoute);
-    const ccRelay = typeof router.query.ccRelay === "string" ? router.query.ccRelay : "";
     if (!router.isReady) return;
-    const relayPart = ccRelay ? `&ccRelay=${encodeURIComponent(ccRelay)}` : "";
-    const target = `/api/auth/feishu/authorize?returnTo=${encodeURIComponent(lastRoute)}${relayPart}`;
+    const target = `/api/auth/feishu/authorize?returnTo=${encodeURIComponent(lastRoute)}`;
     window.location.replace(target);
   }, [router]);
 

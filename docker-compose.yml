@@ -2,24 +2,21 @@ services:
   agent-sandbox:
     container_name: agent-sandbox
     build:
-      context: ./projects/agent-sandbox
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: projects/agent-sandbox/Dockerfile
+    init: true
     environment:
-      FASTGPT_ENABLE_CODE_SERVER: "false"
-      FASTGPT_WORKDIR: /workspace
-      FASTGPT_EXEC_PORT: "8091"
-      FASTGPT_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN:?Set AGENT_SANDBOX_EXEC_TOKEN in .env}
-      FASTGPT_SANDBOX_UID: "1000"
-      FASTGPT_SANDBOX_GID: "1000"
-      FASTGPT_SYNC_MAX_FILES: "5000"
-      FASTGPT_SYNC_MAX_TOTAL_BYTES: "104857600"
-      FASTGPT_SYNC_MAX_FILE_BYTES: "26214400"
-      FASTGPT_EXEC_MAX_REQUEST_BYTES: "146800640"
+      FASTGPT_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN:?Set the sandbox secret}
+      USER_CLOUD_HOST_IDLE_MS: ${USER_CLOUD_HOST_IDLE_MS:-1800000}
+      BORE_MAX_WORKERS: ${BORE_MAX_WORKERS:-64}
     volumes:
-      - ./data/sandboxes:/workspace
-    ports:
-      - 18080:8080
-      - 18091:8091
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-control:/run/bore
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     restart: unless-stopped
 
   nextjs-ai-studio:
@@ -57,7 +54,6 @@ services:
       STORAGE_S3_MAX_RETRIES: "3"
       AGENT_SANDBOX_S3_ENABLED: "true"
       AGENT_SANDBOX_S3_PREFIX: agent_sandbox_workspaces
-      AGENT_SANDBOX_URL: http://agent-sandbox:8080
       AGENT_SANDBOX_EXEC_URL: http://agent-sandbox:8091/exec
       AGENT_SANDBOX_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN:?Set AGENT_SANDBOX_EXEC_TOKEN in .env}
       AGENT_SANDBOX_SYNC_MAX_FILES: "5000"
@@ -73,7 +69,16 @@ services:
       - ./data/customization:/app/data/customization
       - ./data/sandboxes:/app/.aistudio/sandboxes
 
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 8s
+      retries: 15
     depends_on:
-      - agent-sandbox
+      agent-sandbox:
+        condition: service_healthy
 
     restart: unless-stopped
+
+volumes:
+  worker-control:

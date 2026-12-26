@@ -149,7 +149,7 @@ export default function CustomizeView({
       try {
         const [pRes, sRes] = await Promise.all([
           fetch("/api/plugins", { headers: withAuthHeaders() }),
-          fetch("/api/skills"),
+          fetch("/api/skills", { headers: withAuthHeaders() }),
         ]);
         const pData = await pRes.json();
         const sData = await sRes.json();
@@ -437,7 +437,7 @@ export default function CustomizeView({
     try {
       const res = await fetch("/api/skills/upload", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: withAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           fileName: uploadSkillFileName,
           fileBase64: uploadSkillBase64,
@@ -470,7 +470,7 @@ export default function CustomizeView({
   const handleToggleSkillEnabled = async (skill: ManagedSkillItem) => {
     const res = await fetch(`/api/skills/${encodeURIComponent(skill.token)}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: withAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ enabled: !skill.enabled }),
     });
     if (res.ok) {
@@ -482,7 +482,7 @@ export default function CustomizeView({
   };
 
   const openSkillDetail = async (skill: ManagedSkillItem) => {
-    const res = await fetch(`/api/skills/${encodeURIComponent(skill.token)}`);
+    const res = await fetch(`/api/skills/${encodeURIComponent(skill.token)}`, { headers: withAuthHeaders() });
     if (res.ok) {
       const { skill: detail } = await res.json();
       setDetailSkill(detail);
@@ -500,7 +500,7 @@ export default function CustomizeView({
     try {
       const res = await fetch(`/api/skills/${encodeURIComponent(detailSkill.token)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: withAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           name: draftSkillName.trim(),
           description: draftSkillDesc.trim(),
@@ -526,7 +526,7 @@ export default function CustomizeView({
     try {
       const res = await fetch("/api/skills", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: withAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           name: draftSkillName.trim(),
           description: draftSkillDesc.trim(),
@@ -552,6 +552,7 @@ export default function CustomizeView({
   const handleDeleteCustomSkill = async (token: string) => {
     const res = await fetch(`/api/skills/${encodeURIComponent(token)}`, {
       method: "DELETE",
+      headers: withAuthHeaders(),
     });
     if (res.ok) {
       setSkills((prev) => prev.filter((s) => s.token !== token));

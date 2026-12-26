@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, stat, writeFile, symlink } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, stat, writeFile, symlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -51,6 +51,7 @@ export function parseOptions(argv, host = { platform: process.platform, arch: pr
         '--version',
         '--output',
         '--go',
+        '--bore-host',
         '--config',
         '--platform-url',
         '--dev-loopback',
@@ -67,7 +68,7 @@ export function parseOptions(argv, host = { platform: process.platform, arch: pr
       throw new Error('Expected unique --platform/--arch/--version/--output/--go arguments');
     values[key] = argv[i + 1];
   }
-  const platform = values['--platform'] ?? host.platform;
+  const platform = values['--platform'] ?? (host.platform === 'win32' ? 'windows' : host.platform);
   const arch = values['--arch'] ?? (host.arch === 'x64' ? 'amd64' : host.arch);
   const version = values['--version'];
   if (!['darwin', 'windows', 'linux'].includes(platform) || !['arm64', 'amd64'].includes(arch))
@@ -111,6 +112,7 @@ export function parseOptions(argv, host = { platform: process.platform, arch: pr
     devLoopback: values['--dev-loopback'] === '1',
     output: resolve(values['--output'] ?? join(project, 'dist')),
     go: values['--go'] ?? 'go',
+    boreHost: values['--bore-host'] ? resolve(values['--bore-host']) : undefined,
     makensis: values['--makensis'] ?? 'makensis',
     electronSigner: values['--electron-signer'] ? resolve(values['--electron-signer']) : undefined,
     config: resolve(
@@ -177,6 +179,31 @@ export async function build(options) {
       ? join(bundle, 'Contents', 'MacOS', name)
       : join(directory, options.platform === 'windows' ? `${name}.exe` : name);
   await mkdir(dirname(binary), { recursive: true });
+  const hostName = options.platform === 'windows' ? 'bore-host.exe' : 'bore-host';
+  let hostSource = options.boreHost;
+  if (!hostSource) {
+    const localPlatform = process.platform === 'win32' ? 'windows' : process.platform;
+    if (options.platform !== localPlatform || options.arch !== (process.arch === 'x64' ? 'amd64' : process.arch)) {
+      throw new Error('Cross builds require --bore-host pointing to the target Rust executable');
+    }
+    const targetDir = join(repoRoot, 'target');
+    run('cargo', ['build', '--locked', '--release', '--target-dir', targetDir, '-p', 'bore-host']);
+    hostSource = join(targetDir, 'release', hostName);
+  }
+  const hostInfo = await stat(hostSource);
+  if (!hostInfo.isFile() || !hostInfo.size) throw new Error('Missing bore-host binary');
+  const hostBinary = join(dirname(binary), hostName);
+  const portable = options.platform === 'linux' || (options.platform === 'windows' && !options.embeddedRuntime);
+  const overlay = join(directory, 'host-overlay.json');
+  if (portable) {
+    // The release endpoint distributes a single EXE/ELF. Embed the target
+    // binary without copying executable bytes into the source tree.
+    await writeFile(overlay, JSON.stringify({
+      Replace: { [join(project, 'internal', 'executor', 'host.payload')]: hostSource }
+    }));
+  } else {
+    await cp(hostSource, hostBinary);
+  }
   if (options.platform === 'darwin') {
     run('/usr/bin/swiftc', [
       '-parse-as-library',
@@ -215,6 +242,7 @@ export async function build(options) {
     [
       'build',
       '-trimpath',
+      ...(portable ? ['-overlay', overlay] : []),
       '-buildvcs=false',
       '-ldflags',
       linker.join(' '),
@@ -229,6 +257,7 @@ export async function build(options) {
       CGO_ENABLED: options.platform === 'windows' ? '0' : '1'
     }
   );
+  if (portable) await rm(overlay);
   const browserHost = join(
     dirname(binary),
     options.platform === 'windows' ? 'browser-native-host.exe' : 'browser-native-host'
@@ -366,6 +395,7 @@ export async function build(options) {
     }
     run('/usr/bin/codesign', [...signingArguments, join(dirname(binary), 'connector-dialog')]);
     run('/usr/bin/codesign', [...signingArguments, browserHost]);
+    run('/usr/bin/codesign', [...signingArguments, hostBinary]);
     run('/usr/bin/codesign', [...signingArguments, bundle]);
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
     await symlink('/Applications', join(staging, 'Applications'));
@@ -392,6 +422,7 @@ export async function build(options) {
   }
   const artifacts = [
     binary,
+    ...(portable ? [] : [hostBinary]),
     browserHost,
     join(extensionDirectory, 'manifest.json'),
     join(extensionDirectory, 'background.js'),

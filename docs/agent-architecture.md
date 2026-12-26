@@ -4,47 +4,63 @@
 
 ![Bore 与可选 Hermes 的运行边界](images/runtime.svg)
 
-Bore 用 TypeScript 实现请求编排、工具注册、技能发现与沙盒执行。网页工作台使用项目权限，模型负责选择工具，服务端负责校验权限和执行。需要运行 Python 插件时，把对外 API 接到独立的 Hermes 实例。
+项目的执行位置决定智能体运行在哪台电脑。云项目由 Rust 调度器唤醒当前用户的容器。本地项目由已配对的桌面连接器在授权目录启动相同的 Rust 程序。Rust 服务 bore-server 处理登录、权限、模型中继、设备连接和业务数据。Next.js 渲染网页。Node.js 扩展进程承担网页对话事件、审批交互、第三方 SDK 和插件。桌面连接器用 Go 处理设备配对、本地确认、进程生命周期和跨平台打包。
 
 ## 一次文件交付
 
 ```mermaid
 sequenceDiagram
     participant U as 工作台
-    participant G as Bore 网关
-    participant A as Agent 循环
-    participant S as 沙盒
-    participant F as 对象存储
-    U->>G: 项目、会话、消息
-    G->>G: 检查身份和项目权限
-    G->>A: 建立本轮工具集与上下文
-    loop 直到完成或中断
-        A->>A: 请求模型，检查工具参数与权限
-        opt 需要用户确认
-            A-->>U: 澄清问题或执行方案
-            U->>G: 回答或审批
-            G->>A: 继续或取消
+    participant G as bore-server 与扩展进程
+    participant C as 云调度器或桌面连接器
+    participant H as bore-host
+    participant M as 模型
+    U->>G: 项目与消息
+    G->>G: 验证账号、项目、设备授权
+    G->>C: 获取用户租约或打开授权目录
+    C->>H: start · 上下文和可用工具
+    loop 运行到完成、失败或取消
+        alt 使用平台模型
+            H->>G: model · 请求正文
+            G->>M: 附加平台凭据
+            M-->>G: 模型流
+            G-->>H: next · 分批传递增量
+        else 宿主直连
+            H->>M: 使用本机配置
+            M-->>H: 模型流
         end
-        opt 允许执行的文件操作
-            A->>S: 写入项目文件
-            S-->>A: 返回工具结果
+        H->>H: 解析工具调用、检查权限、读写文件或执行命令
+        H-->>G: 推送进度或请求插件和审批
+        G-->>U: 显示进度和确认卡片
+        opt 点击停止
+            U->>G: 中止会话
+            G->>C: cancel · 指定 runId
+            C->>H: 结束任务和命令进程
         end
     end
-    A-->>G: 回复与本轮文件变化
-    G->>F: 保存可导出的文件
-    G-->>U: 返回成果事件和文件卡片
+    H-->>G: 消息、用量与文件变更
+    G-->>U: 展示回复与成果
 ```
 
-图中展示开启对象存储的网页执行流程。消息正文、工具事件与文件内容分别处理。排查“回复正常但没有文件”时，先核对工具实际返回的路径，再检查导出过滤、对象存储与读取权限。
+### 宿主协议
+
+- **云电脑**通过内部 HTTP `POST /agent` 接收任务。管理器验证调度令牌和用户标识，通过执行容器主动建立的 HTTP/2 长连接转发。每个账号使用独立 Unix 套接字。浏览器无法指定容器或把执行位置改成 Web 服务器。工作卷保留文件、依赖与个人配置。任务开始补齐项目种子文件，结束时同步该项目快照并按配置保存到 S3。两次工具调用之间直接读写工作卷。
+- **桌面**通过已授权的 WebSocket 会话分片传输。连接器启动 `bore-host stdio`，每行一条 JSON。一次会话复用同一进程，子任务有独立的 `runId`。设备暂停、授权撤销或失联会关闭进程。桌面进程占用一个执行槽，支持前台子任务及并行只读研究，独立后台委派限其他支持的宿主。
+- **协议 v2** 使用 `protocolVersion`、`runId`、`op` 和可选的 `frame`。云端还绑定 `workspaceKey` 与 `projectDirectory`。操作包括 `start`、`next`、`cancel`、`rpc`。宿主通过 `model` 与 `more` 接收模型流，通过 `tool` 或 `parallel` 请求平台工具，返回 `poll`、`done` 或 `error`。工具审批由网关确认，计划模式在宿主再次检查写权限。旧版执行器不能运行新会话，请同时更新 Web、调度器和桌面连接器。
+- **平台能力**包括 MCP、项目资料、计划审批、定时任务和额外设备访问。网页会话依赖网关，即使模型选择直连，进度、审批、计划和结果仍会经过工作台。需要离线于工作台运行时请使用 CLI。
 
 ## 模块边界
 
 | 目录 | 排查入口 | 负责的行为 |
 | --- | --- | --- |
 | [前端](../src/features/chat/components/) | ChatPanelView、ChatItem | 输入、交互卡片、文件预览和历史渲染 |
-| [HTTP 接口](../src/server/chat/completions/) | handleChat、listModels | 身份、模型、请求格式与流式输出 |
+| [Rust HTTP 服务](../crates/bore-server/src/) | main、auth、gateway、models、history | 统一入口、会话校验、权限控制、模型转发、历史记录 |
+| [扩展进程](../src/integrations/) | runtime、routes、views | 扩展接口、对话事件适配和站点预览 |
 | [网关](../src/agent/gateway/) | session、modelConnection | 加载模型、沙盒与插件，处理交互和资源清理 |
-| [主循环](../src/agent/app/) | agentLoop、history | 组织消息、调用模型、继续或停止执行 |
+| [Rust 主循环](../crates/bore-agent/) | turn、context、checkpoint、model | 规划工具轮次、组装模型流、压缩历史、统计用量 |
+| [宿主进程](../crates/bore-host/) | main、turn、tools、workspace | 执行工具、文件访问、取消、命令行与连接器 |
+| [容器管理器](../crates/bore-manager/) | main、docker | 用户隔离、工作卷、租约及回收 |
+| [会话转发](../src/agent/app/agentLoop.ts) | runAgentLoop | 中继模型、插件和审批请求，分发网页事件 |
 | [工具](../src/agent/tools/) | registry、builtins | 能力过滤、参数校验与实际调用 |
 | [技能](../src/agent/skills/)与[插件](../src/agent/plugins/) | catalog、runtime | 发现技能，注册和释放按请求启用的插件 |
 | [上下文](../src/agent/context/) | budget、artifacts、transcript | 预算估算、归档与重放 |
@@ -73,7 +89,7 @@ sequenceDiagram
 | `/api/sessions`、`/api/jobs` | 原生会话、历史、分支和定时任务 |
 | `/health`、`/health/detailed`、`/api/model/options` | 运行状态与模型选项 |
 
-`src/agent/gateway/hermes.ts` 按路径和方法转发 JSON 请求，限制请求体为 16 MB。保留流式事件、会话头和幂等键，客户端断开时取消上游请求。不转发 Bore 的 Cookie 和项目凭证。网关不可用时返回错误，避免意外切换运行环境。原生请求使用 Hermes 的工作目录和会话存储，不会自动同步 Bore 项目文件。选择的模型及 Hermes 版本决定具体功能支持。
+`crates/bore-server/src/hermes.rs` 按路径和方法转发 JSON 请求，限制请求体为 16 MB。保留流式事件、会话头和幂等键，客户端断开时取消上游请求。不转发 Bore 的 Cookie 和项目凭证。网关不可用时返回错误，避免意外切换运行环境。原生请求使用 Hermes 的工作目录和会话存储，不会自动同步 Bore 项目文件。选择的模型及 Hermes 版本决定具体功能支持。
 
 Python 插件由官方进程加载。将可信插件放入该实例 HERMES_HOME 下的 plugins 目录，按[插件文档](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/plugins.md)在 config.yaml 的 plugins.enabled 中显式启用并重启 Hermes。
 
@@ -93,7 +109,7 @@ const plugin: AgentPlugin = {
 };
 ```
 
-`defaultEnabled` 未设置的扩展需要显式启用。项目上传文件不能成为 Node 可执行插件。静态清单让 Next.js 能追踪并打包所有代码依赖。当前 skill 贡献入口用于说明正文；需要脚本的内置技能通过 `skills/` 资源目录挂载。
+`defaultEnabled` 未设置的扩展需要显式启用。项目上传文件不能成为 Node 可执行插件。静态清单让扩展进程可在构建期打包插件依赖。当前 skill 贡献入口用于说明正文；需要脚本的内置技能通过 `skills/` 资源目录挂载。
 
 ```env
 AGENT_PLUGINS={"enabled":["reports"],"disabled":["web"]}
@@ -117,28 +133,53 @@ MCP 服务使用公开 HTTPS 上的 Streamable HTTP。连接层校验并固定�
 
 同一能力策略同时用于工具列表与 dispatch：plan 模式不执行写工具，子代理不继续委派，不可用工具不执行，已取消调用不进入 handler。Memory 支持 plan 中读取，但禁止修改。MCP 只有显式 readOnlyHint 才可在 plan 中调用。
 
-技能目录汇总当前项目 `/skills`、启用的内置技能、本轮选中的自定义技能及插件提供的技能。技能按名称大小写归一匹配，同名项目技能优先于内置技能。云电脑将内置技能脚本放在公共工作区，Bore 从会话技能目录加载技能说明。
+技能目录汇总当前项目 `/skills`、启用的内置技能、本轮选中的自定义技能及插件提供的技能。技能按名称大小写归一匹配，同名项目技能优先于内置技能。云电脑将内置技能脚本放在用户自己的工作卷中，Bore 从会话技能目录加载技能说明。
+
+## 命令行独立运行
+
+先构建二进制，随后进入目标目录。模型地址需包含 `/v1`，可通过本机密钥管理器注入 `BORE_MODEL_KEY`。示例使用本机的 OpenAI 兼容服务和示例模型名，请换成实际已部署的模型。
+
+```sh
+cargo build --locked --release -p bore-host
+BORE="$PWD/target/release/bore-host"
+export BORE_MODEL_BASE_URL=http://127.0.0.1:8000/v1
+export BORE_MODEL_NAME=local-model
+cd /path/to/project
+"$BORE" run '列出项目入口和测试命令，生成一份运行说明'
+```
+
+CLI 支持 Read、Write、Edit、Glob、Grep 和 Bash，无需运行 Web、MongoDB 或 Docker。它会直接执行模型发起的操作，命令具有当前系统账号的权限。请选择可信模型和可安全修改的目录。需要硬隔离时请使用独立容器或低权限系统账号。
 
 ## 连接器
+
+普通用户在网页「我的设备」完成桌面配对，创建项目时选择本机并批准目录。见[桌面连接器开发与打包](../projects/local-device/DEVELOPMENT.md)。桌面和 HTTP 目录连接器默认使用平台模型。配置 `BORE_MODEL_BASE_URL` 后会改为宿主直连，`BORE_MODEL_NAME` 可覆盖模型名。宿主环境变量必须在启动连接器前设置。
+
+需要通过内部 SDK 连接本机目录时，可启动独立 HTTP 连接器。请先在安全环境中设置 `AISTUDIO_CONNECTOR_TOKEN`。
 
 ```sh
 bun run connector:build
 AISTUDIO_CONNECTOR_ROOT=/absolute/path/to/workspace \
 AISTUDIO_CONNECTOR_TOKEN="${AISTUDIO_CONNECTOR_TOKEN:?Set a connector token first}" \
-.aistudio/bin/aistudio-connector
+target/release/bore-host connector
 ```
 
-默认监听 `127.0.0.1:8787`；可通过 `AISTUDIO_CONNECTOR_HOST`、`AISTUDIO_CONNECTOR_PORT` 配置地址。调用方需要使用服务端可达的地址和匹配的令牌。桌面配对走另一条路径，见[连接器手册](../projects/local-device/HANDBOOK.md)。
+默认监听 `127.0.0.1:8787`，可通过 `AISTUDIO_CONNECTOR_HOST` 和 `AISTUDIO_CONNECTOR_PORT` 配置。令牌持有人可以访问挂载目录并调用宿主工具。请限制访问者，跨机使用受保护的传输。设置 `AISTUDIO_CONNECTOR_ALLOW_EXEC=false` 会拒绝运行智能体和命令，仍允许带令牌的文件操作。
 
-连接器目录是实际本机目录。内置技能只补充不存在的资源，不覆盖已有文件。每轮记录挂载目录基线，回传本轮修改的可导出文件；既有文件不会因挂载而全部同步到项目。Write/Edit 的变更实时推送，Bash 生成的文件在回合结束时导出。协议版本、token 与路径边界在连接器验证。停止通过带请求 ID 的取消 RPC 终止命令进程组，不依赖 HTTP 断连推断。
+文件工具以授权目录为虚拟根，拒绝越界和符号链接。Shell 继承本机用户的系统权限，目录授权只设置其工作目录。启动时补齐缺失的内置技能，保留现有技能。宿主计算可导出文件的摘要，网页只导出本轮新增或修改的内容。自动比对上限为 2,000 个文件、合计 32 MiB、单文件 2 MiB。目录清单不完整时跳过批量导出。模型主动读取的内容、工具结果和显式修改的文件仍可进入会话。
 
 ## 验证
 
 ```sh
+cargo test --locked --workspace
+cargo build --locked -p bore-host
 bun run typecheck
 bun run lint
 bun test src projects
-bun run build
+# 额外验证桌面通道，需要 Go
+BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host" bun test src/agent/sandbox/environments/desktopAgent.test.ts
+./local-docker.sh build web sandbox
+./projects/agent-sandbox/check-isolation.sh
+./projects/agent-sandbox/check-web.sh
 ```
 
-测试覆盖插件生命周期、权限过滤、MCP 工具发现、会话审批、连接器、文件归档及协议转换。Next.js 的生产构建也会检查类型。涉及模型或存储的改动，请再执行[文件回读测试](../README.md#快速启动)。涉及桌面授权时，另行验证真实设备上的授权、目录选择和取消。
+两项 Docker 验收使用一次性环境和模拟模型流。第一项检查隔离、容器回收、持久化、权限和取消。第二项启动 Rust 网关、Next.js、扩展进程、MongoDB、S3 兼容存储和沙盒，注册两个临时账号，验证网页 SSE、真实宿主命令、跨账号拒绝、Hermes 接口回读和计划模式写保护。脚本退出时清理自己的测试资源。

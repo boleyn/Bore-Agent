@@ -2,7 +2,7 @@
  * Sandbox 抽象（对应 Hermes Agent 的 tools/environments）。
  *
  * 每个用户/项目的工作空间都通过一个 Sandbox 暴露给 Agent：
- * - remote-vm : 每人一台虚拟机沙盒（projects/agent-sandbox exec-server），本地镜像目录 + S3 持久化
+ * - remote-vm : 每人一个独立 Docker 容器（bore-host worker），本地镜像目录 + S3 持久化
  * - local     : 开发模式，直接在服务器本地目录执行（不要在生产环境开启）
  * - connector : 通过用户本机运行的连接器挂载本机目录作为工作空间
  *
@@ -43,7 +43,16 @@ export interface SandboxFileSystem {
   mkdir(virtualPath: string): Promise<void>;
 }
 
+export type HostFrame = Record<string, unknown>;
+export interface HostChannel {
+  exchange(frame: HostFrame): Promise<HostFrame>;
+  close(): Promise<void>;
+  /** Stdio carries exactly one request and reply at a time. */
+  serial?: boolean;
+}
+
 export interface Sandbox {
+  readonly host?: HostChannel;
   readonly kind: SandboxKind;
   /** 工作空间唯一标识（通常是项目 token / skill workspace id） */
   readonly workspaceKey: string;

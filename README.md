@@ -25,6 +25,8 @@
 
 ## 快速启动
 
+> 每位用户使用独立的 Docker 容器和持久卷。调度服务需要 Docker 管理权限。旧版本升级前请阅读[环境要求与工作区迁移](docs/deployment.md#每个用户一台云电脑)。
+
 需要 Git、Docker Compose、OpenSSL 和一个支持工具调用的 OpenAI 兼容模型。下面的命令适用于 macOS 或 Linux。首次构建会下载依赖和容器镜像。
 
 **1. 克隆仓库，生成本地配置。** 在同一终端执行。已有配置会保留。
@@ -70,7 +72,28 @@ fi
 
 ![请求路径。工作台由 Bore 处理，外部 API 可选接独立 Hermes 实例](docs/images/runtime.svg)
 
-网页使用 Bore 的项目权限和文件存储。默认的 `/v1` 提供模型列表与文本对话。需要 Responses、Runs 或 Python 插件时，可接入独立的 Hermes Agent 服务。虚线表示可选路径，两边的会话和文件各自保存。
+**智能体跟着项目运行。** 创建项目时选择云电脑或已配对的本机目录。网页显示执行位置，可以发送任务、批准计划和停止运行。Rust 智能体在所选设备上查找文件、调用命令、处理工具结果并决定下一轮请求。每个账号有一台独立的云电脑，账号内的多个项目可以复用已安装的工具。
+
+```mermaid
+flowchart LR
+    UI["网页工作台"] <-->|登录、API、事件| W["bore-server · Rust"]
+    W -->|页面| N["Next.js"]
+    W <-->|插件与工具| J["Node.js 扩展进程"]
+    W <-->|用户租约| M["bore-manager"]
+    H["云电脑 · bore-host"] -->|主动注册 · HTTP/2| M
+    D["桌面连接器"] -->|授权后主动连接 · WebSocket| W
+    D <-->|stdio| L["本机目录 · bore-host"]
+    H --- C[("用户工作卷")]
+    L --- F[("本机文件")]
+```
+
+注册或登录后，服务端为当前账号唤醒专属工作卷和预装好 `bore-host` 的容器。容器主动注册并通过健康检查后，设备页显示“已就绪”。退出登录或空闲回收会释放容器，用户文件留在原卷中。桌面连接器首次使用需要在本机配对并授权目录。
+
+HTTP 入口和设备连接由 Rust 处理。Next.js 负责网页渲染。对话事件适配、第三方 SDK、外部网盘和站点打包等功能由独立的 Node.js 进程提供。[运行边界与健康检查](docs/deployment.md#服务进程与健康检查)说明了各进程的依赖。
+
+本机也能[独立运行 CLI](docs/agent-architecture.md#命令行独立运行)。网页默认通过网关使用平台模型，平台密钥留在 Web 服务。桌面与本机目录连接器也可使用宿主自己的模型配置。
+
+默认的 `/v1` 提供模型列表与文本对话。需要 Responses、Runs 或 Python 插件时，可接入独立的 Hermes Agent 服务。两边的会话和文件各自保存。
 
 | 继续阅读 | 内容 |
 | --- | --- |
@@ -83,15 +106,19 @@ fi
 
 ## 开发与验证
 
-项目使用 Node.js 24、Bun 1.3.10、Next.js 16 和 React 19。具体版本见 [Node 版本文件](.nvmrc)、[依赖清单](package.json)与[锁文件](bun.lock)。按[本机开发步骤](docs/deployment.md#本机开发)配置环境后运行：
+服务端、调度器和智能体宿主使用 Rust 2024 edition，Docker 构建采用 Rust 1.94。网页和扩展进程使用 Node.js 24、Bun 1.3.10、Next.js 16 和 React 19。具体版本见 [Node 版本文件](.nvmrc)、[依赖清单](package.json)与[锁文件](bun.lock)。按[本机开发步骤](docs/deployment.md#本机开发)配置环境后运行：
 
 ```sh
+cargo test --locked --workspace
+cargo build --locked -p bore-host
 bun run typecheck
 bun run lint
 bun test src projects
+# 构建本地 Docker 镜像后，可用一次性数据库和对象存储验证接口
+./scripts/check-server.sh
 bun run build
 ```
 
-[前端对话](src/features/chat/) · [Agent 运行时](src/agent/) · [服务端 API](src/pages/api/) · [沙盒与设备](projects/) · [内置技能](skills/)
+[前端对话](src/features/chat/) · [Rust 智能体与宿主](crates/) · [服务端 API](crates/bore-server/src/) · [扩展进程](src/integrations/) · [插件](src/agent/) · [沙盒与设备](projects/) · [内置技能](skills/)
 
 许可标注见 [package.json](package.json) 中的 Apache-2.0。

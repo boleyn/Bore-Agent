@@ -43,6 +43,7 @@ async function reply(task: StoredSchedule) {
     model,
     getConfiguredContextWindow(model),
     await resolveModelConnection(model),
+    { userId: task.owner, channel: "system" },
   );
   const result = await client.complete(
     {

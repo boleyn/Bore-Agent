@@ -4,7 +4,6 @@ import { Box, Button, Text } from "@chakra-ui/react";
 import { useToast } from "@chakra-ui/react";
 import { LoginPageTypeEnum } from "./constants";
 import FormLayout from "./FormLayout";
-import { getFeishuRuntimeConfig } from "@features/auth/client/feishuConfigClient";
 import { motion } from "framer-motion";
 
 const FEISHU_SDK_URL =
@@ -26,10 +25,11 @@ const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const qrInstRef = useRef<any>(null);
-  const configRef = useRef<{ appId: string; redirectUri: string }>({ appId: "", redirectUri: "" });
+
 
   useEffect(() => {
     let disposed = false;
+    let goto = "";
 
     const handleMessage = (e: MessageEvent) => {
       try {
@@ -37,22 +37,14 @@ const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
         if (inst?.matchOrigin && !inst.matchOrigin(e.origin)) return;
         if (inst?.matchData && !inst.matchData(e.data)) return;
         if (!inst?.matchOrigin || !inst?.matchData) {
-          const isFeishu = typeof e.origin === "string" && /feishu|lark|feishucdn/i.test(e.origin);
+          const isFeishu = /^https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)$/.test(e.origin);
           if (!isFeishu) return;
         }
 
         const tmpCode = (e.data as any)?.tmp_code;
         if (!tmpCode) return;
 
-        const { appId, redirectUri } = configRef.current;
-        if (!appId || !redirectUri) return;
-
-        const callbackUrl = `${redirectUri}${redirectUri.includes("?") ? "&" : "?"}lastRoute=${encodeURIComponent(
-          getLastRoute(lastRoute)
-        )}`;
-        const encodedCallbackUrl = encodeURIComponent(callbackUrl);
-        const goto = `https://passport.feishu.cn/suite/passport/oauth/authorize?client_id=${appId}&redirect_uri=${encodedCallbackUrl}&response_type=code&state=STATE`;
-
+        if (!goto) return;
         const destination = new URL(goto);
         destination.searchParams.set("tmp_code", tmpCode);
         window.location.assign(destination.href);
@@ -61,15 +53,8 @@ const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
       }
     };
 
-    const initFeishuLogin = (appId: string, redirectUri: string) => {
-      if (!containerRef.current) return;
-
-      const callbackUrl = `${redirectUri}${redirectUri.includes("?") ? "&" : "?"}lastRoute=${encodeURIComponent(
-        getLastRoute(lastRoute)
-      )}`;
-      const encodedCallbackUrl = encodeURIComponent(callbackUrl);
-      const goto = `https://passport.feishu.cn/suite/passport/oauth/authorize?client_id=${appId}&redirect_uri=${encodedCallbackUrl}&response_type=code&state=STATE`;
-
+    const initFeishuLogin = () => {
+      if (disposed || !containerRef.current) return;
       const QRLoginObj = (window as any).QRLogin({
         id: "feishu_login_container",
         goto,
@@ -92,31 +77,26 @@ const FeishuForm = ({ setPageType, lastRoute }: FeishuFormProps) => {
     };
 
     const run = async () => {
-      const config = await getFeishuRuntimeConfig();
-      const appId = config.appId;
-      const redirectUri = config.redirectUri;
-
+      const params = new URLSearchParams({ format: "qr", returnTo: getLastRoute(lastRoute) });
+      const response = await fetch("/api/auth/feishu/authorize?" + params, { cache: "no-store" });
+      if (!response.ok) throw new Error("飞书配置不可用");
+      goto = (await response.json()).url;
       if (disposed) return;
-
-      if (!appId || !redirectUri) {
-        toast({ status: "error", title: "飞书登录配置缺失" });
-        return;
-      }
-
-      configRef.current = { appId, redirectUri };
 
       if (typeof window !== "undefined" && !(window as any).QRLogin) {
         const script = document.createElement("script");
         script.src = FEISHU_SDK_URL;
-        script.onload = () => initFeishuLogin(appId, redirectUri);
+        script.onload = () => initFeishuLogin();
         script.onerror = () => toast({ status: "error", title: "飞书登录加载失败" });
         document.head.appendChild(script);
       } else if ((window as any).QRLogin) {
-        initFeishuLogin(appId, redirectUri);
+        initFeishuLogin();
       }
     };
 
-    run();
+    void run().catch(() => {
+      if (!disposed) toast({ status: "error", title: "飞书登录加载失败" });
+    });
 
     return () => {
       disposed = true;

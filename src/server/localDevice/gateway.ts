@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  AgentRequestSchema,
+  AgentResultSchema,
   BrowserOperationSchema,
   GatewayGrantSchema,
   IdentifierSchema,
@@ -11,9 +13,13 @@ import {
   RecordSchema,
   TargetSchema,
 } from "./protocol";
-import { getEmbeddedDeviceGateway } from "./socket";
 
 const safeErrors = new Set([
+  "agent_unavailable",
+  "agent_session_closed",
+  "agent_frame_invalid",
+  "agent_frame_too_large",
+  "agent_execution_failed",
   "browser_unavailable",
   "browser_operation_rejected",
   "browser_grant_missing",
@@ -52,10 +58,19 @@ const safeErrors = new Set([
   "operation_output_unavailable",
 ]);
 
-export const createLocalDeviceGateway = (
-  dispatch: (body: object, signal: AbortSignal) => Promise<Response> =
-    (body, signal) => getEmbeddedDeviceGateway().dispatch(body, signal),
-) => {
+// Only bore-server holds authenticated connections. Never route device
+// traffic into a process-local fallback if the internal bridge is missing.
+const dispatchDevice = async (body: object, signal: AbortSignal) => {
+  const token = process.env.BORE_INTERNAL_TOKEN;
+  if (!token) throw new Error("device_gateway_unavailable");
+  return fetch("http://127.0.0.1:8093/device", {
+    method: "POST", signal, redirect: "error",
+    headers: { "content-type": "application/json", "x-bore-internal": token },
+    body: JSON.stringify(body),
+  });
+};
+
+export const createLocalDeviceGateway = (dispatch = dispatchDevice) => {
   const call = async <T>({
     body,
     schema,
@@ -182,6 +197,22 @@ export const createLocalDeviceGateway = (
         timeoutMs: input.action === "grant_request" ? 130_000 : 10_000,
         signal,
         unknownError: "grant_outcome_unknown",
+      });
+    },
+
+    agent: (
+      input: z.infer<typeof TargetSchema> & { agentRequest: z.infer<typeof AgentRequestSchema> },
+      signal?: AbortSignal,
+    ) => {
+      const { agentRequest: raw, ...target } = input;
+      const { deviceId, ...principal } = TargetSchema.parse(target);
+      const agentRequest = AgentRequestSchema.parse(raw);
+      return call({
+        body: { action: "agent", principal, deviceId, agentRequest },
+        schema: AgentResultSchema,
+        timeoutMs: agentRequest.op === "write" && agentRequest.final ? 610_000 : 10_000,
+        signal,
+        unknownError: "agent_execution_failed",
       });
     },
 

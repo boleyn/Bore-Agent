@@ -1,17 +1,24 @@
 import { delegationRole, roleInstructions } from "../delegation/roles";
 import { contextLimits } from "../context/budget";
-import { ContextArtifacts } from "../context/artifacts";
+import type { HostFrame } from "../sandbox/types";
 import { createToolDisclosure } from "../tools/disclosure";
 import { encodeProjectFile } from "../sandbox/paths";
 import { randomUUID } from "node:crypto";
 import type { AgentModelClient } from "./modelClient";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { SdkContentBlock } from "@shared/chat/sdkMessages";
-import { isExportableProjectPath, normalizeVirtualPath, type Sandbox } from "../sandbox";
-import type { InteractionDecision, InteractionKind, ToolEventEmitter, ToolRegistry } from "../tools";
-import { getContextWindowForModel, toTokenBudget } from "./context";
-import { compressContextIfNeeded } from "./compressor";
-import { AgentSessionTracker } from "./session";
+import {
+  isExportableProjectPath,
+  normalizeVirtualPath,
+  type Sandbox,
+} from "../sandbox";
+import type {
+  InteractionDecision,
+  InteractionKind,
+  ToolEventEmitter,
+  ToolRegistry,
+} from "../tools";
+import { getContextWindowForModel } from "./context";
 
 export type InteractionTransport = (request: {
   kind: InteractionKind;
@@ -51,370 +58,366 @@ export type AgentLoopResult = {
   messages: ChatCompletionMessageParam[];
   assistantText: string;
   assistantBlocks: SdkContentBlock[];
-  usage?: { input_tokens: number; output_tokens: number; cached_input_tokens?: number };
+  usage?: {
+    input_tokens: number;
+    output_tokens: number;
+    cached_input_tokens?: number;
+  };
   runUsage: { calls: number; totalTokens: number };
   permissionMode: string;
   pendingInteraction: boolean;
   stopReason: string | null;
 };
 
-type AccumulatedToolCall = {
-  id: string;
-  name: string;
-  arguments: string;
-  started: boolean;
-  lastParsedInput?: unknown;
-};
+type Chunk = import("openai/resources/chat/completions").ChatCompletionChunk;
+const object = (v: unknown): v is HostFrame =>
+  Boolean(v && typeof v === "object" && !Array.isArray(v));
 
-const parseJsonLoose = (raw: string): unknown => {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
+// Carry a bounded burst of chunks per round trip. Keep a single outstanding
+// next() while a slow provider is idle, so a deadline cannot lose a delta.
+async function* bursts(stream: AsyncIterable<Chunk>) {
+  const it = stream[Symbol.asyncIterator]();
+  let pending = it.next();
   try {
-    return JSON.parse(trimmed);
-  } catch {
-    return undefined;
+    for (;;) {
+      const chunks: Chunk[] = [];
+      let timer: number | NodeJS.Timeout | undefined;
+      const deadline = new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, 24);
+      });
+      try {
+        while (chunks.length < 64) {
+          const result = await Promise.race([pending, deadline]);
+          if (!result) break;
+          if (result.done) {
+            yield { chunks, done: true };
+            return;
+          }
+          chunks.push(result.value);
+          pending = it.next();
+          void pending.catch(() => {});
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+      if (chunks.length) yield { chunks, done: false };
+      else await pending;
+    }
+  } finally {
+    await it.return?.();
   }
-};
+}
 
-const visibleCall = (name: string, args: unknown) => {
-  if (name === "call_dynamic_tool" && args && typeof args === "object") {
-    const input = args as { tool_name?: unknown; arguments?: unknown };
-    if (typeof input.tool_name === "string") return { name: input.tool_name, input: input.arguments };
-  }
-  return { name, input: args };
-};
+const eventTypes = new Set([
+  "text_delta",
+  "thinking_delta",
+  "tool_use_start",
+  "tool_use_delta",
+  "tool_result",
+  "agent_tool_use_start",
+  "agent_tool_use_delta",
+  "agent_tool_result",
+  "compact_boundary",
+]);
+const statusPhases = new Set([
+  "context_usage",
+  "session_summary",
+  "mode_changed",
+]);
 
-export async function runAgentLoop(input: AgentLoopInput): Promise<AgentLoopResult> {
-  input = { ...input };
+/** Gateway for a single host turn. Model credentials, device grants and plugin
+ * credentials stay here. Only bore-host drives inference and chooses actions. */
+export async function runAgentLoop(
+  initial: AgentLoopInput,
+): Promise<AgentLoopResult> {
+  const input = { ...initial };
+  const host = input.sandbox.host;
+  if (!host) throw new Error("未连接到 bore-host 智能体，请更新连接器后重试。");
+  input.signal?.throwIfAborted();
+  const runId = randomUUID();
   const maxContext = input.maxContext ?? getContextWindowForModel(input.model);
-  const conversation: ChatCompletionMessageParam[] = [...input.messages];
-  const assistantBlocks: SdkContentBlock[] = [];
-  let finalText = "";
-  let stopReason: string | null = null;
-  let lastUsage: AgentLoopResult["usage"];
-  const runUsage = { calls: 0, totalTokens: 0 };
-  let pendingInteraction = false;
-  let lastBudgetFingerprint = "";
-  const session = new AgentSessionTracker();
-  const artifacts = new ContextArtifacts(input.sandbox.fs);
-
-  let disclosedTools = createToolDisclosure(input.registry, input);
-  let openAITools = disclosedTools.toOpenAITools(disclosedTools.available(input));
-
-  const emitBudget = (promptTokens: number, completionTokens: number) => {
-    const tokenBudget = toTokenBudget({ promptTokens, completionTokens, model: input.model, maxContext });
-    const fp = `${tokenBudget.usedTokens}:${tokenBudget.maxContext}`;
-    if (fp === lastBudgetFingerprint) return;
-    lastBudgetFingerprint = fp;
-    input.emit("status", { text: "token_budget", tokenBudget });
+  const execution = { ...input, permissionMode: "default" };
+  const canApprove = input.permissionMode === "plan" && !input.isSubagent;
+  let disclosed = createToolDisclosure(input.registry, input);
+  const approvedTools = canApprove
+    ? createToolDisclosure(input.registry, execution)
+    : undefined;
+  const schemas = () => disclosed.toOpenAITools(disclosed.available(input));
+  const start = {
+    model: input.model,
+    temperature: input.temperature,
+    reasoningEffort: input.reasoningEffort,
+    maxContext,
+    maxIterations: input.maxIterations,
+    systemPrompt: input.systemPrompt,
+    messages: input.messages,
+    permissionMode: input.permissionMode,
+    tools: schemas(),
+    hostTools: input.registry
+      .available(canApprove ? execution : input)
+      .filter((tool) => tool.toolset === "file" || tool.toolset === "terminal")
+      .map((tool) => tool.name),
+    executionTools: approvedTools?.toOpenAITools(
+      approvedTools.available(execution),
+    ),
+    goal: input.goal,
+    executionPrompt: input.executionPrompt,
+    isSubagent: Boolean(input.isSubagent),
+    parentToolUseId: input.parentToolUseId,
   };
 
-  for (let iteration = 0; iteration < input.maxIterations; iteration += 1) {
-    if (input.signal?.aborted) throw new Error("请求已取消");
-    session.iterations += 1;
-
-    const trimmed = await compressContextIfNeeded({
-      client: input.client,
-      model: input.model,
-      messages: conversation,
-      maxContext,
-      systemPrompt: input.systemPrompt,
-      tools: openAITools,
-      artifacts,
-      onSummaryUsage(tokens) { input.onUsage?.(tokens); runUsage.calls++; runUsage.totalTokens += tokens; },
-      signal: input.signal,
-    });
-    if (trimmed.compacted) {
-      session.compactions += 1;
-      conversation.splice(0, conversation.length, ...trimmed.messages);
-      if (!input.isSubagent) {
-        input.emit("stream_event", { subtype: "compact_boundary", trigger: "auto" });
-      }
-    }
-
-    const requestMessages: ChatCompletionMessageParam[] = [
-      { role: "system", content: input.systemPrompt },
-      ...trimmed.messages,
-    ];
-
-    const stream = await input.client.stream(
-      {
-        model: input.model,
-        temperature: input.temperature,
-        messages: requestMessages,
-        ...(openAITools.length > 0 ? { tools: openAITools, tool_choice: "auto" } : {}),
-        ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
-        max_tokens: contextLimits(maxContext).output,
-        stream: true,
-        stream_options: { include_usage: true },
-      } as Parameters<AgentModelClient["stream"]>[0],
-      input.signal,
-    );
-
-    let turnText = "";
-    let reasoningContent = "";
-    let turnUsage: AgentLoopResult["usage"];
-    let turnTotalTokens = 0;
-    const toolCallsByIndex = new Map<number, AccumulatedToolCall>();
-
-    for await (const chunk of stream) {
-      if (input.signal?.aborted) throw new Error("请求已取消");
-
-      if (chunk.usage) {
-        const promptTokens = chunk.usage.prompt_tokens || 0;
-        const completionTokens = chunk.usage.completion_tokens || 0;
-        const providerUsage = chunk.usage as typeof chunk.usage & { prompt_cache_hit_tokens?: number };
-        const cachedTokens = providerUsage.prompt_tokens_details?.cached_tokens ?? providerUsage.prompt_cache_hit_tokens;
-        turnUsage = { input_tokens: promptTokens, output_tokens: completionTokens, ...(typeof cachedTokens === "number" ? { cached_input_tokens: cachedTokens } : {}) };
-        session.recordUsage(promptTokens, completionTokens);
-        if (!input.isSubagent) input.emit("status", { phase: "context_usage", inputTokens: promptTokens, outputTokens: completionTokens, ...(typeof cachedTokens === "number" ? { cachedInputTokens: cachedTokens } : {}), exposedToolCount: openAITools.length });
-        turnTotalTokens = Math.max(promptTokens + completionTokens, chunk.usage.total_tokens || 0);
-        if (!input.isSubagent) emitBudget(promptTokens, completionTokens);
-      }
-
-      const choice = chunk.choices?.[0];
-      if (!choice) continue;
-      if (choice.finish_reason) stopReason = choice.finish_reason;
-
-      const delta = choice.delta as {
-        content?: string | null;
-        reasoning_content?: string | null;
-        reasoning?: string | null;
-        tool_calls?: Array<{
-          index?: number;
-          id?: string;
-          function?: { name?: string; arguments?: string };
-        }>;
-      };
-
-      if (typeof delta.reasoning_content === "string") reasoningContent += delta.reasoning_content;
-      const thinkingChunk = delta.reasoning_content || delta.reasoning;
-      if (typeof thinkingChunk === "string" && thinkingChunk && !input.isSubagent) {
-        input.emit("stream_event", { subtype: "thinking_delta", text: thinkingChunk });
-      }
-
-      if (typeof delta.content === "string" && delta.content) {
-        turnText += delta.content;
-        if (!input.isSubagent) {
-          input.emit("stream_event", { subtype: "text_delta", text: delta.content });
-        }
-      }
-
-      if (Array.isArray(delta.tool_calls)) {
-        for (const tc of delta.tool_calls) {
-          const idx = typeof tc.index === "number" ? tc.index : 0;
-          let acc = toolCallsByIndex.get(idx);
-          if (!acc) {
-            acc = {
-              id: tc.id || `call_${randomUUID().slice(0, 12)}`,
-              name: tc.function?.name || "",
-              arguments: "",
-              started: false,
-            };
-            toolCallsByIndex.set(idx, acc);
-          } else {
-            if (tc.id) acc.id = tc.id;
-            if (tc.function?.name) acc.name = tc.function.name;
-          }
-
-          if (tc.function?.arguments) {
-            acc.arguments += tc.function.arguments;
-            const parsed = parseJsonLoose(acc.arguments);
-            if (parsed !== undefined) acc.lastParsedInput = parsed;
-          }
-
-          const display = visibleCall(acc.name, acc.lastParsedInput);
-          if (!acc.started && acc.name && (acc.name !== "call_dynamic_tool" || display.name !== acc.name)) {
-            acc.started = true;
-            input.emit("stream_event", {
-              subtype: input.parentToolUseId ? "agent_tool_use_start" : "tool_use_start",
-              id: acc.id,
-              name: display.name,
-              ...(display.input !== undefined ? { input: display.input } : {}),
-              ...(input.parentToolUseId ? { parent_agent_tool_use_id: input.parentToolUseId } : {}),
-            });
-          } else if (acc.started && tc.function?.arguments) {
-            input.emit("stream_event", {
-              subtype: input.parentToolUseId ? "agent_tool_use_delta" : "tool_use_delta",
-              id: acc.id,
-              name: display.name,
-              input: display.input ?? acc.arguments,
-              ...(input.parentToolUseId ? { parent_agent_tool_use_id: input.parentToolUseId } : {}),
-            });
-          }
-        }
-      }
-    }
-
-    input.onUsage?.(turnTotalTokens);
-    runUsage.calls += 1;
-    if (turnUsage) {
-      lastUsage = turnUsage;
-      runUsage.totalTokens += turnTotalTokens;
-    }
-
-    if (turnText.trim()) {
-      finalText = turnText;
-      assistantBlocks.push({ type: "text", text: turnText });
-    }
-
-    const orderedCalls = [...toolCallsByIndex.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([, call]) => call)
-      .filter((call) => call.name);
-
-    if (orderedCalls.length === 0) {
-      if (turnText) conversation.push({ role: "assistant", content: turnText, ...(reasoningContent ? { reasoning_content: reasoningContent } : {}) });
-      if (input.goal?.status === "active" && iteration + 1 < input.maxIterations) {
-        conversation.push({ role: "developer", content: "Continue toward the active goal. Verify remaining work or use update_goal with completion evidence or a concrete blocker." });
+  async function filesChanged(paths: unknown) {
+    if (input.isSubagent || !Array.isArray(paths)) return;
+    const files: Record<string, { code: string }> = {};
+    for (const path of paths) {
+      if (typeof path !== "string") continue;
+      const name = normalizeVirtualPath(path);
+      if (!isExportableProjectPath(name) && !input.inputProjectPaths.has(name))
         continue;
+      try {
+        const meta = await input.sandbox.fs.stat(name);
+        if (meta?.type === "file" && meta.size <= 2 * 1024 * 1024) {
+          files[name] = {
+            code: encodeProjectFile(await input.sandbox.fs.readFile(name)),
+          };
+        }
+      } catch {
+        /* A subsequent command may already have moved the file. */
       }
-      break;
     }
+    if (Object.keys(files).length)
+      input.emit("stream_event", { subtype: "files_updated", files });
+  }
 
-    conversation.push({
-      role: "assistant",
-      content: turnText || null,
-      ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
-      tool_calls: orderedCalls.map((call) => ({
-        id: call.id,
-        type: "function" as const,
-        function: { name: call.name, arguments: call.arguments || "{}" },
-      })),
-    });
-
-    const executeCall = async (call: AccumulatedToolCall) => {
-      const parsedInput = parseJsonLoose(call.arguments) ?? {};
-      const display = visibleCall(call.name, parsedInput);
-      assistantBlocks.push({
-        type: "tool_use",
-        id: call.id,
-        name: display.name,
-        input: (display.input && typeof display.input === "object" ? display.input : {}) as Record<string, unknown>,
-      });
-
-      const requestInteraction = async (kind: InteractionKind, payload: unknown): Promise<InteractionDecision | null> => {
+  async function dispatch(call: HostFrame) {
+    if (
+      typeof call.name !== "string" ||
+      typeof call.id !== "string" ||
+      !object(call.input) ||
+      call.mode !== input.permissionMode
+    )
+      throw new Error("Invalid host tool request");
+    const { name, id, input: args } = call;
+    const toolName =
+      name === "call_dynamic_tool" && typeof args.tool_name === "string"
+        ? args.tool_name
+        : name;
+    let pendingInteraction = false;
+    let approved = false;
+    let runUsage: AgentLoopResult["runUsage"] | undefined;
+    const result = await disclosed.dispatch(name, args, {
+      sandbox: input.sandbox,
+      backgroundTasks: input.backgroundTasks,
+      skills: input.skills,
+      toolUseId: id,
+      signal: input.signal,
+      emit: input.emit,
+      projectToken: input.projectToken,
+      permissionMode: input.permissionMode,
+      isSubagent: input.isSubagent,
+      async requestInteraction(kind, payload) {
         pendingInteraction = true;
         const decision = await input.requestInteraction({
-          kind, toolName: display.name, toolUseId: call.id, input: payload, signal: input.signal,
+          kind,
+          toolName,
+          toolUseId: id,
+          input: payload,
+          signal: input.signal,
         });
-        if (kind === "plan_approval" && display.name === "ExitPlanMode" && decision?.decision === "approve" && !input.isSubagent) {
-          input.permissionMode = "default";
-          input.systemPrompt = input.executionPrompt || input.systemPrompt;
-          disclosedTools = createToolDisclosure(input.registry, input);
-          openAITools = disclosedTools.toOpenAITools(disclosedTools.available(input));
-          input.emit("status", { phase: "mode_changed", mode: "default" });
-        }
+        approved =
+          canApprove &&
+          kind === "plan_approval" &&
+          toolName === "ExitPlanMode" &&
+          decision?.decision === "approve";
         return decision;
-      };
-
-      const runSubagent = async (subParams: {
-        toolUseId: string;
-        prompt: string;
-        description?: string;
-        subagentType?: string;
-        signal?: AbortSignal;
-      }) => {
-        const role = delegationRole(subParams.subagentType, input.permissionMode);
-        const subResult = await runAgentLoop({
+      },
+      async runSubagent(sub) {
+        const role = delegationRole(sub.subagentType, input.permissionMode);
+        const child = await runAgentLoop({
           ...input,
-          systemPrompt: `${input.systemPrompt}\nRole: isolated subagent. ${roleInstructions[role]}`,
+          systemPrompt:
+            input.systemPrompt +
+            "\nRole: isolated subagent. " +
+            roleInstructions[role],
           maxContext: Math.min(maxContext, 64000),
           maxIterations: Math.min(12, input.maxIterations),
-          messages: [{ role: "user", content: subParams.prompt }],
+          messages: [{ role: "user", content: sub.prompt }],
           goal: undefined,
           isSubagent: true,
-          parentToolUseId: subParams.toolUseId,
-          permissionMode: role === "general-purpose" ? input.permissionMode : "plan",
-          signal: subParams.signal ?? input.signal,
+          parentToolUseId: sub.toolUseId,
+          permissionMode:
+            role === "general-purpose" ? input.permissionMode : "plan",
+          signal: sub.signal ?? input.signal,
         });
-        runUsage.calls += subResult.runUsage.calls;
-        runUsage.totalTokens += subResult.runUsage.totalTokens;
-        if (subResult.messages.at(-1)?.role !== "assistant" || !subResult.assistantText.trim()) {
-          throw new Error("Subagent ended without a final answer; the task may be incomplete.");
-        }
-        return subResult.assistantText;
-      };
-
-      const toolStart = Date.now();
-      const rawResult = await disclosedTools.dispatch(call.name, call.arguments || "{}", {
-        sandbox: input.sandbox,
-        backgroundTasks: input.backgroundTasks,
-        skills: input.skills,
-        toolUseId: call.id,
-        signal: input.signal,
-        emit: input.emit,
-        requestInteraction,
-        runSubagent,
-        projectToken: input.projectToken,
-        permissionMode: input.permissionMode,
-        isSubagent: input.isSubagent,
-      });
-      const result = { ...rawResult, content: await artifacts.capToolObservation(rawResult.content) };
-      session.recordToolCall(display.name, Date.now() - toolStart, Boolean(result.isError));
-
-      input.emit("stream_event", {
-        subtype: input.parentToolUseId ? "agent_tool_result" : "tool_result",
-        id: call.id,
-        name: display.name,
-        ...(display.input !== undefined ? { input: display.input } : {}),
-        ...(input.parentToolUseId ? { parent_agent_tool_use_id: input.parentToolUseId } : {}),
-        content: result.content,
-        ...(result.isError ? { is_error: true } : {}),
-      });
-
-      if (result.changedPaths && result.changedPaths.length > 0 && !input.isSubagent) {
-        const updatedFiles: Record<string, { code: string }> = {};
-        for (const changedPath of result.changedPaths) {
-          const normalized = normalizeVirtualPath(changedPath);
-          if (!isExportableProjectPath(normalized) && !input.inputProjectPaths.has(normalized)) continue;
-          try {
-            updatedFiles[normalized] = { code: encodeProjectFile(await input.sandbox.fs.readFile(normalized)) };
-          } catch {
-            // 忽略读取失败
-          }
-        }
-        if (Object.keys(updatedFiles).length > 0) {
-          input.emit("stream_event", { subtype: "files_updated", files: updatedFiles });
-        }
-      }
-
-      return {
-        role: "tool" as const,
-        tool_call_id: call.id,
-        content: result.content,
-      };
-    };
-
-    const isResearch = (call: AccumulatedToolCall) => {
-      const display = visibleCall(call.name, parseJsonLoose(call.arguments));
-      const args = display.input as { background?: boolean; subagent_type?: string } | undefined;
-      return display.name === "Agent" && !args?.background &&
-        delegationRole(args?.subagent_type, input.permissionMode) !== "general-purpose";
-    };
-    // Only adjacent read-only delegations may overlap. Writes and other tools are barriers.
-    for (let index = 0; index < orderedCalls.length;) {
-      const start = index++;
-      if (isResearch(orderedCalls[start])) {
-        while (index < orderedCalls.length && index - start < 2 && isResearch(orderedCalls[index])) index++;
-      }
-      const results = await Promise.all(orderedCalls.slice(start, index).map(executeCall));
-      conversation.push(...results);
+        runUsage = child.runUsage;
+        if (
+          child.messages.at(-1)?.role !== "assistant" ||
+          !child.assistantText.trim()
+        )
+          throw new Error("Subagent ended without a final answer");
+        return child.assistantText;
+      },
+    });
+    if (approved && !result.isError && approvedTools) {
+      input.permissionMode = "default";
+      input.systemPrompt = input.executionPrompt || input.systemPrompt;
+      disclosed = approvedTools;
     }
+    await filesChanged(result.changedPaths);
+    return { ...result, approved, pendingInteraction, runUsage };
   }
 
-  if (!input.isSubagent) {
-    input.emit("status", { phase: "session_summary", ...session.toSummary() });
-  }
-
-  return {
-    messages: conversation,
-    assistantText: finalText,
-    assistantBlocks,
-    usage: lastUsage,
-    runUsage,
-    permissionMode: input.permissionMode,
-    pendingInteraction,
-    stopReason,
+  let completed = false;
+  let calls = 0;
+  let summaries = 0;
+  let compacting = false;
+  let stream: ReturnType<typeof bursts> | undefined;
+  const controller = new AbortController();
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, controller.signal])
+    : controller.signal;
+  let cancellation: Promise<unknown> | undefined;
+  const cancel = () => {
+    cancellation ??= host.exchange({ op: "cancel", runId }).catch(() => {});
   };
+  input.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    if (!input.isSubagent)
+      input.emit("status", {
+        phase: "host_connected",
+        kind: input.sandbox.kind,
+        runtime: "bore-host",
+      });
+    let response = await host.exchange({ op: "start", runId, frame: start });
+    for (;;) {
+      signal.throwIfAborted();
+      for (const event of Array.isArray(response.events)
+        ? response.events
+        : []) {
+        if (!object(event) || !object(event.data)) continue;
+        const data = event.data;
+        if (
+          event.event === "stream_event" &&
+          eventTypes.has(String(data.subtype))
+        )
+          input.emit("stream_event", data);
+        if (event.event === "status") {
+          if (data.phase === "host_files") await filesChanged(data.paths);
+          else if (
+            data.text === "token_budget" ||
+            statusPhases.has(String(data.phase))
+          )
+            input.emit("status", data);
+        }
+      }
+      let frame: unknown;
+      switch (response.type) {
+        case "done": {
+          const result = response.result as AgentLoopResult;
+          if (
+            !result?.runUsage ||
+            !Array.isArray(result.messages) ||
+            !Array.isArray(result.assistantBlocks) ||
+            result.permissionMode !== input.permissionMode
+          )
+            throw new Error("Invalid agent result");
+          completed = true;
+          return result;
+        }
+        case "error":
+          throw new Error(String(response.error || "host_agent_error"));
+        case "poll":
+          break;
+        case "tool":
+          frame = await dispatch(response);
+          break;
+        case "parallel": {
+          const list = response.calls;
+          if (
+            !Array.isArray(list) ||
+            list.length !== 2 ||
+            !list.every(
+              (call) =>
+                call?.name === "call_dynamic_tool" &&
+                call.input?.tool_name === "Agent" &&
+                !call.input.arguments?.background &&
+                (input.permissionMode === "plan" ||
+                  ["explore", "review"].includes(
+                    call.input.arguments?.subagent_type,
+                  )),
+            )
+          )
+            throw new Error("Invalid parallel tool batch");
+          frame = { results: await Promise.all(list.map(dispatch)) };
+          break;
+        }
+        case "model":
+        case "more": {
+          try {
+            if (response.type === "model") {
+              const body = response.body;
+              compacting = object(body) && body.bore_compaction === true;
+              if (
+                stream ||
+                (compacting ? ++summaries : ++calls) > input.maxIterations ||
+                !object(body) ||
+                !Array.isArray(body.messages)
+              )
+                throw new Error("Invalid model request");
+              // Bind provider, model, limits and tool schemas to the authenticated session.
+              const tools = compacting ? [] : schemas();
+              stream = bursts(
+                await input.client.stream(
+                  {
+                    model: input.model,
+                    messages: body.messages,
+                    temperature: compacting ? 0 : input.temperature,
+                    ...(tools.length
+                      ? { tools, tool_choice: "auto" as const }
+                      : {}),
+                    ...(!compacting && input.reasoningEffort
+                      ? { reasoning_effort: input.reasoningEffort }
+                      : {}),
+                    max_tokens: compacting
+                      ? Math.min(1200, contextLimits(maxContext).output)
+                      : contextLimits(maxContext).output,
+                    stream: true,
+                    stream_options: { include_usage: true },
+                  } as Parameters<AgentModelClient["stream"]>[0],
+                  signal,
+                ),
+              );
+            }
+            if (!stream) throw new Error("No active model stream");
+            const burst = await stream.next();
+            if (burst.done) throw new Error("Model stream closed");
+            for (const chunk of burst.value.chunks) {
+              if (chunk.usage) input.onUsage?.(chunk.usage.total_tokens);
+            }
+            frame = burst.value;
+            if (burst.value.done) {
+              await stream.return(undefined);
+              stream = undefined;
+            }
+          } catch (error) {
+            if (!compacting || signal.aborted) throw error;
+            await stream?.return(undefined).catch(() => {});
+            stream = undefined;
+            frame = { error: "context_summary_unavailable" };
+          }
+          break;
+        }
+        default:
+          throw new Error("Unknown bore-host response");
+      }
+      signal.throwIfAborted();
+      response = await host.exchange({ op: "next", runId, frame });
+    }
+  } finally {
+    input.signal?.removeEventListener("abort", cancel);
+    controller.abort();
+    if (!completed) cancel();
+    await stream?.return(undefined).catch(() => {});
+    await cancellation;
+  }
 }

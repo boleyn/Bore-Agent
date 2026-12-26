@@ -20,7 +20,26 @@ export type AgentModelClient = {
   complete: (body: ChatCompletionCreateParamsNonStreaming, signal?: AbortSignal) => Promise<ChatCompletion>;
 };
 
-export function createAgentModelClient(model: string, maxContext: number, connection?: AgentModelConnection): AgentModelClient {
+export function createAgentModelClient(model: string, maxContext: number, connection?: AgentModelConnection, identity?: { userId?: string; channel?: string }): AgentModelClient {
+  const broker = process.env.BORE_INTERNAL_TOKEN;
+  if (broker && identity?.userId && (!connection || connection.protocol === "openai")) {
+    const client = getOpenAIClient({
+      baseURL: "http://127.0.0.1:8093/model",
+      apiKey: "internal",
+      maxRetries: 0,
+      fetchOverride: ((input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("x-bore-internal", broker);
+        headers.set("x-bore-user", identity.userId!);
+        headers.set("x-bore-channel", identity.channel || "");
+        return fetch(input, { ...init, headers, redirect: "error" });
+      }) as typeof fetch,
+    });
+    return {
+      stream: (body, signal) => client.chat.completions.create(body, { signal }),
+      complete: (body, signal) => client.chat.completions.create(body, { signal }),
+    };
+  }
   if (!connection || connection.protocol === "openai") {
     const client = connection
       ? getOpenAIClient({ baseURL: connection.baseURL, apiKey: connection.apiKey })

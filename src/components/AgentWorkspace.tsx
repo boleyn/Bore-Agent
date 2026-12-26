@@ -1,3 +1,4 @@
+import type { CloudHostStatus } from "@shared/sandbox/cloudHostStatus";
 import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { deviceDisplayName } from "@/shared/localDevice/displayName";
 import { useRouter } from "next/router";
@@ -323,22 +324,22 @@ export default function AgentWorkspace({
   const [pairedDevices, setPairedDevices] = useState<
     Array<{ deviceId: string; name: string; platform?: string; online: boolean }>
   >([]);
-  const [cloudHostStatus, setCloudHostStatus] = useState<
-    "allocating" | "ready" | "sleeping" | "stopped"
-  >("ready");
+  const [cloudHostStatus, setCloudHostStatus] = useState<CloudHostStatus>("allocating");
 
   const fetchCloudHostStatus = useCallback(async () => {
     try {
-      const data = await apiJson<{
-        host?: { status?: "allocating" | "ready" | "sleeping" | "stopped" };
-      }>("/core/sandbox/hostStatus");
-      if (data?.host?.status) {
-        setCloudHostStatus(data.host.status);
-      }
+      const data = await apiJson<{ host?: { status?: CloudHostStatus } }>("/core/sandbox/hostStatus");
+      setCloudHostStatus(data?.host?.status || "unavailable");
     } catch {
-      // ignore
+      setCloudHostStatus("unavailable");
     }
   }, []);
+
+  useEffect(() => {
+    if (cloudHostStatus !== "allocating" && cloudHostStatus !== "unavailable") return;
+    const timer = setInterval(fetchCloudHostStatus, 5000);
+    return () => clearInterval(timer);
+  }, [cloudHostStatus, fetchCloudHostStatus]);
 
   const fetchPairedDevices = useCallback(async () => {
     try {

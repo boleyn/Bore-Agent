@@ -58,6 +58,9 @@ export const AgentTool = defineTool<{
     const prompt = String(input.prompt || "").trim();
     if (!prompt) return { content: "prompt is required", isError: true };
     const role = delegationRole(input.subagent_type, ctx.permissionMode);
+    if (input.background && ctx.sandbox.kind === "connector" && ctx.sandbox.host?.serial) {
+      return { content: "This desktop connection has one process. Delegate with background=false to share the authorized host.", isError: true };
+    }
     if (input.background) {
       if (!ctx.backgroundTasks)
         return { content: "Background tasks unavailable", isError: true };

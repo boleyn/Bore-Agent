@@ -2,39 +2,95 @@
 
 首次接手请阅读 [客户端与后端开发接手指南](HANDBOOK.md)。
 
-## 启动 App
+## 桌面智能体
 
-仓库根目录执行：
+网页沿用账号配对和目录授权。Go 客户端通过已有的 WebSocket 主动连接平台。用户批准执行后，客户端在批准的目录启动一个 `bore-host stdio` 子进程。聊天、文件操作与命令共用这个 Rust 进程，桌面无需额外开放 HTTP 端口。仅授权浏览器不会获得执行权限。
 
-```sh
-pnpm dev
+```mermaid
+sequenceDiagram
+    participant W as 网页与平台
+    participant D as 桌面连接器
+    participant R as 本机 bore-host
+    D->>W: WebSocket 配对，声明 stdio-v1
+    W->>D: 申请目录授权和执行租约
+    D->>D: 核对本机账号、目录和授权版本
+    W->>D: open
+    D->>R: 从授权目录启动
+    loop 任务进行中
+        W->>D: write，分片发送请求
+        D->>R: 一行 JSON
+        R-->>D: 一行 JSON
+        D-->>W: 返回首片，其余按 pull 读取
+    end
+    W->>D: close
+    D->>R: 结束进程和工具子进程
 ```
 
-网页、API 和设备 WebSocket 都由同一个 TypeScript App 进程处理。
-默认平台地址是 `http://localhost:3000`，设备连接地址由服务发现返回
-`ws://localhost:3000/local-device/connect`。不需要启动其他连接服务、配置共享网关密钥或增加监听端口。
-`pnpm dev:device` 作为相同 App 启动入口保留。
+本机参数由已确认的授权决定。网页不能指定要启动的程序或改变启动目录。单行上限为 32 MiB，按每片最多 64 KiB 原始字节传输。每片均校验授权和顺序，丢失的操作不会自动重放。平台每 20 秒续租，租约失效、断线、用户撤销或托盘停止时，客户端会关闭本轮进程。授权目录是命令的默认工作目录，普通用户权限下执行的命令仍可访问该账号可访问的其他位置。
 
-仓库根目录启动器可复用远端数据库、缓存和存储，沙盒配置按既有开发环境处理。
-在 `projects/app` 下启动则使用该应用自己的环境配置。先停止占用 App 端口的开发进程。
+## 启动网页
+
+按仓库 [README](../../README.md) 配置本地服务。已有运行中的平台可直接使用。源码开发时在仓库根目录运行以下命令。
+
+```sh
+bun run dev
+```
+
+`bore-server` 统一处理公开请求、配对及设备 WebSocket，Next.js 提供页面渲染。开发端口默认为 3000，Docker 本地部署通常使用 18367。客户端通过服务发现获取同源的 `/local-device/connect` 地址。仅运行 Next.js 无法接入设备。
 
 ## 调试客户端
 
-启动 App 不需要 Go。仅从源码构建客户端时需要 `go.mod` 指定的 Go 工具链；
-macOS 原生窗口还需要 Xcode Command Line Tools。
-
-在另一个终端执行：
+本机构建需要 `go.mod` 指定的 Go 工具链和支持 Rust 2024 的 Cargo。macOS 原生窗口还需要 Xcode Command Line Tools。在仓库根目录编译调试版。
 
 ```sh
-pnpm dev:device -- --connector
+cargo build --locked -p bore-host
+export BORE_HOST_BINARY="$PWD/target/debug/bore-host"
+cd projects/local-device
+go run ./cmd/connector --platform http://127.0.0.1:18367 --state-dir "$PWD/../../.aistudio/desktop-dev"
 ```
 
-客户端使用 `.codex-tmp/local-device-dev` 隔离身份目录，不覆盖已安装应用的配置和授权。
-`GO_BIN` 可指定 Go 可执行文件，`FASTGPT_DEV_APP_PORT` 可调整 App 端口。
-`pnpm dev:device -- --check` 检查环境，不启动服务。
+将地址换成实际运行的平台。独立状态目录可以避免与正式客户端共用身份。只接受绝对路径的 `BORE_HOST_BINARY`。缺少可执行程序时，设备仍可配对，启动智能体会收到 `agent_unavailable`。使用旧版连接器时请更新客户端，网关代理也需要保留升级请求中的 `X-Bore-Agent` 和 `X-FastGPT-Clock`。
 
-平台地址支持 HTTP/HTTPS 的本机、内网、公网 IP 和域名，按实际路由访问。
-HTTPS 仍校验可信证书。若开启代理时内网不可达，应检查代理分流和 TUN 路由。
+## 可选的本机模型
+
+默认由平台中继模型请求，桌面进程不会收到平台的模型密钥。要直接访问电脑上的 OpenAI 兼容接口，可以在启动连接器的终端设置以下环境变量。
+
+| 变量 | 用法 |
+|---|---|
+| `BORE_MODEL_BASE_URL` | 启用本机直连，填写基础地址，例如 `http://127.0.0.1:11434/v1`。Rust 自动追加 `/chat/completions` |
+| `BORE_MODEL_NAME` | 本机模型名。留空时使用网页选择的模型 |
+| `BORE_MODEL_KEY` | 接口需要鉴权时，由本机凭据管理工具注入。不要填入打包参数、网页或版本库 |
+
+例如在 macOS 安装后，可先从托盘退出连接器，再从终端启动一次。以下示例适用于无需密钥的本地服务，将模型名替换为本机已安装的名称。
+
+```sh
+BORE_MODEL_BASE_URL=http://127.0.0.1:11434/v1 BORE_MODEL_NAME=local-model \
+  "/Applications/伯仁连接器.app/Contents/MacOS/伯仁连接器"
+```
+
+连接器启动时读取本机配置，仅传给 Rust 智能体。原生辅助程序、浏览器及智能体启动的命令不会继承这三项设置。修改配置后请退出再重新启动。直连期间，网页仍会收到会话事件、工具输出和聊天结果。
+
+## 构建安装包
+
+构建器默认运行 `cargo build --locked --release -p bore-host`。macOS 将程序放入应用包的 `Contents/MacOS` 并单独签名。带内置浏览器的 Windows 安装包把 `bore-host.exe` 放到主程序旁。Windows 和 Linux 便携版将可执行文件嵌入单文件连接器，运行时在当前用户缓存中按内容摘要保存并校验。
+
+### macOS Apple Silicon 本地联调
+
+以下命令预置 `http://127.0.0.1:18367`，适用于本机 Docker 版网页。生成的 DMG 采用本地临时签名，未公证。网页、连接器和 Docker 必须位于同一台电脑。每次构建都需要使用尚未占用的版本号。
+
+```sh
+version=0.2.1
+node projects/local-device/packaging/build.mjs --version "$version" \
+  --platform darwin --arch arm64 --platform-url http://127.0.0.1:18367 \
+  --dev-loopback 1 --output .aistudio/device-package
+mkdir -p .aistudio/device-downloads
+dmg=".aistudio/device-package/$version-darwin-arm64/伯仁连接器-$version-arm64.dmg"
+hdiutil verify "$dmg" && cp "$dmg" .aistudio/device-downloads/AIStudio-Connector-macOS.dmg
+```
+
+`compose.local.yaml` 将 `.aistudio/device-downloads` 只读挂载到 `/app/public/downloads`。启动网页前先放入文件，启动后可从 [本机下载地址](http://127.0.0.1:18367/downloads/AIStudio-Connector-macOS.dmg) 取得安装包。在连接设置中确认平台地址与浏览器的主机和端口完全一致。若先启动了网页且下载出现 404，重启网页服务以重新扫描静态目录。构建和下载目录均不纳入 Git。
+
+交叉编译 Windows 版时，传入与目标系统和架构一致的预编译程序，例如 `--platform windows --arch amd64 --bore-host /absolute/path/bore-host.exe`。外部平台应使用 HTTPS，macOS 发行包需要指定签名身份，签名和公证仍须按发行流程完成。
 
 Windows 便携版需先手动启动客户端；网页「连接此电脑」通过本机配对桥握手，本机确认后完成绑定；
 「添加其他电脑」复制授权链接，在目标电脑的授权管理中添加。
@@ -43,14 +99,17 @@ Windows 便携版需先手动启动客户端；网页「连接此电脑」通过
 
 ## Windows 构建与管理
 
-在仓库根目录构建本地联调包：
+在装有 Go、Rust 和 Node.js 的 Windows x64 电脑上，从仓库根目录运行 PowerShell，生成本机联调包。
 
 ```powershell
-node projects/local-device/packaging/build.mjs --platform windows --arch amd64 --version 0.1.41 --platform-url http://localhost:3000 --dev-loopback 1
+$version = '0.2.1'
+node projects/local-device/packaging/build.mjs --platform windows --arch amd64 --version $version --platform-url http://127.0.0.1:18367 --dev-loopback 1 --output .aistudio/device-package
+New-Item -ItemType Directory -Force -Path .aistudio/device-downloads
+Compress-Archive -Path ".aistudio/device-package/$version-windows-amd64/*" -DestinationPath .aistudio/device-downloads/AIStudio-Connector-Windows.zip
 ```
 
-正式平台构建改用 `--platform-url https://chat.asiainfo.tech`，并去掉 `--dev-loopback 1`。
-版本号必须未被构建或发布使用，已有产物不覆盖。产物位于 `projects/local-device/dist/<version>-windows-amd64/`。
+Windows 下载入口读取 `/downloads/AIStudio-Connector-Windows.zip`。如需连接其他电脑上的服务，请将平台地址改为实际可访问的 HTTPS 地址并去掉 `--dev-loopback 1`。
+版本号必须未被构建或发布使用，已有产物不覆盖。
 平台地址与公开品牌由开发者打包预置，用户无需填写网关地址或 Token。
 
 Windows 0.1.7 起按当前用户会话限制单实例，复制 exe 或切换版本共用限制。
@@ -71,15 +130,22 @@ HTTPS 入口传递 `X-Forwarded-Proto: https`。当前设备路由驻留单 App 
 
 ## 验证
 
+在仓库根目录运行以下测试。WebSocket 集成测试使用临时目录和回环地址，模拟设备票据与授权记录，通过 Cargo 启动仅在 Rust 测试构建中启用的 WebSocket 服务，再连接 Go 客户端与 Rust 智能体，检查浏览器取消、分片传输、目录与技能、变更导出、附加设备命令及进程回收。未设置 `BORE_HOST_TEST_BINARY` 时，只运行不依赖 Rust 可执行文件的用例。
+
 ```sh
+cargo build --locked -p bore-host
+export BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host"
+bun test src/server/localDevice src/agent/sandbox/environments/desktopAgent.test.ts
 cd projects/local-device
 go test ./...
+go test -race ./internal/connector ./internal/executor
+node --test packaging/build.test.mjs
 ```
 
-App 服务发现：
+检查网页的设备发现接口。
 
 ```sh
-curl -X POST -H 'Content-Type: application/json' -d '{}' http://localhost:3000/api/core/localDevice/discovery
+curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18367/api/core/localDevice/discovery
 ```
 
 检查返回的 available、协议版本与同源 gatewayUrl，再验证真实客户端认证、授权、
@@ -116,4 +182,4 @@ curl -X POST -H 'Content-Type: application/json' -d '{}' http://localhost:3000/a
 
 Windows 使用 `伯仁连接器.exe`，Edge 使用 `--register-browser edge`。在目标页面点击扩展按钮，发送「操作我共享的标签页」，并在本机确认授权。共享授权只覆盖选中的标签页和站点。
 
-构建内置浏览器包时，在现有打包命令中添加 `--embedded-runtime <Electron 发行目录>`。macOS 参数指向 `Electron.app`，Windows 指向解压的 Electron 目录并使用 NSIS 构建安装器。开发 DMG 可放在 `public/downloads/AIStudio-Connector-macOS.dmg`，供「我的设备」下载。
+构建内置浏览器包时，在现有打包命令中添加 `--embedded-runtime <Electron 发行目录>`。macOS 参数指向 `Electron.app`，Windows 指向解压的 Electron 目录并使用 NSIS 构建安装器。本机 Docker 的开发 DMG 使用上文所示的只读下载目录。

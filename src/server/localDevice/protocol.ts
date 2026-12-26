@@ -113,3 +113,22 @@ export const RecordSchema = z
       .optional(),
   })
   .strict();
+
+// Each logical stdio line can span several authenticated, bounded WS requests.
+// Binary chunks are base64 so a UTF-8 codepoint may cross a chunk boundary.
+export const AGENT_CHUNK_BYTES = 64 * 1024;
+const AgentData = z.string().min(4).max(4 * Math.ceil(AGENT_CHUNK_BYTES / 3)).base64()
+  .refine(value => Buffer.byteLength(value, "base64") <= AGENT_CHUNK_BYTES);
+export const AgentRequestSchema = OperationQuerySchema.extend({
+  op: z.enum(["open", "write", "pull", "close"]),
+  seq: z.number().int().min(0).max(0xffffffff),
+  data: AgentData.optional(),
+  final: z.boolean().optional(),
+}).strict().refine(r => r.op === "write"
+  ? !!r.data && typeof r.final === "boolean"
+  : !r.data && r.final === undefined && (r.op !== "open" || r.seq === 0));
+
+export const AgentResultSchema = z.strictObject({
+  data: AgentData.optional(),
+  more: z.boolean().optional(),
+}).refine(r => !r.more || !!r.data);

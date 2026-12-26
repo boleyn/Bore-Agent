@@ -1,0 +1,47 @@
+[
+  {
+    "id": "builtin-web",
+    "name": "Web Search & Fetch",
+    "description": "实时联网检索与网页内容提取工具集",
+    "longDescription": "平台内置的联网搜索与网页正文抓取工具，支持实时信息查证。",
+    "category": "builtin",
+    "kind": "builtin",
+    "iconKey": "web",
+    "iconBg": "#EFF6FF",
+    "iconText": "WEB",
+    "iconColor": "#2563EB",
+    "author": "AI Studio 内置",
+    "version": "1.0.0",
+    "capabilities": [
+      "WebSearch 实时搜索",
+      "WebFetch 网页正文提取"
+    ],
+    "isPublic": true,
+    "installed": true,
+    "enabled": true,
+    "installedAt": "2026-11-01T00:00:00.000Z"
+  },
+  {
+    "id": "builtin-site",
+    "name": "Site Builder & Hosting",
+    "description": "静态站点构建、发布与运行状态诊断插件",
+    "longDescription": "平台内置的站点工具插件（site-connections），用于构建与发布静态站点。",
+    "category": "builtin",
+    "kind": "builtin",
+    "iconKey": "site",
+    "iconBg": "#ECFDF5",
+    "iconText": "SITE",
+    "iconColor": "#059669",
+    "author": "AI Studio 内置",
+    "version": "1.0.0",
+    "capabilities": [
+      "get_site_status 诊断",
+      "publish_site 一键发布",
+      "站点数据库与域名管理"
+    ],
+    "isPublic": true,
+    "installed": true,
+    "enabled": true,
+    "installedAt": "2026-11-01T00:00:00.000Z"
+  }
+]

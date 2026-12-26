@@ -264,6 +264,7 @@ const ChatPanel = ({
     skillOptions,
   } = useChatSkills({
     token,
+    managedSkillsRevision: workspaceComposer?.managedSkillsRevision,
     defaultSelectedSkill,
     hideSkillsManager,
     openSkillsSignal,

@@ -1,3 +1,4 @@
+import { renderPage } from "@/shared/renderPage";
 import {
   Box,
   Button,
@@ -28,7 +29,6 @@ import { SearchIcon } from "@components/common/Icon";
 import { AccountModelConfigPanel, type AccountModelConfigPanelRef } from "@components/AccountModal/AccountModelConfigPanel";
 import { metricOptions, ModelUsageWorkspace, TrendChart, type MetricKey } from "@components/workbench/ModelUsageWorkspace";
 import { WorkbenchShell } from "@components/workbench/WorkbenchShell";
-import { getAuthUserFromRequest } from "@server/auth/ssr";
 import { useModelUsage } from "../hooks/useModelUsage";
 import { useAuth } from "../contexts/AuthContext";
 
@@ -331,16 +331,4 @@ export default function ModelsPage() {
   );
 }
 
-export const getServerSideProps: GetServerSideProps = async (context) => {
-  const authUser = getAuthUserFromRequest(context.req);
-  if (!authUser) {
-    return {
-      redirect: {
-        destination: `/login?lastRoute=${encodeURIComponent(context.resolvedUrl)}`,
-        permanent: false,
-      },
-    };
-  }
-
-  return { props: {} };
-};
+export const getServerSideProps: GetServerSideProps = context => renderPage("models", context);

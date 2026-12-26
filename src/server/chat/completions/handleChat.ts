@@ -13,7 +13,6 @@ import { userModelConnection } from "@/agent/gateway/modelConnection";
 import { toTokenBudget } from "@/agent/app/context";
 import { getUserModelConfigsFromUser } from "@server/auth/userModelConfig";
 import { requireAuth } from "@server/auth/session";
-import { touchUserCloudHost } from "@server/sandbox/userCloudHostManager";
 import { getChatTokenAccessState } from "@server/chat/tokenAccess";
 import { getProject, updateFile, updateBinaryFile, saveProjectArtifactVersion } from "@server/projects/projectStorage";
 import { getUserSkill, updateUserSkill } from "@server/skills/skillStorage";
@@ -703,8 +702,6 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
         ? rawReasoningEffort
         : undefined;
 
-    touchUserCloudHost(String(auth.user._id));
-
     const checkpoint = conversationId ? await loadAgentContext(token, conversationId, persistedHistoryMessages) : undefined;
     const runResult = await runAgentGateway({
       nonInteractive: hermes,
@@ -725,12 +722,10 @@ export async function handleChat(req: NextApiRequest, res: NextApiResponse, prot
       historyMessages: persistedHistoryMessages,
       projectFiles: projectFilesForRun,
       permissionMode,
-      sandboxKind: project ? workspace?.kind ?? "remote-vm" : req.body?.sandboxKind,
+      sandboxKind: workspace?.kind === "connector" ? "connector" : "remote-vm",
       connector: workspace?.kind === "connector"
         ? { ...workspace, userId: String(auth.user._id) }
-        : !project && req.body?.connector && typeof req.body.connector === "object"
-          ? { ...req.body.connector, userId: String(auth.user._id) }
-          : undefined,
+        : undefined,
       deviceAccess: deviceAccess?.data,
       messages: [...historyAgentMessages, ...incomingAgentMessages],
       abortSignal: abortController.signal,

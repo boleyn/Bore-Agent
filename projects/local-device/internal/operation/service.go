@@ -172,6 +172,43 @@ func (s *Service) ReadOutput(ctx context.Context, query OutputQuery) (executor.O
 	return page, nil
 }
 
+// Begin reserves the single desktop execution slot for a shell operation or
+// a host session. Local stop, pause and lease cancellation cover both paths.
+func (s *Service) Begin(ctx context.Context, request Request) (context.Context, context.CancelFunc, error) {
+	if err := s.authorize(request); err != nil {
+		return nil, nil, err
+	}
+	// Capacity is reserved before acceptance, so a busy response never leaves a queued command.
+	select {
+	case s.slot <- struct{}{}:
+	default:
+		return nil, nil, errors.New("device_busy")
+	}
+	// Admission and local pause/stop share one lock: stop cannot miss an accepted
+	// task between its final admission check and registering its cancellation handle.
+	s.mu.Lock()
+	if s.paused {
+		s.mu.Unlock()
+		<-s.slot
+		return nil, nil, errors.New("device_paused")
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	s.active = func() { stop(errors.New("local_user_stop")) }
+	s.activeCause = stop
+	s.activeID = request.ID
+	s.mu.Unlock()
+	release := sync.OnceFunc(func() {
+		s.mu.Lock()
+		s.active = nil
+		s.activeCause = nil
+		s.activeID = ""
+		stop(nil)
+		s.mu.Unlock()
+		<-s.slot
+	})
+	return ctx, release, nil
+}
+
 // Run returns existing state for duplicate IDs. It never auto-retries a command or
 // overwrites an unknown/terminal result, even after a connector restart.
 func (s *Service) Run(ctx context.Context, request Request) (journal.Record, error) {
@@ -204,33 +241,11 @@ func (s *Service) Run(ctx context.Context, request Request) (journal.Record, err
 	if !errors.Is(err, sql.ErrNoRows) {
 		return journal.Record{}, err
 	}
-	// Capacity is reserved before acceptance, so a busy response never leaves a queued command.
-	select {
-	case s.slot <- struct{}{}:
-		defer func() { <-s.slot }()
-	default:
-		return journal.Record{}, errors.New("device_busy")
+	ctx, release, err := s.Begin(ctx, request)
+	if err != nil {
+		return journal.Record{}, err
 	}
-	// Admission and local pause/stop share one lock: stop cannot miss an accepted
-	// task between its final admission check and registering its cancellation handle.
-	s.mu.Lock()
-	if s.paused {
-		s.mu.Unlock()
-		return journal.Record{}, errors.New("device_paused")
-	}
-	ctx, stop := context.WithCancelCause(ctx)
-	s.active = func() { stop(errors.New("local_user_stop")) }
-	s.activeCause = stop
-	s.activeID = request.ID
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.active = nil
-		s.activeCause = nil
-		s.activeID = ""
-		stop(nil)
-		s.mu.Unlock()
-	}()
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return journal.Record{}, err
 	}

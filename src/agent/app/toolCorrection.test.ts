@@ -1,3 +1,5 @@
+import { openLocalHost } from "../sandbox/environments/stdio";
+import { hostChannel } from "../sandbox/environments/connector";
 import { expect, test } from "bun:test";
 import type { AgentModelClient } from "./modelClient";
 import type { Sandbox } from "../sandbox";
@@ -8,7 +10,7 @@ test("a rejected argument reaches the model before a corrected invocation runs e
   const registry = new ToolRegistry();
   const executions: number[] = [];
   registry.register<{ id: number }>({
-    name: "Read",
+    name: "Skill",
     toolset: "fixture",
     description: "Read by numeric id",
     readOnly: true,
@@ -52,7 +54,7 @@ test("a rejected argument reaches the model before a corrected invocation runs e
                   id: "call" + turn,
                   type: "function" as const,
                   function: {
-                    name: "Read",
+                    name: "Skill",
                     arguments: JSON.stringify({ id: turn === 1 ? "7" : 7 }),
                   },
                 },
@@ -69,6 +71,7 @@ test("a rejected argument reaches the model before a corrected invocation runs e
       })();
     },
   };
+  const host = hostChannel(openLocalHost(process.cwd(),true));
   const result = await runAgentLoop({
     client,
     model: "fixture",
@@ -77,13 +80,13 @@ test("a rejected argument reaches the model before a corrected invocation runs e
     temperature: 0,
     systemPrompt: "fixture",
     messages: [{ role: "user", content: "read 7" }],
-    sandbox: { fs: {} } as Sandbox,
+    sandbox: { fs: {}, host } as Sandbox,
     registry,
     emit() {},
     requestInteraction: async () => null,
     permissionMode: "default",
     inputProjectPaths: new Set(),
-  });
+  }).finally(() => host.close());
   expect(result.assistantText).toBe("done");
   expect(executions).toEqual([7]);
 });

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { AGENT_CHUNK_BYTES, AgentRequestSchema, AgentResultSchema } from "./protocol";
 import { createLocalDeviceGateway } from "./gateway";
+import { openTestBridge } from "./testBridge";
 
 const target = { teamId: "team", memberId: "member", deviceId: "device" };
 const query = { operationId: "operation", grantId: "grant", grantVersion: 1 };
@@ -25,30 +27,64 @@ test("execution and query payloads remain separate from strict identity validati
   expect(requests).toHaveLength(4);
 });
 
-test("browser operations are scoped to a browser-enabled connection and can be cancelled", async () => {
-  const { createServer } = await import("node:http");
-  const { WebSocket } = await import("ws");
-  const { EmbeddedDeviceGateway } = await import("./socket");
-  const embedded = new EmbeddedDeviceGateway(async () => ({ ...target, expiresAt: Date.now() + 60_000 }));
-  const server = createServer();
-  embedded.attach(server);
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("missing test address");
+test("agent frames separate control from bounded binary chunks", () => {
+  const data = Buffer.alloc(AGENT_CHUNK_BYTES).toString("base64");
+  const oversized = Buffer.alloc(AGENT_CHUNK_BYTES + 1).toString("base64");
+  const write = { ...query, op: "write", seq: 1, data, final: false };
+  expect(AgentRequestSchema.safeParse(write).success).toBe(true);
+  expect(AgentResultSchema.safeParse({ data, more: true }).success).toBe(true);
+  for (const input of [
+    { ...query, op: "open", seq: 0, workdir: "/tmp" },
+    { ...query, op: "open", seq: 1 },
+    { ...write, op: "close" },
+    { ...write, data: oversized },
+    { ...write, data: "invalid!" },
+    { ...write, final: undefined },
+  ]) {
+    expect(AgentRequestSchema.safeParse(input).success).toBe(false);
+  }
+  expect(AgentResultSchema.safeParse({ more: true }).success).toBe(false);
+  expect(AgentResultSchema.safeParse({ data: oversized }).success).toBe(false);
+});
 
-  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/local-device/connect`, {
-    headers: { authorization: `Bearer ${"a".repeat(43)}`, "x-fastgpt-browser": "v1" },
+test("browser operations forward the authenticated scope and stop on abort", async () => {
+  const controller = new AbortController();
+  const browserOperation = { ...query, deadline: Date.now() + 10_000, browserAction: { action: "snapshot" as const } };
+  let request: object | undefined;
+  const gateway = createLocalDeviceGateway((body, signal) => {
+    request = body;
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  });
+  const pending = gateway.executeBrowser({ ...target, browserOperation }, controller.signal);
+  expect(request).toEqual({
+    action: "browser_execute", principal: { teamId: target.teamId, memberId: target.memberId },
+    deviceId: target.deviceId, browserOperation,
+  });
+  controller.abort();
+  await expect(pending).rejects.toThrow("execution_outcome_unknown");
+  await expect(gateway.executeBrowser({ ...target, browserOperation: { ...browserOperation, deadline: 1 } }))
+    .rejects.toThrow("operation_expired_or_invalid_deadline");
+});
+
+if (process.env.BORE_HOST_TEST_BINARY) test("Rust gateway scopes browser connections and forwards cancellation", async () => {
+  const { WebSocket } = await import("ws");
+  const target = { teamId: "owner", memberId: "owner", deviceId: "desktop" };
+  const bridge = await openTestBridge();
+  const socket = new WebSocket(bridge.url, {
+    headers: { authorization: `Bearer ${bridge.token}`, "x-fastgpt-browser": "v1" },
   });
   const receive = () => new Promise<any>(resolve => {
     socket.once("message", (data: Buffer) => resolve(JSON.parse(data.toString())));
   });
   try {
     const welcome = await receive();
-    const gateway = createLocalDeviceGateway((body, signal) => embedded.dispatch(body, signal));
+    const gateway = bridge.api;
     const principal = { teamId: target.teamId, memberId: target.memberId };
     expect(await gateway.presence({ ...principal, deviceIds: [target.deviceId] })).toEqual([
       { deviceId: target.deviceId, online: true, browserSupported: true },
     ]);
+    await expect(gateway.agent({ ...target, agentRequest: { ...query, op: "open", seq: 0 } }))
+      .rejects.toThrow("agent_unavailable");
     const browserOperation = {
       ...query, deadline: Date.now() + 10_000, browserAction: { action: "snapshot" as const },
     };
@@ -76,6 +112,6 @@ test("browser operations are scoped to a browser-enabled connection and can be c
     expect(await failure).toMatchObject({ message: "execution_outcome_unknown" });
   } finally {
     socket.terminate();
-    server.close();
+    await bridge.close();
   }
-});
+}, 180_000);

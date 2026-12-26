@@ -8,15 +8,15 @@
   "license": "Apache-2.0",
   "author": "CodeSandbox",
   "scripts": {
-    "dev": "bun run preview:assets && NEXT_DIST_DIR=.next-dev next dev --webpack",
-    "build": "bun run preview:assets && NEXT_DIST_DIR=.next next build --webpack",
-    "start": "NEXT_DIST_DIR=.next next start",
-    "connector": "bun projects/agent-connector/server.ts",
+    "dev": "bun run preview:assets && cargo build --locked -p bore-server && node scripts/build-integrations.mjs && node --env-file-if-exists=.env scripts/serve.mjs --dev",
+    "build": "bun run preview:assets && NEXT_DIST_DIR=.next next build --webpack && node scripts/build-integrations.mjs",
+    "start": "node --env-file-if-exists=.env scripts/serve.mjs",
+    "connector": "cargo run --locked -p bore-host -- connector",
     "typecheck": "bun x tsc -p tsconfig.json --noEmit",
     "lint": "eslint src --max-warnings=0",
-    "test:agent": "bun test src/agent",
+    "test:agent": "cargo build --locked -p bore-host && bun test src/agent",
     "preview:assets": "file-viewer-copy-assets ./public/file-viewer",
-    "connector:build": "bun build projects/agent-connector/server.ts --compile --outfile .aistudio/bin/aistudio-connector"
+    "connector:build": "cargo build --locked --release -p bore-host"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.82.0",
@@ -36,7 +36,6 @@
     "@streamdown/code": "^2.0.0",
     "ahooks": "^3.8.5",
     "ajv": "^8.17.1",
-    "bcryptjs": "^2.4.3",
     "cookie": "^1.0.2",
     "docx-preview": "^0.3.7",
     "echarts": "^5.5.0",
@@ -86,7 +85,6 @@
   },
   "devDependencies": {
     "@svgr/webpack": "^8.1.0",
-    "@types/bcryptjs": "^2.4.6",
     "@types/cookie": "^0.6.0",
     "@types/js-yaml": "^4.0.9",
     "@types/jsonwebtoken": "^9.0.6",

@@ -92,3 +92,6 @@ tmp/docx/
 .aistudio-virtual/
 /data/sandboxes
 /public/file-viewer/
+
+/target/
+/crates/*/target/

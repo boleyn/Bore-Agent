@@ -65,6 +65,8 @@ type ModelConfigResponse = {
   iconOptions: string[];
 };
 
+const STORED_KEY = "••••••••";
+
 const createEmptyModel = (): EditableModelConfig => ({
   id: "",
   label: "",
@@ -290,10 +292,11 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
       if (!response.ok) {
         throw new Error(payload?.error || `保存失败: ${response.status}`);
       }
-      setModels(nextModels);
+      setModels(nextModels.map((item) => item.key ? { ...item, key: STORED_KEY } : item));
       toast({ title: successTitle, status: "success", duration: 1600 });
       if (closeEditor) {
         editor.onClose();
+        setDraft(createEmptyModel());
       }
     } catch (error) {
       toast({
@@ -310,7 +313,8 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
     const id = draft.id.trim();
     const label = (draft.label || "").trim();
     const baseUrl = (draft.baseUrl || "").trim();
-    const key = (draft.key || "").trim();
+    const original = editingIndex === null ? undefined : models[editingIndex];
+    const key = (draft.key || "").trim() || (original?.key === STORED_KEY ? STORED_KEY : "");
     const maxContext =
       Number.isFinite(Number(draft.maxContext)) && Number(draft.maxContext) > 0
         ? Math.floor(Number(draft.maxContext))
@@ -322,6 +326,10 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
     }
     if (!baseUrl) {
       toast({ title: "请填写 Base URL", status: "warning", duration: 2000 });
+      return null;
+    }
+    if (key === STORED_KEY && (id !== original?.id || baseUrl !== original?.baseUrl || draft.protocol !== original?.protocol)) {
+      toast({ title: "更换模型、地址或协议后，请重新填写 API Key", status: "warning", duration: 2000 });
       return null;
     }
     if (!key) {
@@ -764,7 +772,14 @@ export const AccountModelConfigPanel = forwardRef<AccountModelConfigPanelRef, Ac
               </FormControl>
               <FormControl isRequired>
                 <FormLabel fontSize="sm">API Key</FormLabel>
-                <Input type="password" value={draft.key || ""} onChange={(e) => setDraft((prev) => ({ ...prev, key: e.target.value }))} autoComplete="new-password" spellCheck={false} />
+                <Input
+                  type="password"
+                  value={draft.key === STORED_KEY ? "" : draft.key || ""}
+                  placeholder={editingIndex !== null && models[editingIndex]?.key === STORED_KEY ? "已保存，留空保留原密钥" : undefined}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, key: e.target.value }))}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                />
               </FormControl>
               <FormControl isRequired>
                 <FormLabel fontSize="sm">最大上下文</FormLabel>

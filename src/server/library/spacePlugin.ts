@@ -1,7 +1,7 @@
 import { chatUploadOrigin, resolveUploadScope } from "@/shared/chat/attachmentPath";
 import { getProjectAccessState, readProjectArtifactVersion } from "@server/projects/projectStorage";
 import { getChatTokenAccessState } from "@server/chat/tokenAccess";
-import { assertChatScopedStoragePath } from "@/pages/api/core/chat/files/shared";
+import { assertChatScopedStoragePath } from "@server/chat/filePaths";
 import { assertChatStoragePath, getObjectFromStorage } from "@server/storage/s3";
 import { libraryFileOrigin } from "@/types/library";
 import { listLibraryContents } from "./contents";

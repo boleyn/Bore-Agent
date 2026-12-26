@@ -5,7 +5,7 @@
 | 方式 | 访问地址 | 需要自己准备 |
 | --- | --- | --- |
 | [本地联调](../compose.local.yaml) | [127.0.0.1:18367](http://127.0.0.1:18367/login) | Docker Compose、模型服务 |
-| [本机开发](#本机开发) | [localhost:3000](http://localhost:3000/login) | Node、Bun、MongoDB、对象存储、执行环境、模型服务 |
+| [本机开发](#本机开发) | [localhost:3000](http://localhost:3000/login) | Rust、Node、Bun、MongoDB、对象存储、执行环境、模型服务 |
 | [独立存储部署](../docker-compose.yml) | 宿主机端口 18367 | Docker Compose、外部 MongoDB、S3 兼容存储、模型服务 |
 
 两套 Compose 都占用宿主机的 18367 端口。切换前请先停止当前这一套。
@@ -16,10 +16,16 @@
 
 ```mermaid
 flowchart LR
-    UI["浏览器"] -->|"18367"| Web["web · Next.js"]
+    UI["浏览器"] -->|"18367"| Web["web · bore-server"]
+    Web --> Render["Next.js 页面"]
+    Web <--> Tools["Node.js 扩展"]
     UI -->|"14568 · 签名链接"| Store["storage · S3rver"]
     Web -->|"账号与会话"| DB["mongo · MongoDB 8"]
-    Web -->|"执行命令"| Box["sandbox · Bash"]
+    Web -->|"已认证用户 ID"| Box["sandbox · bore-manager"]
+    A["用户 A · bore-host"] -->|"主动注册 · 独立长连接"| Box
+    B["用户 B · bore-host"] -->|"主动注册 · 独立长连接"| Box
+    A --> VA[("用户 A 的持久卷")]
+    B --> VB[("用户 B 的持久卷")]
     Web -->|"快照和附件"| Store
     Web -->|"模型请求"| Model["外部模型服务"]
 ```
@@ -37,24 +43,83 @@ Web 与存储容器共享网络命名空间，让浏览器和签名客户端都�
 
 在 Windows 上可用 Git Bash，或以 `docker compose --env-file .env.bore-local -f compose.local.yaml` 替换命令中的 `./local-docker.sh`。独立执行 `docker compose up` 会使用另一套部署文件。
 
+## 服务进程与健康检查
+
+[启动器](../scripts/serve.mjs)同时管理三个进程。任一进程意外退出时，启动器关闭其余进程，避免只剩登录页还能访问。Docker 只发布统一入口和本地 S3 端口。
+
+| 进程 | 容器内地址 | 职责 |
+| --- | --- | --- |
+| `bore-server` | `:3000` | 登录、会话、项目、模型、附件、技能、插件管理、资料库、设备授权、Hermes 路由 |
+| Next.js | `127.0.0.1:3001` | 渲染页面、提供静态资源，服务端页面通过内部接口读取数据 |
+| Node.js 扩展 | `127.0.0.1:3002` | 对话事件、交互确认、第三方 SDK、网盘连接、站点构建、定时任务执行与部分旧数据兼容 |
+| `bore-server` 内部接口 | `127.0.0.1:8093` | 提供页面数据，转发模型请求、云电脑指令和桌面消息 |
+
+启动器在每次启动时创建内部通信凭证。保留现有的 `JWT_SECRET`、MongoDB 和用户卷。不要向外映射内部端口。Next.js 的页面进程无需数据库或模型凭据。扩展服务仍需访问数据库、对象存储和启用的第三方服务。
+
+```sh
+curl -fsS http://127.0.0.1:18367/health/ready
+./local-docker.sh logs --tail 60 web sandbox
+```
+
+健康检查验证 MongoDB、页面渲染及扩展进程，返回 `runtime: bore-server` 和 `hostProtocol: 2`。模型及用户云电脑可用性需要另行检查。完整验证使用下方的 Docker 验收脚本。
+
+## 每个用户一台云电脑
+
+两套 Compose 都使用单机 Docker 调度。请使用支持 Engine API 1.47 和卷子目录挂载的 Linux Docker Engine。只有调度服务挂载 Docker 管理套接字，管理权限很高。将其部署在受信任的专用 Docker 环境中，禁止向公网映射管理接口。参阅 [Docker 安全说明](https://docs.docker.com/engine/security/) 和 [卷子目录挂载](https://docs.docker.com/engine/storage/volumes/#mount-a-volume-subdirectory)。
+
+- 注册或登录时等待云电脑就绪，最多等待三秒。超时返回 `allocating` 并在后台继续，重试耗尽后返回或显示暂不可用。执行任务时再次确认实例可用。用户 ID 取自服务端认证。项目和子任务复用同一容器，项目文件分别放在用户目录下的 `projects/`。账号内不同项目共享权限。
+- 调度器 `bore-manager` 为每位用户建立独立的 Unix 套接字。执行容器只读挂载自己的控制目录，启动后由 `bore-host worker` 主动连接 `/run/worker/manager.sock` 并注册。调度器校验进程 UID 和工作区身份，健康检查通过后才返回 `ready`。执行容器无需开放端口，也没有 Docker 套接字或调度器令牌。
+- 同一条 HTTP/2 长连接并行承载对话、文件操作与取消请求。双方通过 PING 检测连接，断开后执行容器自动重新注册。心跳不会续租或阻止空闲回收。断线前已经发出的命令不会自动重放，重新提交前请先检查工作区，避免重复写入。
+- 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限，使用 UID 1000，禁用附加 Linux 能力。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
+- 每个任务持有独立租约，30 秒续期一次，120 秒失效。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
+- 回收后用户工作卷保留。智能体直接操作工作卷。启动任务时只补齐缺失的项目文件，正常结束后将当前项目同步到 Web 镜像并尝试归档到 S3。缓存、工具配置等未进入快照的文件需单独备份工作卷。用户卷以 `-home` 结尾，使用 `docker volume ls --filter label=bore.worker.scope` 查看。不要清理休眠用户的卷或随意更换 Compose 项目名。
+- 调度与执行协议同步升级到 v2，Web 和调度服务需一起重建。配置单个 Web 实例和单个调度服务，工作区镜像锁在 Web 进程内。同一用户可并行运行多个会话，宿主处理每个会话的工具顺序，Web 串行写入该用户的归档。请避免两个会话同时编辑同一文件。
+
+### 从旧版执行器升级
+
+先等运行中的会话结束，再一起构建 Web 和沙盒镜像。请保持 Compose 项目名和卷名不变。原本已按用户分卷的部署可以继续使用原卷。桌面项目需安装带 `bore-host` 的新连接器。旧客户端无法执行宿主协议时会停止任务并报告错误。开发用 macOS 安装包可放到 `.aistudio/device-downloads/AIStudio-Connector-macOS.dmg`，本地 Compose 以只读形式映射到 `/downloads`。安装包需在 Web 启动前就位。
+
+```sh
+./local-docker.sh build web sandbox
+./projects/agent-sandbox/check-isolation.sh
+./projects/agent-sandbox/check-web.sh
+./local-docker.sh up -d --no-build --wait
+```
+
+两项检查只操作临时环境。验收范围见[宿主验证](agent-architecture.md#验证)。构建镜像需要获取 Rust 依赖，运行 Compose 无需在宿主机安装 Rust。
+
+### 旧版本地工作区迁移
+
+使用默认项目名时，在原 Docker 上下文执行以下命令。导入工具只读挂载 `bore-local_workspaces`，逐用户复制并比对。已存在的目标卷会跳过。若导入中断，重新启动前先核对未完成的卷。新部署无需导入。
+
+```sh
+./local-docker.sh build web sandbox
+./local-docker.sh stop web sandbox
+node projects/agent-sandbox/migrate-local.mjs
+./local-docker.sh up -d --no-build --wait
+```
+
+独立存储部署继续使用原有的 `data/sandboxes` 作为 Web 镜像。上线前备份原目录，未纳入文件快照的环境配置需另外迁移至对应用户卷。
+
 ## 本机开发
 
-使用 [.nvmrc](../.nvmrc) 指定的 Node.js 和 Bun 1.3.10。
+使用 [.nvmrc](../.nvmrc) 指定的 Node.js、Bun 1.3.10 和 Rust 1.94。桌面配对测试还需要 Go。
 
 ```sh
 nvm install
 nvm use
 bun install --frozen-lockfile
+cargo build --locked -p bore-host -p bore-server
 test -e .env || cp .env.example .env
 ```
 
-在 `.env` 填写下表中的变量，启动 `bun run dev`。使用本机 HTTP 时，将 `AUTH_COOKIE_SECURE` 设为 `false`。生成的开发文件放在 `.next-dev`，生产构建放在 `.next`。
+在 `.env` 填写下表中的变量，启动 `bun run dev`。使用本机 HTTP 时，将 `AUTH_COOKIE_SECURE` 设为 `false`。生成的开发文件放在 `.next-dev`，生产构建放在 `.next`。运行生产模式时，先执行 `cargo build --locked --profile server -p bore-server` 和 `bun run build`，再通过 `bun run start` 启动。
 
 | 用途 | 配置 |
 | --- | --- |
 | 用户与项目 | `MONGODB_URI`、独立生成的 `JWT_SECRET` |
 | 文件与快照 | `STORAGE_S3_ENDPOINT`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_PUBLIC_BUCKET`、`STORAGE_PRIVATE_BUCKET`。提前创建存储桶 |
-| 远端执行 | `AGENT_SANDBOX_EXEC_URL` 指向可达的 `/exec`，`AGENT_SANDBOX_EXEC_TOKEN` 与沙盒的 `FASTGPT_EXEC_TOKEN` 一致 |
+| 远端执行 | `AGENT_SANDBOX_EXEC_URL` 指向可达的管理器 `/exec`，网关从同一地址派生 `/agent` 和租约接口，`AGENT_SANDBOX_EXEC_TOKEN` 与沙盒的 `FASTGPT_EXEC_TOKEN` 一致 |
 | 直连模型 | `OPENAI_BASE_URL` 含 `/v1`，`CHAT_API_KEY` 只填密钥 |
 | AIProxy | `AIPROXY_API_ENDPOINT` 不含 `/v1`，配合 `AIPROXY_API_TOKEN`。直连时清空这两个变量 |
 
@@ -76,8 +141,8 @@ docker compose -f docker-compose.yml up -d --build
 docker compose -f docker-compose.yml ps
 ```
 
-- Web 映射 `18367:3000`，沙盒映射 `18080:8080` 和 `18091:8091`。上线前收紧端口暴露范围，特别是执行接口。为浏览器入口和模型请求启用 HTTPS。
-- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，沙盒工作区位于 `data/sandboxes`。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
+- Web 映射 `18367:3000`，调度服务仅在 Compose 内部提供 8091 端口。为浏览器入口和模型请求启用 HTTPS。
+- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，用户工作区位于每个账号独立的 Docker 工作卷。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
 - 如需原生会话、Runs 或 Python 插件，按 [Hermes 接入](hermes-migration.md) 配置独立服务。仅使用网页不需要此步骤。
 
 ## 按症状排查

@@ -25,11 +25,11 @@ const mergeSkillOptions = (
   const merged = new Map<string, { name: string; description?: string }>();
   for (const item of inferred) {
     if (!item.name) continue;
-    merged.set(item.name, item);
+    merged.set(item.name.toLowerCase(), item);
   }
   for (const item of remote) {
     if (!item.name) continue;
-    merged.set(item.name, item);
+    merged.set(item.name.toLowerCase(), item);
   }
   return Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
 };
@@ -40,6 +40,7 @@ export const useChatSkills = ({
   hideSkillsManager,
   openSkillsSignal,
   skillsProjectToken,
+  managedSkillsRevision,
   fileOptions,
 }: {
   token: string;
@@ -47,6 +48,7 @@ export const useChatSkills = ({
   hideSkillsManager?: boolean;
   openSkillsSignal?: number;
   skillsProjectToken?: string;
+  managedSkillsRevision?: number;
   fileOptions?: string[];
 }) => {
   const [isSkillsOpen, setIsSkillsOpen] = useState(false);
@@ -92,8 +94,13 @@ export const useChatSkills = ({
         }));
 
     Promise.allSettled([
-      listSkills(builtinToken).then(toVisible),
-      projectToken ? listSkills(projectToken).then(toVisible) : Promise.resolve([] as Array<{ name: string; description?: string }>),
+      // The runtime catalog already includes enabled account skills. Keep it
+      // available if the project store is temporarily unavailable.
+      listSkills(builtinToken).catch((error) => {
+        if (!builtinToken) throw error;
+        return listSkills();
+      }).then(toVisible),
+      projectToken && projectToken !== builtinToken ? listSkills(projectToken).then(toVisible) : Promise.resolve([] as Array<{ name: string; description?: string }>),
     ])
       .then((results) => {
         if (!active) return;
@@ -124,6 +131,7 @@ export const useChatSkills = ({
     skillsProjectToken,
     token,
     skillListRefreshKey,
+    managedSkillsRevision,
   ]);
 
   return {

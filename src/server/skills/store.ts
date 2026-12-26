@@ -1,3 +1,4 @@
+import { parseSkillFrontmatter } from "@/agent/skills/frontmatter";
 import fs from "fs";
 import path from "path";
 import type { SkillDetail, SkillListItem } from "@/types/skill";
@@ -14,6 +15,7 @@ export type ManagedSkillItem = SkillListItem & {
 export type ManagedSkillDetail = ManagedSkillItem & SkillDetail;
 
 type StoredSkillRecord = {
+  ownerId?: string;
   token: string;
   name: string;
   description: string;
@@ -24,20 +26,6 @@ type StoredSkillRecord = {
   createdAt: string;
   updatedAt: string;
 };
-
-function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
-  const match = raw.match(/^---\s*\n([\s\S]*?)\n---/);
-  if (!match) {
-    return { name: fallbackName, description: "内置技能模块" };
-  }
-  const frontmatter = match[1];
-  const nameMatch = frontmatter.match(/^name:\s*(.+)$/m);
-  const descMatch = frontmatter.match(/^description:\s*(.+)$/m);
-  return {
-    name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, "") : fallbackName,
-    description: descMatch ? descMatch[1].trim().replace(/^["']|["']$/g, "") : "内置技能模块",
-  };
-}
 
 function readBuiltinSkills(): ManagedSkillDetail[] {
   if (!fs.existsSync(WORKSPACE_SKILLS_DIR)) return [];
@@ -50,7 +38,7 @@ function readBuiltinSkills(): ManagedSkillDetail[] {
     const skillMdPath = path.join(skillDir, "SKILL.md");
     if (!fs.existsSync(skillMdPath)) continue;
     const content = fs.readFileSync(skillMdPath, "utf8");
-    const { name, description } = parseSkillFrontmatter(content, entry.name);
+    const { name = entry.name, description = "内置技能模块" } = parseSkillFrontmatter(content);
     const stat = fs.statSync(skillMdPath);
     const dirFiles = fs.readdirSync(skillDir);
 
@@ -71,38 +59,30 @@ function readBuiltinSkills(): ManagedSkillDetail[] {
   return results;
 }
 
-function readStoredState(): {
+// Rust owns all writes. This read-only adapter supplies the optional
+// JavaScript tool runtime with the same account-scoped view.
+function readStoredState(ownerId?: string): {
   disabledTokens: string[];
   customSkills: StoredSkillRecord[];
 } {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(SKILLS_STATE_FILE)) {
-    const initial = { disabledTokens: [], customSkills: [] };
-    fs.writeFileSync(SKILLS_STATE_FILE, JSON.stringify(initial, null, 2), "utf8");
-    return initial;
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(SKILLS_STATE_FILE, "utf8"));
-    return {
-      disabledTokens: Array.isArray(parsed.disabledTokens) ? parsed.disabledTokens : [],
-      customSkills: Array.isArray(parsed.customSkills) ? parsed.customSkills : [],
-    };
-  } catch {
-    return { disabledTokens: [], customSkills: [] };
-  }
+  if (!fs.existsSync(SKILLS_STATE_FILE)) return { disabledTokens: [], customSkills: [] };
+  const parsed = JSON.parse(fs.readFileSync(SKILLS_STATE_FILE, "utf8"));
+  const overrides = ownerId ? parsed.disabledByOwner?.[ownerId] : undefined;
+  const disabledTokens: string[] = Array.isArray(overrides)
+    ? overrides
+    : Array.isArray(parsed.disabledTokens) ? parsed.disabledTokens : [];
+  const customSkills = Array.isArray(parsed.customSkills)
+    ? parsed.customSkills.flatMap((item: StoredSkillRecord) => {
+        if (item.ownerId != null) return item.ownerId === ownerId ? [item] : [];
+        const enabled = !disabledTokens.includes(item.token) && (Array.isArray(overrides) || item.enabled !== false);
+        return [{ ...item, enabled }];
+      })
+    : [];
+  return { disabledTokens, customSkills };
 }
 
-function saveStoredState(state: { disabledTokens: string[]; customSkills: StoredSkillRecord[] }) {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(SKILLS_STATE_FILE, JSON.stringify(state, null, 2), "utf8");
-}
-
-export function getDisabledBuiltinSkillTokens(): ReadonlySet<string> {
-  return new Set(readStoredState().disabledTokens);
+export function getDisabledBuiltinSkillTokens(ownerId?: string): ReadonlySet<string> {
+  return new Set(readStoredState(ownerId).disabledTokens);
 }
 
 export function getEnabledBuiltinSkills(disabled = getDisabledBuiltinSkillTokens()) {
@@ -131,11 +111,11 @@ export function getEnabledBuiltinSkills(disabled = getDisabledBuiltinSkillTokens
   });
 }
 
-export function getSelectedCustomSkills(names: readonly string[]) {
+export function getSelectedCustomSkills(names: readonly string[], ownerId?: string) {
   if (names.length === 0) return [];
   const requested = new Set(names.map((name) => name.trim().toLowerCase()));
   const selected = new Map<string, StoredSkillRecord>();
-  for (const skill of readStoredState().customSkills) {
+  for (const skill of readStoredState(ownerId).customSkills) {
     const name = skill.name.toLowerCase();
     if (skill.enabled && requested.has(name) && !selected.has(name)) selected.set(name, skill);
   }
@@ -145,137 +125,4 @@ export function getSelectedCustomSkills(names: readonly string[]) {
     content,
     path: `managed:${token}/SKILL.md`,
   }));
-}
-
-export function listManagedSkills(): ManagedSkillItem[] {
-  const state = readStoredState();
-  const disabledSet = new Set(state.disabledTokens);
-  const builtins: ManagedSkillItem[] = readBuiltinSkills().map(({ content: _c, files: _f, ...rest }) => ({
-    ...rest,
-    enabled: !disabledSet.has(rest.token),
-  }));
-
-  const customs: ManagedSkillItem[] = state.customSkills.map((s) => ({
-    token: s.token,
-    name: s.name,
-    description: s.description,
-    sourceType: s.sourceType,
-    templateKey: s.templateKey,
-    category: "custom",
-    enabled: s.enabled,
-    fileCount: 1,
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-  }));
-
-  return [...customs, ...builtins];
-}
-
-export function getManagedSkillDetail(token: string): ManagedSkillDetail | null {
-  const state = readStoredState();
-  const custom = state.customSkills.find((s) => s.token === token);
-  if (custom) {
-    return {
-      token: custom.token,
-      name: custom.name,
-      description: custom.description,
-      sourceType: custom.sourceType,
-      templateKey: custom.templateKey,
-      category: "custom",
-      enabled: custom.enabled,
-      fileCount: 1,
-      content: custom.content,
-      createdAt: custom.createdAt,
-      updatedAt: custom.updatedAt,
-    };
-  }
-
-  const builtin = readBuiltinSkills().find((s) => s.token === token);
-  if (!builtin) return null;
-  return {
-    ...builtin,
-    enabled: !state.disabledTokens.includes(builtin.token),
-  };
-}
-
-export function createCustomSkill(input: {
-  name: string;
-  description: string;
-  content: string;
-  templateKey?: string;
-}): ManagedSkillDetail {
-  const state = readStoredState();
-  const now = new Date().toISOString();
-  const slug = input.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-  const token = `skill-${slug || "custom"}-${Date.now().toString(36)}`;
-  const record: StoredSkillRecord = {
-    token,
-    name: input.name.trim(),
-    description: input.description.trim() || "自定义技能指令",
-    content: input.content,
-    enabled: true,
-    sourceType: input.templateKey ? "template" : "custom",
-    templateKey: input.templateKey,
-    createdAt: now,
-    updatedAt: now,
-  };
-  state.customSkills.unshift(record);
-  saveStoredState(state);
-  return {
-    ...record,
-    category: "custom",
-    fileCount: 1,
-  };
-}
-
-export function updateManagedSkill(
-  token: string,
-  patch: Partial<Pick<StoredSkillRecord, "name" | "description" | "content" | "enabled">>,
-): ManagedSkillDetail | null {
-  const state = readStoredState();
-  const customIdx = state.customSkills.findIndex((s) => s.token === token);
-  if (customIdx !== -1) {
-    const current = state.customSkills[customIdx];
-    const next: StoredSkillRecord = {
-      ...current,
-      ...patch,
-      updatedAt: new Date().toISOString(),
-    };
-    state.customSkills[customIdx] = next;
-    saveStoredState(state);
-    return {
-      ...next,
-      category: "custom",
-      fileCount: 1,
-    };
-  }
-
-  const builtin = readBuiltinSkills().find((s) => s.token === token);
-  if (!builtin) return null;
-  if (typeof patch.enabled === "boolean") {
-    const set = new Set(state.disabledTokens);
-    if (patch.enabled) {
-      set.delete(token);
-    } else {
-      set.add(token);
-    }
-    state.disabledTokens = Array.from(set);
-    saveStoredState(state);
-  }
-  return {
-    ...builtin,
-    enabled: !state.disabledTokens.includes(token),
-  };
-}
-
-export function deleteCustomSkill(token: string): boolean {
-  const state = readStoredState();
-  const exists = state.customSkills.some((s) => s.token === token);
-  if (!exists) return false;
-  state.customSkills = state.customSkills.filter((s) => s.token !== token);
-  saveStoredState(state);
-  return true;
 }

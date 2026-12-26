@@ -5,20 +5,8 @@ import { useToast } from "@chakra-ui/react";
 import { setAuthToken } from "@features/auth/client/authClient";
 
 const getLastRoute = (raw: string | null) => {
-  if (!raw) return "/";
+  if (!raw || !/^\/(?!\/)/.test(raw) || /[\\\r\n\t]/.test(raw)) return "/";
   return raw.includes("?lastRoute=") ? raw.split("?lastRoute=")[0] : raw;
-};
-
-const normalizeRelayUrl = (raw: string | null) => {
-  if (!raw) return "";
-  try {
-    const decoded = decodeURIComponent(raw);
-    const url = new URL(decoded);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-    return url.toString();
-  } catch {
-    return "";
-  }
 };
 
 const FeishuCallbackPage = () => {
@@ -39,7 +27,6 @@ const FeishuCallbackPage = () => {
         : "/";
     const lastRoute = getLastRoute(rawLastRoute);
     const returnTo = typeof router.query.returnTo === "string" ? router.query.returnTo : lastRoute;
-    const ccRelay = normalizeRelayUrl(typeof router.query.ccRelay === "string" ? router.query.ccRelay : null);
 
     if (!code) {
       return;
@@ -50,7 +37,7 @@ const FeishuCallbackPage = () => {
         const response = await fetch("/api/auth/feishu/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code, returnTo }),
+          body: JSON.stringify({ code, returnTo, state: router.query.state }),
         });
         const payload = (await response.json().catch(() => null)) as
           | { token?: string; error?: string }
@@ -59,25 +46,12 @@ const FeishuCallbackPage = () => {
           throw new Error(payload?.error || "飞书登录失败");
         }
 
-        if (ccRelay) {
-          const relayUrl = new URL(ccRelay);
-          relayUrl.searchParams.set("feishu_token", payload.token);
-          relayUrl.searchParams.set("returnTo", returnTo || "/");
-          window.location.replace(relayUrl.toString());
-          return;
-        }
 
         setAuthToken(payload.token);
         toast({ title: "飞书登录成功", status: "success", duration: 2000 });
         window.location.replace(lastRoute);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "飞书登录失败";
-        if (ccRelay) {
-          const relayUrl = new URL(ccRelay);
-          relayUrl.searchParams.set("auth_error", msg);
-          window.location.replace(relayUrl.toString());
-          return;
-        }
         setError(msg);
       }
     };

@@ -159,7 +159,7 @@ export async function runAgentSession(
       ? input.permissionMode.trim()
       : "default";
 
-  const disabledBuiltinSkillTokens = getDisabledBuiltinSkillTokens();
+  const disabledBuiltinSkillTokens = getDisabledBuiltinSkillTokens(input.userId);
   const systemSkillFiles = collectSystemSkillFiles(
     path.resolve(process.cwd(), "skills"),
     disabledBuiltinSkillTokens,
@@ -250,6 +250,9 @@ export async function runAgentSession(
           : "Run a command on the user's cloud computer outside the project workspace. Use Bash and file tools for the project workspace.",
         async handler(args, { signal }) {
           if (deviceAccess.kind === "connector") {
+            if (deviceAccess.deviceId === input.connector?.deviceId && deviceAccess.grantId === input.connector.grantId) {
+              return runTerminalCommand(args, sandbox.exec, signal);
+            }
             const { exec } = await createLocalDeviceExecutor({
               ...deviceAccess, userId, projectToken: input.token,
             });
@@ -298,7 +301,7 @@ export async function runAgentSession(
     const skills = createSkillCatalog(
       sandbox,
       [...plugins.skills, ...instructionSkills],
-      [...getSelectedCustomSkills(input.selectedSkills), ...getEnabledBuiltinSkills(disabledBuiltinSkillTokens)],
+      [...getSelectedCustomSkills(input.selectedSkills, input.userId), ...getEnabledBuiltinSkills(disabledBuiltinSkillTokens)],
       excludedBuiltinSkillPaths,
     );
     const [availableSkills, memoryBlock] = await Promise.all([
@@ -394,7 +397,7 @@ export async function runAgentSession(
       executionPrompt: buildSystemPrompt({ ...promptContext, permissionMode: "default" }),
       backgroundTasks,
       isSubagent: input.isSubagent,
-      client: createAgentModelClient(model, maxContext, connection),
+      client: createAgentModelClient(model, maxContext, connection, { userId: input.userId, channel: input.modelConnection ? "user" : "system" }),
       model,
       temperature,
       reasoningEffort: input.reasoningEffort,

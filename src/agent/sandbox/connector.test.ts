@@ -1,3 +1,4 @@
+import { verifyHostTurn } from "./verifyHostTurn";
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -11,10 +12,11 @@ describe("local connector sandbox end-to-end", () => {
     const port = 18787 + Math.floor(Math.random() * 1000);
     const token = "test-connector-secret";
 
-    const binary = process.env.CONNECTOR_TEST_BINARY;
-    const server = spawn(binary ? path.resolve(binary) : "bun", binary ? [] : [path.resolve("projects/agent-connector/server.ts")], {
+    const binary = process.env.CONNECTOR_TEST_BINARY || "target/debug/bore-host";
+    const server = spawn(path.resolve(binary), ["connector"], {
       env: {
         ...process.env,
+        BORE_MODEL_BASE_URL: "",
         AISTUDIO_CONNECTOR_PORT: String(port),
         AISTUDIO_CONNECTOR_ROOT: root,
         AISTUDIO_CONNECTOR_TOKEN: token,
@@ -87,9 +89,11 @@ describe("local connector sandbox end-to-end", () => {
       expect(fs.existsSync(path.join(root, "cancelled.txt"))).toBe(false);
       fs.symlinkSync(os.tmpdir(), path.join(root, "outside"));
       await expect(sandbox.fs.writeFile("/outside/connector-escape-fixture.txt", "must not write")).rejects.toThrow("path_outside_root");
+      await verifyHostTurn(sandbox);
+      await sandbox.dispose();
     } finally {
       server.kill("SIGKILL");
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 15000);
 });

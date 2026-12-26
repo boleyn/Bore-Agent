@@ -205,9 +205,9 @@ export default function DevicesDirectoryView() {
       });
       if (!response.ok) throw new Error();
       const data = (await response.json()) as { host?: CloudHostInfo };
-      setCloudHost(data.host || { status: "ready" });
+      setCloudHost(data.host || { status: "unavailable" });
     } catch {
-      setCloudHost((prev) => prev || { status: "stopped" });
+      setCloudHost({ status: "unavailable" });
     } finally {
       setLoadingCloud(false);
     }

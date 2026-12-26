@@ -20,3 +20,9 @@ public/file-viewer/
 /data/plugins.json
 /data/skills.json
 /data/customization/
+
+target
+crates/*/target
+
+dist
+.next-dev

@@ -1,20 +1,40 @@
-import { createConnectorSandbox } from "./environments/connector";
+import {
+  createConnectorSandbox,
+  createHostWorkspace,
+  httpHost,
+} from "./environments/connector";
 import { createLocalDeviceSandbox } from "./environments/localDevice";
 import { HostDirFileSystem } from "./environments/hostDirFs";
-import { execOnHost } from "./environments/localExec";
-import { execOnRemoteVm } from "./environments/remoteVm";
+import { openLocalHost } from "./environments/stdio";
+import {
+  applySandboxWorkspaceSnapshot,
+  collectSandboxWorkspaceSnapshot,
+} from "./snapshot";
+import {
+  acquireCloudHost,
+  userWorkspaceKey,
+} from "@server/sandbox/userCloudHostManager";
+import { getExecEndpoint, withWorkspaceLock } from "./environments/remoteVm";
 import { toReadableProjectDir, toSafeSegment } from "./paths";
 import type { CreateSandboxInput, Sandbox, SandboxKind } from "./types";
 import { prepareAgentSandboxWorkspace } from "./workspace";
 
 export * from "./types";
 export * from "./paths";
-export { collectSystemSkillFiles, excludeProjectOverrides } from "./runtimeFiles";
+export {
+  collectSystemSkillFiles,
+  excludeProjectOverrides,
+} from "./runtimeFiles";
 export { clearAgentSandboxWorkspace } from "./workspace";
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const withRetry = async (fn: () => Promise<void>, attempts = 3, baseDelayMs = 150) => {
+const withRetry = async (
+  fn: () => Promise<void>,
+  attempts = 3,
+  baseDelayMs = 150,
+) => {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
@@ -41,13 +61,20 @@ export const resolveSandboxKind = (requested?: SandboxKind): SandboxKind => {
 };
 
 /** 创建工作空间沙盒（Hermes: tools/environments 工厂） */
-export const createSandbox = async (input: CreateSandboxInput): Promise<Sandbox> => {
+export const createSandbox = async (
+  input: CreateSandboxInput,
+): Promise<Sandbox> => {
   const kind = resolveSandboxKind(input.kind);
   const projectKey = toSafeSegment(input.workspaceKey);
-  const hostUserId = typeof input.hostUserId === "string" ? input.hostUserId.trim() : "";
+  const hostUserId =
+    typeof input.hostUserId === "string" ? input.hostUserId.trim() : "";
 
   if (kind === "connector") {
-    if (input.connector?.deviceId && input.connector?.grantId && input.connector?.userId) {
+    if (
+      input.connector?.deviceId &&
+      input.connector?.grantId &&
+      input.connector?.userId
+    ) {
       return createLocalDeviceSandbox({
         workspaceKey: projectKey,
         deviceId: input.connector.deviceId,
@@ -57,50 +84,91 @@ export const createSandbox = async (input: CreateSandboxInput): Promise<Sandbox>
         runtimeFiles: input.runtimeFiles,
       });
     }
-    if (!input.connector?.url) throw new Error("connector sandbox requires connector.url or deviceId+grantId");
-    return createConnectorSandbox({ workspaceKey: projectKey, url: input.connector.url, token: input.connector.token, runtimeFiles: input.runtimeFiles });
+    if (!input.connector?.url)
+      throw new Error(
+        "connector sandbox requires connector.url or deviceId+grantId",
+      );
+    return createConnectorSandbox({
+      workspaceKey: projectKey,
+      url: input.connector.url,
+      token: input.connector.token,
+      runtimeFiles: input.runtimeFiles,
+    });
   }
 
   // 每用户绑定一台云主机（user-<userId>），各个项目作为主机内 projects/<可读项目名> 文件夹共享 CLI / 依赖 / skills
-  const hostWorkspaceKey = hostUserId ? toSafeSegment(`user-${hostUserId}`) : projectKey;
+  const hostWorkspaceKey =
+    kind === "remote-vm"
+      ? userWorkspaceKey(hostUserId)
+      : hostUserId
+        ? toSafeSegment(`user-${hostUserId}`)
+        : projectKey;
   const readableDir = hostUserId
-    ? input.projectDirectory ?? toReadableProjectDir(input.projectName, projectKey)
+    ? (input.projectDirectory ??
+      toReadableProjectDir(input.projectName, projectKey))
     : undefined;
+  if (
+    readableDir &&
+    (/[\\/]/.test(readableDir) || readableDir === "." || readableDir === "..")
+  ) {
+    throw new Error("Invalid project directory");
+  }
   const projectSubdir = readableDir ? `projects/${readableDir}` : undefined;
 
-  const prepared = await prepareAgentSandboxWorkspace({
-    baseCwd: process.cwd(),
-    workspaceIdentity: hostWorkspaceKey,
-    projectSubdir,
-    projectFiles: input.projectFiles,
-    runtimeFiles: input.runtimeFiles,
-  });
+  const prepared = await withWorkspaceLock(hostWorkspaceKey, () =>
+    prepareAgentSandboxWorkspace({
+      baseCwd: process.cwd(),
+      workspaceIdentity: hostWorkspaceKey,
+      projectSubdir,
+      projectFiles: input.projectFiles,
+      runtimeFiles: input.runtimeFiles,
+    }),
+  );
   const fs = new HostDirFileSystem(prepared.projectRoot);
-  const resolveExecCwd = (cwd?: string) => {
-    if (!projectSubdir) return cwd;
-    const rel = (cwd || "/").replace(/^\/+/, "");
-    return rel ? `/${projectSubdir}/${rel}` : `/${projectSubdir}`;
-  };
+  if (kind === "local") {
+    const local = await createHostWorkspace(
+      openLocalHost(prepared.projectRoot),
+      {
+        workspaceKey: hostWorkspaceKey,
+        local: true,
+        runtimeFiles: input.runtimeFiles,
+      },
+    );
+    return {
+      ...local,
+      persist: () =>
+        withWorkspaceLock(hostWorkspaceKey, () =>
+          withRetry(prepared.persistToS3),
+        ),
+      exportProjectFiles: () => fs.exportTextFiles(),
+    };
+  }
 
-  return {
-    kind,
-    workspaceKey: prepared.workspaceKey,
-    fs,
-    exec: (command, options) => {
-      const scopedOptions = projectSubdir
-        ? { ...options, cwd: resolveExecCwd(options?.cwd) }
-        : options;
-      return kind === "remote-vm"
-        ? execOnRemoteVm(prepared.workspaceRoot, prepared.workspaceKey, command, scopedOptions)
-        : execOnHost(prepared.workspaceRoot, command, scopedOptions);
+  const { url, token } = getExecEndpoint();
+  if (!readableDir || !token)
+    throw new Error("Missing cloud host directory or credentials");
+  const host = httpHost(url, token, {
+    workspaceKey: hostWorkspaceKey,
+    projectDirectory: readableDir,
+  });
+  const { files } = await withWorkspaceLock(hostWorkspaceKey, () =>
+    collectSandboxWorkspaceSnapshot(prepared.projectRoot),
+  );
+  return createHostWorkspace(host, {
+    workspaceKey: hostWorkspaceKey,
+    runtimeFiles: input.runtimeFiles,
+    cloud: {
+      files,
+      release: await acquireCloudHost(hostUserId),
+      async checkpoint(snapshot) {
+        await withWorkspaceLock(hostWorkspaceKey, async () => {
+          await applySandboxWorkspaceSnapshot(prepared.projectRoot, snapshot, {
+            preserveExcludedPaths: true,
+          });
+          await withRetry(prepared.persistToS3);
+        });
+      },
+      exportFiles: () => fs.exportTextFiles(),
     },
-    persist: () => {
-      // 用户云主机持久卷模式下，运行期间直接读写本地持久目录，退出/休眠时由 userCloudHostManager 统一归档 S3
-      const persistEveryTurn =
-        !hostUserId || process.env.AGENT_SANDBOX_PERSIST_MODE === "every-turn";
-      return persistEveryTurn ? withRetry(prepared.persistToS3) : Promise.resolve();
-    },
-    exportProjectFiles: () => fs.exportTextFiles(),
-    async dispose() {},
-  };
+  });
 };

@@ -59,4 +59,4 @@ curl -fsSN "$BORE_URL/v1/responses" \
 
 回退时清空 Bore 端的两个 Hermes 变量并重启 Web，再验证第一步。已有原生会话保留在原实例中。
 
-本次验证使用 [Hermes 源码版本 f3325ca7](https://github.com/NousResearch/hermes-agent/tree/f3325ca7cb4d83de562638e01afdd47b3063e464)。独立进程接入测试覆盖响应续接、Runs 事件、幂等键、会话及插件钩子，模型回复由测试服务提供。真实模型联调在 Bore 默认模式完成。完整路由以[白名单](../src/agent/gateway/hermes.ts)与[网关测试](../src/agent/gateway/hermes.test.ts)为准。
+此前的独立服务兼容性验证使用 [Hermes 源码版本 f3325ca7](https://github.com/NousResearch/hermes-agent/tree/f3325ca7cb4d83de562638e01afdd47b3063e464)。独立进程接入测试覆盖响应续接、Runs 事件、幂等键、会话及插件钩子，模型回复由测试服务提供。真实模型联调在 Bore 默认模式完成。当前 Rust 网关的[白名单和测试](../crates/bore-server/src/hermes.rs)按请求方法与路径限制转发。

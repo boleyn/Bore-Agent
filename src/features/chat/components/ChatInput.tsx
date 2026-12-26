@@ -102,7 +102,7 @@ const ChatInput = ({
   thinkingTooltipDisabled,
   selectedSkill,
   selectedSkills,
-  skillOptions = [],
+  skillOptions: availableSkillOptions = [],
   fileOptions = [],
   addFileRequest,
   selectionQuotes = [],
@@ -352,38 +352,6 @@ const ChatInput = ({
     });
     return () => cancelAnimationFrame(frame);
   }, [draftStorageKey, loadedDraftKey, onChangeSelectedSkill, onChangeSelectedSkills, selectedSkill, selectedSkills]);
-
-  const [disabledManagedSkills, setDisabledManagedSkills] = useState<Set<string>>(() => new Set());
-  const [customSkillOptions, setCustomSkillOptions] = useState<Array<{ name: string; description?: string }>>([]);
-  const managedSkillsRevision = workspaceComposer?.managedSkillsRevision;
-  useEffect(() => {
-    if (managedSkillsRevision === undefined) return;
-    const controller = new AbortController();
-    void fetch("/api/skills", { signal: controller.signal, cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const { skills }: { skills: Array<{ name: string; description?: string; enabled: boolean; category: string }> } = await response.json();
-        if (!controller.signal.aborted) {
-          setCustomSkillOptions(skills.filter((skill) => skill.category === "custom" && skill.enabled));
-          setDisabledManagedSkills(new Set(skills
-            .filter((skill) => skill.category === "builtin" && !skill.enabled)
-            .map((skill) => skill.name)));
-        }
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [managedSkillsRevision]);
-
-  const availableSkillOptions = useMemo(
-    () => {
-      const available = new Map(customSkillOptions.map((skill) => [skill.name.toLowerCase(), skill]));
-      for (const skill of skillOptions) {
-        if (skill.name && !disabledManagedSkills.has(skill.name)) available.set(skill.name.toLowerCase(), skill);
-      }
-      return Array.from(available.values());
-    },
-    [customSkillOptions, disabledManagedSkills, skillOptions]
-  );
 
   const filteredSkillOptions = useMemo(() => {
     const keyword = skillQuery.trim();
@@ -1241,16 +1209,23 @@ const ChatInput = ({
                     <MenuButton as={Button} size="xs" h="30px" px={2.5} maxW="150px" variant="ghost"
                       borderRadius="full" fontSize="14px" fontWeight="500" color="#374151"
                       _hover={{ bg: "#f4f4f5" }}
-                      aria-label={`访问设备：${workspaceComposer.deviceAccessLabel}`}
+                      aria-label={`智能体运行在${workspaceComposer.projectDeviceLabel}，管理设备访问`}
                       isLoading={workspaceComposer.requestingDeviceAccess} loadingText="等待授权"
-                      leftIcon={(workspaceComposer.deviceAccessKind ?? workspaceComposer.projectDeviceKind) === "remote-vm" ? <Cloud size={18} /> : <Laptop size={18} />}
+                      leftIcon={workspaceComposer.projectDeviceKind === "remote-vm" ? <Cloud size={18} /> : <Laptop size={18} />}
                       rightIcon={<ChevronRight size={13} color="#9ca3af" />}>
-                      <Text as="span" isTruncated>{workspaceComposer.deviceAccessLabel || "访问设备"}</Text>
+                      <Text as="span" isTruncated>{workspaceComposer.projectDeviceLabel}{workspaceComposer.deviceAccessKind ? " +1" : ""}</Text>
                     </MenuButton>
                     <Portal>
                       <MenuList w="min(320px, calc(100vw - 24px))" minW={0} maxH="65dvh" overflowY="auto"
                         p={2} borderRadius="14px" border="1px solid #dfe5ef" boxShadow="0 10px 36px rgba(33,48,78,.13)">
-                        <MenuOptionGroup type="radio" title="AI 访问设备"
+                        <Box px={3} py={2}>
+                          <Text fontWeight="600" fontSize="sm" noOfLines={1}>智能体运行在{workspaceComposer.projectDeviceLabel}</Text>
+                          <Text mt={1} fontSize="xs" color="ink.muted">
+                            {workspaceComposer.deviceAccessKind ? `已允许额外访问${workspaceComposer.deviceAccessLabel}` : "文件和命令在项目所在的电脑上执行"}
+                          </Text>
+                        </Box>
+                        <MenuDivider my={1} />
+                        <MenuOptionGroup type="radio" title="额外设备访问"
                           value={workspaceComposer.selectedDeviceId || workspaceComposer.deviceAccessKind || "project"}
                           onChange={value => {
                             if (value === "project") workspaceComposer.onClearDeviceAccess?.();
@@ -1264,7 +1239,7 @@ const ChatInput = ({
                             <HStack minW={0}>
                               {workspaceComposer.projectDeviceKind === "connector" ? <Laptop size={16} /> : <Cloud size={16} />}
                               <Text noOfLines={1}>{workspaceComposer.projectDeviceLabel}</Text>
-                              <Text fontSize="xs" color="ink.muted" flexShrink={0}>项目默认</Text>
+                              <Text fontSize="xs" color="ink.muted" flexShrink={0}>{workspaceComposer.projectDeviceKind === "remote-vm" ? getCloudHostStatusMeta(workspaceComposer.cloudHostStatus).label : "项目设备"}</Text>
                             </HStack>
                           </MenuItemOption>
                           {(workspaceComposer.projectDeviceKind !== "remote-vm" || workspaceComposer.deviceAccessKind === "remote-vm") && (

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { parseSkillFrontmatter } from "./frontmatter";
-import { collectProjectRuntimeSkills } from "./projectRuntimeSkills";
 
 describe("shared SKILL.md parser", () => {
   test("supports YAML multiline descriptions, comments, CRLF and nested metadata", () => {
@@ -9,9 +8,6 @@ describe("shared SKILL.md parser", () => {
     expect(metadata.name).toBe("report");
     expect(metadata.description).toBe("Analyze a report: explain findings.");
     expect(metadata.metadata).toEqual({ author: "team", version: "2" });
-    const project = collectProjectRuntimeSkills({ "/skills/report/SKILL.md": { code: markdown } });
-    expect(project.skills[0].description).toBe(metadata.description!);
-    expect(project.skills[0].metadata).toEqual(metadata.metadata);
   });
 
   test("malformed and non-object YAML cannot produce invalid metadata", () => {

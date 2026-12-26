@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { prepareConnectorWorkspace } from "../connectorWorkspace";
+import {
+  decodeDataUrlToBuffer,
+  encodeProjectFile,
+  isExportableProjectPath,
+} from "../paths";
+import type { HostChannel, HostFrame, ProjectFiles } from "../types";
+import type {
+  SandboxSnapshotFile,
+  SandboxWorkspaceSnapshot,
+} from "../snapshot";
 import { normalizeVirtualPath } from "../paths";
 import type {
   Sandbox,
@@ -9,40 +18,107 @@ import type {
   SandboxFileSystem,
 } from "../types";
 
-/**
- * 连接器沙盒：用户在自己电脑上运行 projects/agent-connector（`bun run connector`），
- * 把本机某个目录挂载为工作空间。服务端通过 HTTP RPC 读写文件 / 执行命令。
- *
- * 协议：POST {url}/rpc  header: x-aistudio-connector-token
- *   body: { op, path?, contentBase64?, command?, cwd?, timeoutMs? }
- */
-export const CONNECTOR_PROTOCOL_VERSION = 1;
+export const CONNECTOR_PROTOCOL_VERSION = 2;
 
-type RpcResult = Record<string, unknown> & { ok?: boolean; error?: string };
+type CloudScope = { workspaceKey: string; projectDirectory: string };
+type CloudMirror = {
+  files: SandboxSnapshotFile[];
+  checkpoint(snapshot: SandboxWorkspaceSnapshot): Promise<void>;
+  exportFiles: Sandbox["exportProjectFiles"];
+  release(): Promise<void>;
+};
+
+export function httpHost(
+  url: string,
+  token?: string,
+  scope?: CloudScope,
+): HostChannel {
+  const endpoint = new URL(url);
+  endpoint.pathname = endpoint.pathname.replace(/\/(exec)?$/, "") + "/agent";
+  if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:")
+    throw new Error("Invalid connector URL");
+  return {
+    serial: false,
+    async exchange(frame) {
+      const request = frame.frame as HostFrame | undefined;
+      const timeout =
+        request?.op === "exec"
+          ? Math.min(Number(request.timeoutMs || 120000), 600000) + 5000
+          : 60000;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(timeout),
+        headers: {
+          "content-type": "application/json",
+          ...(token
+            ? {
+                [scope ? "x-fastgpt-exec-token" : "x-aistudio-connector-token"]:
+                  token,
+              }
+            : {}),
+        },
+        body: JSON.stringify({
+          ...frame,
+          ...scope,
+          protocolVersion: CONNECTOR_PROTOCOL_VERSION,
+        }),
+      });
+      const data = (await response
+        .json()
+        .catch(() => null)) as HostFrame | null;
+      if (!response.ok || !data || data.ok === false) {
+        throw new Error(
+          String(data?.error || "bore_host_http_" + response.status),
+        );
+      }
+      return data;
+    },
+    async close() {},
+  };
+}
+
+// Desktop and CLI use a line-oriented stdio channel shared by all child turns.
+// Only the individual frame is serialized. A pending approval never holds the queue.
+export function hostChannel(raw: HostChannel): HostChannel {
+  let tail = Promise.resolve();
+  return {
+    serial: raw.serial !== false,
+    close: () => raw.close(),
+    exchange(frame) {
+      const send = async () => {
+        const response = await raw.exchange({
+          ...frame,
+          protocolVersion: CONNECTOR_PROTOCOL_VERSION,
+        });
+        if (response.ok === false)
+          throw new Error(String(response.error || "host_error"));
+        return response;
+      };
+      if (raw.serial === false) return send();
+      const next = tail.then(send);
+      tail = next.then(
+        () => {},
+        () => {},
+      );
+      return next;
+    },
+  };
+}
 
 export class ConnectorClient {
-  constructor(
-    private readonly url: string,
-    private readonly token?: string,
-  ) {}
-
-  async call(op: string, payload: Record<string, unknown> = {}, signal?: AbortSignal): Promise<RpcResult> {
-    const response = await fetch(`${this.url.replace(/\/$/, "")}/rpc`, {
-      method: "POST",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(op === "exec" ? Number(payload.timeoutMs || 120_000) + 5000 : 15_000)])
-        : AbortSignal.timeout(op === "exec" ? Number(payload.timeoutMs || 120_000) + 5000 : 15_000),
-      headers: {
-        "content-type": "application/json",
-        ...(this.token ? { "x-aistudio-connector-token": this.token } : {}),
-      },
-      body: JSON.stringify({ protocolVersion: CONNECTOR_PROTOCOL_VERSION, op, ...payload }),
+  private readonly host: HostChannel;
+  constructor(host: HostChannel | string, token?: string) {
+    this.host = typeof host === "string" ? httpHost(host, token) : host;
+  }
+  async call(op: string, payload: HostFrame = {}) {
+    const data = await this.host.exchange({
+      runId: randomUUID(),
+      op: "rpc",
+      frame: { op, ...payload },
     });
-    const data = (await response.json().catch(() => ({}))) as RpcResult;
-    if (!response.ok || data.ok === false) {
-      throw new Error(`connector_${op}_failed: ${data.error || response.status}`);
-    }
-    if (data.protocolVersion !== CONNECTOR_PROTOCOL_VERSION) throw new Error("connector_protocol_version_mismatch");
+    if (data.ok !== true || data.protocolVersion !== 1)
+      throw new Error("connector_rpc_version_mismatch");
     return data;
   }
 }
@@ -51,65 +127,130 @@ class ConnectorFileSystem implements SandboxFileSystem {
   constructor(private readonly client: ConnectorClient) {}
 
   async readFile(virtualPath: string) {
-    const data = await this.client.call("read", { path: normalizeVirtualPath(virtualPath) });
+    const data = await this.client.call("read", {
+      path: normalizeVirtualPath(virtualPath),
+    });
     return Buffer.from(String(data.contentBase64 || ""), "base64");
   }
   async readText(virtualPath: string) {
     return (await this.readFile(virtualPath)).toString("utf8");
   }
   async writeFile(virtualPath: string, content: string | Buffer) {
-    const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : content;
-    await this.client.call("write", { path: normalizeVirtualPath(virtualPath), contentBase64: buffer.toString("base64") });
+    const buffer =
+      typeof content === "string" ? Buffer.from(content, "utf8") : content;
+    await this.client.call("write", {
+      path: normalizeVirtualPath(virtualPath),
+      contentBase64: buffer.toString("base64"),
+    });
   }
   async exists(virtualPath: string) {
     return (await this.stat(virtualPath)) !== null;
   }
   async stat(virtualPath: string) {
-    const data = await this.client.call("stat", { path: normalizeVirtualPath(virtualPath) });
+    const data = await this.client.call("stat", {
+      path: normalizeVirtualPath(virtualPath),
+    });
     if (!data.exists) return null;
     return {
-      type: data.type === "directory" ? ("directory" as const) : ("file" as const),
+      type:
+        data.type === "directory" ? ("directory" as const) : ("file" as const),
       size: Number(data.size || 0),
       mtimeMs: Number(data.mtimeMs || 0),
     };
   }
   async readdir(virtualPath: string): Promise<SandboxDirEntry[]> {
-    const data = await this.client.call("readdir", { path: normalizeVirtualPath(virtualPath) });
-    return Array.isArray(data.entries) ? (data.entries as SandboxDirEntry[]) : [];
+    const data = await this.client.call("readdir", {
+      path: normalizeVirtualPath(virtualPath),
+    });
+    return Array.isArray(data.entries)
+      ? (data.entries as SandboxDirEntry[])
+      : [];
   }
   async remove(virtualPath: string) {
-    await this.client.call("remove", { path: normalizeVirtualPath(virtualPath) });
+    await this.client.call("remove", {
+      path: normalizeVirtualPath(virtualPath),
+    });
   }
   async mkdir(virtualPath: string) {
-    await this.client.call("mkdir", { path: normalizeVirtualPath(virtualPath) });
+    await this.client.call("mkdir", {
+      path: normalizeVirtualPath(virtualPath),
+    });
   }
 }
 
-export const createConnectorSandbox = async (params: {
-  workspaceKey: string;
-  url: string;
-  token?: string;
-  runtimeFiles?: import("../types").ProjectFiles;
-}): Promise<Sandbox> => {
-  const client = new ConnectorClient(params.url, params.token);
+export async function createHostWorkspace(
+  raw: HostChannel,
+  params: {
+    workspaceKey: string;
+    runtimeFiles?: ProjectFiles;
+    cloud?: CloudMirror;
+    local?: boolean;
+  },
+): Promise<Sandbox> {
+  const host = hostChannel(raw);
+  const client = new ConnectorClient(host);
   const fs = new ConnectorFileSystem(client);
-  const workspace = await prepareConnectorWorkspace(fs, params.runtimeFiles);
+  const cloud = params.cloud;
+  const manifest = async () => {
+    const data = await client.call("manifest");
+    if (!Array.isArray(data.files)) throw new Error("invalid_manifest");
+    if (data.truncated) return null; // Never guess which unindexed files were present.
+    return new Map<string, string>(
+      data.files.map(({ path, hash }) => [path, hash]),
+    );
+  };
+  const dispose = async () => {
+    try {
+      await host.close();
+    } finally {
+      await cloud?.release();
+    }
+  };
+  let before: Awaited<ReturnType<typeof manifest>> = null;
+  try {
+    const runtime = Object.entries(params.runtimeFiles || {}).map(
+      ([path, file]) => {
+        const code = file.code || "";
+        return {
+          path,
+          contentBase64: (
+            decodeDataUrlToBuffer(code) ?? Buffer.from(code)
+          ).toString("base64"),
+        };
+      },
+    );
+    await client.call("seed", { files: cloud?.files || [], runtime });
+    if (!cloud) before = await manifest();
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
   return {
-    kind: "connector",
+    kind: cloud ? "remote-vm" : params.local ? "local" : "connector",
     workspaceKey: params.workspaceKey,
     fs,
-    async exec(command: string, options: SandboxExecOptions = {}): Promise<SandboxExecResult> {
-      if (options.signal?.aborted) return { code: 130, stdout: "", stderr: "cancelled" };
+    host,
+    async exec(
+      command: string,
+      options: SandboxExecOptions = {},
+    ): Promise<SandboxExecResult> {
+      if (options.signal?.aborted)
+        return { code: 130, stdout: "", stderr: "cancelled" };
       const requestId = randomUUID();
       let cancellation: Promise<unknown> | undefined;
-      const cancel = () => { cancellation = client.call("cancel", { requestId }).catch(() => {}); };
+      const cancel = () => {
+        cancellation = (
+          host.serial ? host.close() : client.call("cancel", { requestId })
+        ).catch(() => {});
+      };
       options.signal?.addEventListener("abort", cancel, { once: true });
       try {
-        const data = await client.call(
-          "exec",
-          { requestId, command, cwd: normalizeVirtualPath(options.cwd || "/"), timeoutMs: options.timeoutMs ?? 120_000 },
-          options.signal,
-        );
+        const data = await client.call("exec", {
+          requestId,
+          command,
+          cwd: normalizeVirtualPath(options.cwd || "/"),
+          timeoutMs: options.timeoutMs ?? 120_000,
+        });
         return {
           code: typeof data.code === "number" ? data.code : 1,
           stdout: String(data.stdout || ""),
@@ -117,15 +258,48 @@ export const createConnectorSandbox = async (params: {
         };
       } catch (error) {
         if (!cancellation) cancel();
-        return { code: options.signal?.aborted ? 130 : 126, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+        return {
+          code: options.signal?.aborted ? 130 : 126,
+          stdout: "",
+          stderr: error instanceof Error ? error.message : String(error),
+        };
       } finally {
         options.signal?.removeEventListener("abort", cancel);
         await cancellation;
       }
     },
-    // Publish only files changed during this run, never the existing mounted tree.
-    async persist() {},
-    exportProjectFiles: workspace.exportChangedFiles,
-    async dispose() {},
+
+    async persist() {
+      if (!cloud) return;
+      const snapshot = await client.call("dump");
+      await cloud.checkpoint({
+        files: snapshot.files as SandboxSnapshotFile[],
+      });
+    },
+    async exportProjectFiles() {
+      if (cloud) return cloud.exportFiles();
+      const files: Record<string, { code: string }> = {};
+      if (!before) return files;
+      const after = await manifest();
+      if (!after) return files;
+      for (const [name, hash] of after) {
+        if (before.get(name) === hash || !isExportableProjectPath(name))
+          continue;
+        const bytes = await fs.readFile(name);
+        if (bytes.length <= 2 * 1024 * 1024)
+          files[name] = { code: encodeProjectFile(bytes) };
+      }
+      return files;
+    },
+    dispose,
   };
-};
+}
+
+export function createConnectorSandbox(params: {
+  workspaceKey: string;
+  url: string;
+  token?: string;
+  runtimeFiles?: ProjectFiles;
+}) {
+  return createHostWorkspace(httpHost(params.url, params.token), params);
+}

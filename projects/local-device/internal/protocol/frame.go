@@ -20,7 +20,24 @@ const MaxFrameBytes = 1024*1024 + 4096
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
+const AgentChunkBytes = 64 * 1024
+
+type AgentRequest struct {
+	operation.Query
+	Op    string `json:"op"`
+	Seq   uint32 `json:"seq"`
+	Data  []byte `json:"data,omitempty"`
+	Final *bool  `json:"final,omitempty"`
+}
+
+type AgentResult struct {
+	Data []byte `json:"data,omitempty"`
+	More bool   `json:"more,omitempty"`
+}
+
 type Frame struct {
+	AgentRequest   *AgentRequest          `json:"agentRequest,omitempty"`
+	AgentResult    *AgentResult           `json:"agentResult,omitempty"`
 	BrowserResult  json.RawMessage        `json:"browserResult,omitempty"`
 	BrowserRequest json.RawMessage        `json:"browserRequest,omitempty"`
 	Version        int                    `json:"version"`
@@ -67,13 +84,16 @@ func (f Frame) Validate() error {
 	}
 	if f.ServerTime != 0 {
 		switch f.Type {
-		case "welcome", "auth_refreshed", "grant_request", "grant_renew", "grant_revoke", "exec_start", "exec_cancel", "exec_query", "exec_cancel_query", "exec_output_query", "browser_start", "browser_cancel":
+		case "agent", "welcome", "auth_refreshed", "grant_request", "grant_renew", "grant_revoke", "exec_start", "exec_cancel", "exec_query", "exec_cancel_query", "exec_output_query", "browser_start", "browser_cancel":
 		default:
 			return errors.New("unexpected_server_time")
 		}
 	}
 	if f.Version != Version || !identifier.MatchString(f.Epoch) {
 		return errors.New("invalid_protocol_header")
+	}
+	if (f.AgentRequest != nil && f.Type != "agent") || (f.AgentResult != nil && f.Type != "agent_result") {
+		return errors.New("unexpected_agent_fields")
 	}
 	if f.BrowserResult != nil && f.Type != "browser_result" {
 		return errors.New("unexpected_browser_result")
@@ -151,6 +171,31 @@ func (f Frame) Validate() error {
 		return errors.New("invalid_request_identity")
 	}
 	switch f.Type {
+	case "agent":
+		q := f.AgentRequest
+		if q == nil || q.ID != f.OperationID || !identifier.MatchString(q.GrantID) || q.GrantVersion < 1 || f.Request != nil || f.Record != nil || f.Error != "" {
+			return errors.New("invalid_agent_scope")
+		}
+		switch q.Op {
+		case "open", "pull", "close":
+			if q.Data != nil || q.Final != nil || (q.Op == "open" && q.Seq != 0) {
+				return errors.New("invalid_agent_control")
+			}
+		case "write":
+			if q.Final == nil || len(q.Data) == 0 || len(q.Data) > AgentChunkBytes {
+				return errors.New("invalid_agent_data")
+			}
+		default:
+			return errors.New("invalid_agent_operation")
+		}
+	case "agent_result":
+		if f.AgentResult == nil || len(f.AgentResult.Data) > AgentChunkBytes || (f.AgentResult.More && len(f.AgentResult.Data) == 0) || f.Request != nil || f.Record != nil || f.Error != "" {
+			return errors.New("invalid_agent_result")
+		}
+	case "agent_error":
+		if f.Request != nil || f.Record != nil || !identifier.MatchString(f.Error) {
+			return errors.New("invalid_agent_error")
+		}
 	case "browser_result":
 		if len(f.BrowserResult) == 0 || !json.Valid(f.BrowserResult) || f.Request != nil || f.Record != nil || f.Error != "" {
 			return errors.New("invalid_browser_result")

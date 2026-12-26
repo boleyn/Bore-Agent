@@ -18,10 +18,12 @@ services:
       target: sandbox
     init: true
     environment:
-      FASTGPT_WORKDIR: /workspace
       FASTGPT_EXEC_TOKEN: ${AGENT_SANDBOX_EXEC_TOKEN:?Set the sandbox secret}
+      USER_CLOUD_HOST_IDLE_MS: ${USER_CLOUD_HOST_IDLE_MS:-1800000}
+      BORE_MAX_WORKERS: ${BORE_MAX_WORKERS:-64}
     volumes:
-      - workspaces:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-control:/run/bore
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/health').then(r=>process.exit(r.ok?0:1))"]
       interval: 5s
@@ -80,11 +82,12 @@ services:
       STORAGE_PUBLIC_BUCKET: bore-local
       STORAGE_PRIVATE_BUCKET: bore-local
     volumes:
+      - ./.aistudio/device-downloads:/app/public/downloads:ro
       - ./config/local-models.json:/app/config/local-models.json:ro
       - data:/app/data
       - runtime:/app/.aistudio
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -92,6 +95,7 @@ services:
 volumes:
   db:
   workspaces:
+  worker-control:
   data:
   objects:
   runtime:

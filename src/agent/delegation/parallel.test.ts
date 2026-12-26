@@ -1,3 +1,5 @@
+import { openLocalHost } from "../sandbox/environments/stdio";
+import { hostChannel } from "../sandbox/environments/connector";
 import { expect, test } from "bun:test";
 import { runAgentLoop } from "../app/agentLoop";
 import type { AgentModelClient } from "../app/modelClient";
@@ -56,6 +58,7 @@ test("plan-mode research overlaps, isolates child failures and joins ordered res
       })();
     },
   };
+  const host = hostChannel(openLocalHost(process.cwd(),true));
   const result = await runAgentLoop({
     client,
     registry,
@@ -65,12 +68,12 @@ test("plan-mode research overlaps, isolates child failures and joins ordered res
     maxIterations: 3,
     temperature: 0,
     permissionMode: "plan",
-    sandbox: { fs: {} } as Sandbox,
+    sandbox: { fs: {}, host } as Sandbox,
     systemPrompt: "test",
     emit() {},
     requestInteraction: async () => null,
     inputProjectPaths: new Set(),
-  });
+  }).finally(() => host.close());
   expect(children).toBe(2);
   expect(result.assistantText).toBe("summary");
 });

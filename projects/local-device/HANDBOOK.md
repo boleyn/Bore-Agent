@@ -36,13 +36,13 @@
 | 授权与任务 | `internal/grant`、`internal/operation` | 会话授权、撤销、任务幂等、状态和输出 |
 | 本地日志 | `internal/journal` | SQLite 任务/绑定状态与进程锁 |
 | 原生执行 | `internal/executor` | Shell 选择、输出、退出码、超时和进程树取消 |
-| App 内置通信 | `packages/service/core/localDevice/socket.ts` | 客户端长连接、平台票据校验、在线路由与进程内调用 |
+| 设备连接 | `crates/bore-server/src/devices/socket.rs` | WebSocket、在线路由、待处理请求和取消 |
 | 协议 | `internal/protocol` | 帧结构与消息约束 |
-| NextJS 接口 | `projects/app/src/pages/api/core/localDevice` | 服务发现、配对、设备管理、票据和会话授权 |
-| App 调用层 | `projects/app/src/service/core/chat/localDevice.ts` | 聊天与本机执行能力接入 |
-| 后端公共能力 | `packages/service/core/localDevice` | 网关调用、持久化与业务能力 |
+| 设备 API | `crates/bore-server/src/devices.rs`、`devices/` | 服务发现、配对、设备管理、票据和会话授权 |
+| 扩展进程 | `src/server/localDevice` | 检查授权，通过内部接口提交浏览器操作与智能体请求 |
+| 本机智能体 | `crates/bore-host` | 在用户批准的目录内处理对话、文件和命令 |
 
-客户端主动向 App 的 `/local-device/connect` 建立 WS/WSS 连接。网页不直接调用本机 Shell；回环服务只用于配对。服务端仅保留 TypeScript App 内置通信层，独立 Go 网关及外部 RPC 适配已删除。
+客户端主动向 `bore-server` 的 `/local-device/connect` 建立 WS/WSS 连接。WebSocket 和一次性票据由 Rust 服务持有。扩展通过带内部凭据的回环接口提交请求。桌面端在本机批准的授权范围内处理请求，配对桥只负责绑定。
 
 ## 配置放在哪里
 
@@ -63,29 +63,9 @@ Windows 0.1.7 起，当前用户会话使用命名互斥量限制单实例，名
 
 ## 快速开发路线
 
-先安装仓库要求的 Node/pnpm、执行 `pnpm install --frozen-lockfile`，安装 `go.mod` 指定的 Go 工具链。实际版本以各 package.json 和 go.mod 为准。
+按[本地联调](DEVELOPMENT.md)安装工具链。在仓库根目录运行 `bun run dev`，默认从 `http://127.0.0.1:3000` 访问平台。Docker 部署使用实际映射端口。仅需对外提供平台入口并支持 WebSocket 升级。页面渲染、扩展与内部转发均由启动器在回环地址启动。
 
-### 开发启动
-
-在仓库根目录运行 `pnpm dev`，复用远端依赖并启动 App。在 `projects/app` 下运行 `pnpm dev`，则使用该应用已有的环境配置。两种入口都由同一个 TypeScript App 进程处理网页、API 和连接器通信。
-
-默认入口为 `http://localhost:3000`。连接器先访问服务发现 API，再通过同一地址的 `/local-device/connect` 建立 WebSocket。App 从已验证的设备票据识别连接归属，授权、任务、输出和取消在进程内路由。此启动方式只需要 App 端口，服务端不依赖 Go 工具链或独立网关凭据。客户端连接器继续使用 Go。
-
-`pnpm dev:device` 保持可用。桌面连接器通过已安装的 App 或网页「连接此电脑」启动。调试连接器源码时，可另用 `pnpm dev:device -- --connector`，它使用隔离身份目录 `.codex-tmp/local-device-dev`。
-
-可配置 `GO_BIN`、`FASTGPT_DEV_APP_PORT`。不再使用独立设备网关端口配置；macOS 构建原生窗口需要 Xcode Command Line Tools。
-
-Windows 注意：`scripts/dev-local-device.mjs` 的 pnpm 子进程启动及退出清理尚未完成真实端到端验收；遇到 cmd shim 启动问题应先检查脚本跨平台 spawn，不能用跳过授权替代联调。Go 测试通过不代表此启动脚本已通过。
-
-### 本地 App 复用远端依赖
-
-```sh
-pnpm dev:server
-```
-
-该命令复用远端 App 的数据库、缓存、存储和代码沙盒配置，沙盒经 SSH 转发。连接器通信由 App 内置处理。共享数据库的本地测试会写入远端环境。
-
-启动器仅启动 App；端口被其他进程占用时会明确报错。
+调试桌面连接器时，另行构建 `bore-host` 并设置绝对路径 `BORE_HOST_BINARY`。使用独立 `--state-dir` 可隔离测试设备与已配对设备。macOS 构建原生窗口还需 Xcode Command Line Tools。
 
 ## 构建可分发客户端
 

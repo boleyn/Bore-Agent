@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["crates/bore-*"]
+
+[profile.release]
+strip = "symbols"
+
+[profile.server]
+inherits = "release"
+opt-level = 1
+codegen-units = 64

@@ -24,6 +24,16 @@ ENV RIPGREP_PATH=/usr/bin/rg
 RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi \
   && npm install -g bun@1.3.10 node-gyp@10.3.1
 
+FROM rust:1.94-alpine AS server-builder
+RUN apk add --no-cache build-base
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/build/target,sharing=locked \
+    touch crates/bore-server/src/main.rs && cargo build --locked --profile server -p bore-server && \
+    cp target/server/bore-server /usr/local/bin/
+
 FROM base AS deps
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 COPY package.json bun.lock ./
@@ -35,8 +45,11 @@ RUN apk add --no-cache python3 \
 FROM base AS builder
 ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN bun run build
+COPY public ./public
+COPY src ./src
+COPY scripts ./scripts
+COPY package.json tsconfig.json next.config.js postcss.config.js tailwind.config.js ./
+RUN --mount=type=cache,target=/app/.next/cache,sharing=locked bun run build
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -46,6 +59,11 @@ ENV AGENT_SANDBOX_S3_PREFIX=agent_sandbox_workspaces
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/dist ./dist
+COPY scripts/serve.mjs ./scripts/serve.mjs
+COPY --from=server-builder /usr/local/bin/bore-server /usr/local/bin/
+COPY data/project-templates ./data/project-templates
+COPY config ./config
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.js ./next.config.js
 COPY --from=builder /app/skills ./skills
@@ -55,4 +73,4 @@ RUN mkdir -p /app/.aistudio/sandboxes /app/.aistudio/runtime \
 
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node_modules/.bin/next", "start", "-p", "3000"]
+CMD ["node", "scripts/serve.mjs"]

@@ -59,3 +59,11 @@ test('packaging validates explicit version and native GUI targets', () => {
     assert.throws(() => parseOptions(args, host));
   }
 });
+
+test('Windows accepts a target-specific Rust host without consulting PATH', () => {
+  const win = parseOptions(['--version', '0.2.0', '--bore-host', 'bore-host.exe'],
+    { platform: 'win32', arch: 'x64' });
+  assert.equal(win.platform, 'windows');
+  assert.equal(win.arch, 'amd64');
+  assert.equal(win.boreHost, join(process.cwd(), 'bore-host.exe'));
+});

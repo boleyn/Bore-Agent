@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fastgpt.local/local-device/internal/browser"
+	"fastgpt.local/local-device/internal/executor"
 	"fastgpt.local/local-device/internal/grant"
 	"fastgpt.local/local-device/internal/journal"
 	"fastgpt.local/local-device/internal/operation"
@@ -52,7 +53,12 @@ func Connect(ctx context.Context, input Options) error {
 	headers := http.Header{"Authorization": []string{"Bearer " + input.Ticket}}
 	// The composed session shares one clock between grants and the executor.
 	// Legacy callers supplying only a Service cannot advertise that capability.
+	var agentBinary string
 	if input.OpenSession != nil {
+		agentBinary = executor.AgentBinary()
+		if agentBinary != "" {
+			headers.Set("X-Bore-Agent", "stdio-v1")
+		}
 		headers.Set("X-FastGPT-Clock", "server-time-v1")
 	}
 	if input.HandleBrowser != nil && input.OpenSession != nil {
@@ -80,7 +86,7 @@ func Connect(ctx context.Context, input Options) error {
 	}
 	clock := remoteclock.New()
 	clock.Observe(welcome.ServerTime)
-	var browserGrants *grant.Manager
+	var sessionGrants *grant.Manager
 	var lifetime *ExecutionLifetime
 	var generation uint64
 	allowGrace := false
@@ -102,7 +108,7 @@ func Connect(ctx context.Context, input Options) error {
 		}
 		input.Prepare = local.Grants.Prepare
 		input.HandleGrant = local.Control
-		browserGrants = local.Grants
+		sessionGrants = local.Grants
 		lifetime = local.Lifetime
 		if lifetime != nil {
 			generation, err = lifetime.attach()
@@ -117,6 +123,8 @@ func Connect(ctx context.Context, input Options) error {
 	}
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	agents := agentSession{binary: agentBinary, grants: sessionGrants, service: input.Service}
+	defer agents.shutdown()
 	// LIFO: cancel workers before waiting, so closing a connection cannot hang on a command.
 	defer cancel()
 	authReplies := make(chan protocol.Frame, 1)
@@ -146,7 +154,7 @@ func Connect(ctx context.Context, input Options) error {
 			return err
 		}
 		frame, err := protocol.Decode(data)
-		if err != nil || kind != websocket.MessageText || (frame.Type != "auth_refreshed" && frame.Type != "exec_output_query" && frame.Type != "exec_query" && frame.Type != "exec_cancel_query" && frame.Type != "browser_start" && frame.Type != "browser_cancel" && frame.Type != "exec_start" && frame.Type != "exec_cancel" && frame.Type != "grant_request" && frame.Type != "grant_renew" && frame.Type != "grant_revoke") || frame.Epoch != welcome.Epoch {
+		if err != nil || kind != websocket.MessageText || (frame.Type != "agent" && frame.Type != "auth_refreshed" && frame.Type != "exec_output_query" && frame.Type != "exec_query" && frame.Type != "exec_cancel_query" && frame.Type != "browser_start" && frame.Type != "browser_cancel" && frame.Type != "exec_start" && frame.Type != "exec_cancel" && frame.Type != "grant_request" && frame.Type != "grant_renew" && frame.Type != "grant_revoke") || frame.Epoch != welcome.Epoch {
 			return errors.New("invalid_gateway_frame")
 		}
 		// Negotiate once: a capable server must timestamp every frame. Never
@@ -178,6 +186,11 @@ func Connect(ctx context.Context, input Options) error {
 		case slots <- struct{}{}:
 		default:
 			return errors.New("gateway_request_limit")
+		}
+		// Register before reading a subsequent close. It must not race ahead of open.
+		var agentOpenErr error
+		if frame.Type == "agent" && frame.AgentRequest.Op == "open" {
+			agentOpenErr = agents.open(sessionCtx, frame.AgentRequest.Query)
 		}
 		taskCtx := sessionCtx
 		managedExecution := frame.Type == "exec_start" && lifetime != nil
@@ -218,6 +231,16 @@ func Connect(ctx context.Context, input Options) error {
 				defer workers.Done()
 			}
 			defer func() { <-slots }()
+			if frame.Type == "agent" {
+				response := agents.response(frame, agentOpenErr)
+				encoded, err := json.Marshal(response)
+				writeCtx, stop := context.WithTimeout(sessionCtx, 10*time.Second)
+				defer stop()
+				if err != nil || response.Validate() != nil || socket.Write(writeCtx, websocket.MessageText, encoded) != nil {
+					cancel()
+				}
+				return
+			}
 			if frame.Type == "exec_start" || frame.Type == "browser_start" {
 				defer func() {
 					activeMu.Lock()
@@ -234,13 +257,13 @@ func Connect(ctx context.Context, input Options) error {
 					Type: "browser_error", Error: "browser_unavailable",
 				}
 				request, err := browser.DecodeRequest(frame.BrowserRequest)
-				if err == nil && input.HandleBrowser != nil && welcome.Owner != nil && browserGrants != nil {
+				if err == nil && input.HandleBrowser != nil && welcome.Owner != nil && sessionGrants != nil {
 					remaining := time.UnixMilli(request.Deadline).Sub(clock.Now())
 					if remaining <= 0 || remaining > 10*time.Minute {
 						response.Error = "operation_expired"
 					} else {
 						runCtx, stop := context.WithTimeout(taskCtx, remaining)
-						leaseCtx, release, err := browserGrants.PrepareBrowser(runCtx, request.GrantID, request.GrantVersion)
+						leaseCtx, release, err := sessionGrants.PrepareBrowser(runCtx, request.GrantID, request.GrantVersion)
 						var result json.RawMessage
 						if err == nil {
 							result, err = input.HandleBrowser(leaseCtx, *welcome.Owner, request)

@@ -18,6 +18,7 @@ import (
 	"fastgpt.local/local-device/internal/browser/native"
 	"fastgpt.local/local-device/internal/connector"
 	"fastgpt.local/local-device/internal/desktop"
+	"fastgpt.local/local-device/internal/executor"
 )
 
 var version = "development"
@@ -27,6 +28,9 @@ var stateDirName = "ai.studio.local-device"
 var devLoopback string
 
 func main() {
+	if err := executor.CaptureHostModel(); err != nil {
+		log.Fatal("cannot isolate host model settings")
+	}
 	if native.IsBrowserLaunch(os.Args[1:]) {
 		if err := native.RunHost(); err != nil {
 			log.Fatal("browser native session ended")

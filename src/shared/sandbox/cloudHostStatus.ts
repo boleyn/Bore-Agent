@@ -1,4 +1,4 @@
-export type CloudHostStatus = "allocating" | "ready" | "sleeping" | "stopped";
+export type CloudHostStatus = "allocating" | "unavailable" | "ready" | "sleeping" | "stopped";
 
 export interface CloudHostStatusMeta {
   label: string;
@@ -7,6 +7,7 @@ export interface CloudHostStatusMeta {
 }
 
 const STATUS_META_MAP: Record<CloudHostStatus, CloudHostStatusMeta> = {
+  unavailable: { label: "连接暂不可用", dotColor: "#a1a1aa", badgeScheme: "gray" },
   allocating: { label: "分配中", dotColor: "#f59e0b", badgeScheme: "yellow" },
   ready: { label: "已就绪", dotColor: "#22c55e", badgeScheme: "green" },
   sleeping: { label: "已休眠", dotColor: "#a1a1aa", badgeScheme: "gray" },
@@ -15,4 +16,4 @@ const STATUS_META_MAP: Record<CloudHostStatus, CloudHostStatusMeta> = {
 
 export const getCloudHostStatusMeta = (
   status?: CloudHostStatus,
-): CloudHostStatusMeta => STATUS_META_MAP[status || "ready"];
+): CloudHostStatusMeta => STATUS_META_MAP[status || "allocating"] ?? STATUS_META_MAP.unavailable;
