@@ -81,7 +81,7 @@ mod cli {
             return Err(invalid());
         }
         let (peer, rx) = Peer::new(&h, "owner".into(), p.ticket_expires);
-        assert!(peer.agent && peer.clock && peer.scoped && !peer.browser);
+        assert!(peer.agent && peer.clock && peer.scoped && peer.pty && !peer.browser);
         Ok(ws.on_upgrade(move |mut socket| async move {
             PEERS.lock().unwrap().insert("desktop".into(), peer.clone());
             tokio::select! {
@@ -150,6 +150,70 @@ mod cli {
         response
     }
 
+    async fn pty(peer: &Peer, grant: &str, mut request: Value) -> Result<Value> {
+        request["grantVersion"] = json!(1);
+        peer.call(json!({"type":"pty","operationId":id(),"grantId":grant,"ptyRequest":request}))
+            .await
+    }
+
+    async fn read_until(peer: &Peer, sid: &Value, marker: &str) -> String {
+        let mut bytes = vec![];
+        timeout(Duration::from_secs(6), async {
+            loop {
+                let reply = pty(peer, "lease", json!({"op":"pty_read","sessionId":sid}))
+                    .await
+                    .unwrap();
+                bytes.extend(B64.decode(reply["data"].as_str().unwrap()).unwrap());
+                let text = String::from_utf8_lossy(&bytes);
+                if text.contains(marker) {
+                    return text.into_owned();
+                }
+                assert_eq!(reply["exited"], false, "{text}");
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("missing {marker} in {:?}", String::from_utf8_lossy(&bytes)))
+    }
+
+    async fn interactive_shell(peer: &Peer, root: &Path, session: &desktop::Session) -> i32 {
+        let open = json!({"op":"pty_open","cols":80,"rows":24});
+        assert!(pty(peer, "picker", open.clone()).await.is_err());
+        let sid = pty(peer, "lease", open).await.unwrap()["sessionId"].clone();
+        let write = async |s: &str| {
+            pty(
+                peer,
+                "lease",
+                json!({"op":"pty_write","sessionId":sid,"data":B64.encode(s)}),
+            )
+            .await
+            .unwrap();
+        };
+        write("printf 'test-%s\\n' ready; read line; pwd -P; stty size; printf 'pid:%s\\n<%s>\\n' \"$$\" \"$line\"\r").await;
+        read_until(peer, &sid, "test-ready").await;
+
+        // A blocked read must not serialize the agent, resize or input.
+        let (output, reply, ()) = tokio::join!(
+            biased;
+            read_until(peer, &sid, "<hello>"),
+            command(session, json!({"op":"exec","command":"echo desktop"})),
+            async {
+                pty(peer, "lease", json!({"op":"pty_resize","sessionId":sid,"cols":101,"rows":33}))
+                    .await.unwrap();
+                write("hello\r").await;
+            }
+        );
+        assert_eq!(reply["stdout"].as_str().unwrap().trim(), "desktop");
+        assert!(
+            output.lines().any(|l| l == root.to_str().unwrap()),
+            "{output}"
+        );
+        assert!(output.contains("33 101"), "{output}");
+        output
+            .lines()
+            .find_map(|l| l.strip_prefix("pid:")?.parse().ok())
+            .unwrap()
+    }
+
     #[tokio::test]
     #[ignore = "requires BORE_HOST_TEST_BINARY"]
     async fn desktop_bridge() {
@@ -181,6 +245,8 @@ mod cli {
                 .arg("connect")
                 .arg(&root)
                 .env("BORE_HOME", &home)
+                .env("HOME", temp.path())
+                .env("SHELL", "/bin/bash")
                 .env_remove("BORE_MODEL_BASE_URL")
                 .env_remove("BORE_HOST_MCP_CONFIG")
                 .stdin(slave.try_clone().unwrap())
@@ -301,8 +367,7 @@ mod cli {
         );
         assert_eq!(read["contentBase64"], big);
         assert_eq!(manifest["files"][0]["path"], name);
-        let reply = command(&session, json!({"op":"exec","command":"echo desktop"})).await;
-        assert_eq!(reply["stdout"].as_str().unwrap().trim(), "desktop");
+        let shell = interactive_shell(&connection, &root, &session).await;
 
         {
             let write =
@@ -323,6 +388,14 @@ mod cli {
         // Simulate a transport failure. The CLI reauthenticates without
         // replaying the dropped session, then renews its persisted grant.
         disconnect("owner", "desktop");
+        timeout(Duration::from_secs(4), async {
+            // Signal zero probes existence without changing the child.
+            while unsafe { libc::kill(shell, 0) } == 0 {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("local PTY shell survived disconnect");
         prompt(&mut tty, "设备已连接").await;
         let second = peer("owner", "desktop").unwrap();
         grants::renew(&second, &grant).await.unwrap();
@@ -360,11 +433,17 @@ mod cli {
         prompt(&mut tty, "设备已连接").await;
         let second = peer("owner", "desktop").unwrap();
         grants::renew(&second, &grant).await.unwrap();
+        let open = json!({"op":"pty_open","cols":80,"rows":24});
+        let sid = pty(&second, "lease", open.clone()).await.unwrap()["sessionId"].clone();
+        let close = json!({"op":"pty_close","sessionId":sid});
+        pty(&second, "lease", close.clone()).await.unwrap();
+        assert!(pty(&second, "lease", close).await.is_err());
         second
             .call(json!({"type":"grant_revoke","grantId":"lease","grant":grant}))
             .await
             .unwrap();
         assert!(grants::renew(&second, &grant).await.is_err());
+        assert!(pty(&second, "lease", open).await.is_err());
         let disconnect = Command::new(&exe)
             .arg("disconnect")
             .env("BORE_HOME", &home)

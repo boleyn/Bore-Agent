@@ -30,6 +30,8 @@ use uuid::Uuid;
 mod desktop;
 mod grants;
 mod identity;
+mod pty;
+pub(crate) use pty::Pty;
 mod runtime;
 mod socket;
 pub use grants::grant_project;

@@ -3,6 +3,8 @@
 mod agent;
 mod auth;
 mod scope;
+#[cfg(unix)]
+mod terminals;
 
 use crate::{client, workspace::string};
 use agent::Agent;
@@ -121,6 +123,8 @@ async fn open(http: &reqwest::Client, binding: &Binding) -> Result<(Socket, Tick
     h.insert("Authorization", credential);
     h.insert("X-Bore-Agent", "stdio-v1".parse()?);
     h.insert("X-Bore-Directory", "scoped-v1".parse()?);
+    #[cfg(unix)]
+    h.insert("X-Bore-Pty", "pty-v1".parse()?);
     h.insert("X-FastGPT-Clock", "server-time-v1".parse()?);
     let config = WebSocketConfig::default()
         .max_message_size(Some(FRAME_LIMIT))
@@ -166,12 +170,19 @@ async fn run(
                 connected = true;
                 let started = Instant::now();
                 let scope = Scope::load(root, &binding.device, &ticket.owner)?;
-                let mut session = Session { scope, host: None };
+                let mut session = Session {
+                    scope,
+                    host: None,
+                    #[cfg(unix)]
+                    terminals: Default::default(),
+                };
                 eprintln!("设备已连接，按 Ctrl+C 停止本次共享。");
                 let outcome = tokio::select! {
                     _=stop.cancelled()=>Ok(false),
                     result=session.serve(&mut socket,http,binding,&ticket,&welcome)=>result,
                 };
+                #[cfg(unix)]
+                drop(std::mem::take(&mut session.terminals));
                 session.close().await;
                 let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
                 if matches!(outcome, Ok(false)) {
@@ -203,6 +214,8 @@ async fn run(
 struct Session<'a> {
     scope: Scope<'a>,
     host: Option<Agent>,
+    #[cfg(unix)]
+    terminals: terminals::Terminals,
 }
 
 fn response(frame: &Value, kind: &str, result: Result<Value, &str>) -> Value {
@@ -221,6 +234,7 @@ fn response(frame: &Value, kind: &str, result: Result<Value, &str>) -> Value {
             out["type"] = json!(format!("{kind}_result"));
             out[match kind {
                 "agent" => "agentResult",
+                "pty" => "ptyResult",
                 "grant" => "grant",
                 _ => "record",
             }] = value;
@@ -285,13 +299,17 @@ impl Session<'_> {
         Ok(Some(match string(v, "type")? {
             "grant_request" | "grant_renew" | "grant_revoke" => {
                 let result = self.scope.control(v);
-                if self.host.as_ref().is_some_and(|a| v["grantId"] == a.grant)
-                    && (v["type"] == "grant_revoke" || result.is_err())
-                {
-                    self.close().await;
+                if v["type"] == "grant_revoke" || result.is_err() {
+                    #[cfg(unix)]
+                    self.terminals.revoke(&v["grantId"]);
+                    if self.host.as_ref().is_some_and(|a| v["grantId"] == a.grant) {
+                        self.close().await;
+                    }
                 }
                 response(v, "grant", result.map_err(|_| "grant_scope_mismatch"))
             }
+            #[cfg(unix)]
+            "pty" => return Ok(self.terminals.dispatch(&self.scope, v)),
             "agent" => match self.agent(v).await {
                 Ok(Some(value)) => response(v, "agent", Ok(value)),
                 Ok(None) => return Ok(None),
@@ -335,6 +353,12 @@ impl Session<'_> {
                         "requestId":id,"authTicket":fresh.token})).await?;
                     outstanding=Some((id,fresh));
                 }
+                reply=async {
+                    #[cfg(unix)]
+                    { self.terminals.next(&self.scope).await }
+                    #[cfg(not(unix))]
+                    { std::future::pending::<Value>().await }
+                }=>send(ws,reply).await?,
                 reply=Agent::result(&mut self.host)=>{
                     let (request,output)=reply?;
                     send(ws,response(&request,"agent",Ok(output))).await?;

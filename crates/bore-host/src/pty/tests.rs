@@ -173,3 +173,54 @@ async fn closing_with_a_pending_read_hangs_up_foreground_job() -> Result<()> {
     assert!(!ws.root.join("late").exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn local_login_shell_runs_profile_in_real_project_directory() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let home_path = home.path().canonicalize()?;
+    let project = home_path.join("本机 项目");
+    std::fs::create_dir(&project)?;
+    let (program, profile) = if cfg!(target_os = "macos") {
+        ("/bin/zsh", ".zprofile")
+    } else {
+        ("/bin/bash", ".bash_profile")
+    };
+    std::fs::write(home_path.join(profile), "export BORE_TEST_PROFILE=loaded\n")?;
+    let mut cmd = Session::login_shell(Path::new(program), &home_path, &project)?;
+    cmd.env("ZDOTDIR", &home_path);
+    let shell = Session::spawn(cmd, &project, &json!({"cols":100,"rows":25}))?;
+    let command = r#"printf '\nready:%s:%s:%s:%s\n' "$BORE_TEST_PROFILE" "$SHELL" "$HOME" "$PWD"; read line; stty size; printf 'done:%s\n' "$line""#;
+    let terminal = &shell.terminal;
+    terminal.write(format!("{command}\r").as_bytes()).await?;
+    let output = timeout(Duration::from_secs(5), async {
+        let mut output = Vec::new();
+        let mut wrote = false;
+        loop {
+            let reply = terminal.read().await?;
+            output.extend(B64.decode(string(&reply, "data")?)?);
+            let text = String::from_utf8_lossy(&output);
+            if !wrote && text.contains("ready:loaded:") {
+                terminal
+                    .rpc("pty_resize", &json!({"cols":117,"rows":32}))
+                    .await?;
+                terminal.write(b"ack\r").await?;
+                wrote = true;
+            }
+            if text.contains("done:ack") {
+                return Ok::<_, anyhow::Error>(text.into_owned());
+            }
+            ensure!(reply["exited"] == false, "unexpected exit: {text}");
+        }
+    })
+    .await??;
+    assert!(
+        output.contains(&format!(
+            "ready:loaded:{program}:{}:{}",
+            home_path.display(),
+            project.display()
+        )),
+        "{output}"
+    );
+    assert!(output.contains("32 117"), "{output}");
+    Ok(())
+}

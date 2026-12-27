@@ -56,6 +56,9 @@ export default function WorkspacePanel({
   const tabList = useRef<HTMLDivElement>(null);
   const workspace = chat.workspaceComposer?.projectWorkspace;
   const cwd = workspace?.kind === "remote-vm" ? "/home/user/projects/" + workspace.directoryName : workspace?.workdir;
+  const terminalDevice = workspace?.kind === "connector" ? workspace.deviceId : undefined;
+  const terminalTarget = (tabId: string) => ({ token: chat.token, tabId, deviceId: terminalDevice });
+  const terminalTitle = terminalDevice ? cwd?.split(/[\\/]/).filter(Boolean).at(-1) || "本机终端" : undefined;
   const current = tabs.find(tab => tabKey(tab) === active)!;
   const has = (kind: WorkspaceTab["kind"]) => tabs.some(tab => tab.kind === kind);
 
@@ -100,7 +103,7 @@ export default function WorkspacePanel({
     if (key === "chat") chat.onCloseSideChat();
     const terminal = terminals.find(tab => tabKey(tab) === key);
     if (terminal) {
-      void closeTerminal(chat.token, terminal.id).then(({ files, removed, warning }) => {
+      void closeTerminal(terminalTarget(terminal.id)).then(({ files, removed, warning }) => {
         if (warning) toast({ title: warning, status: "warning" });
         if (files || removed) chat.onFilesApplied?.(files ?? {}, removed);
       }).catch(() => toast({ title: "未能确认终端已关闭，断开后会自动释放", status: "warning" }));
@@ -130,11 +133,12 @@ export default function WorkspacePanel({
         <div className={styles.tabList} role="tablist" aria-label="工作区标签页" ref={tabList}>
           {tabs.map((tab, index) => {
             const key = tabKey(tab);
-            const { label, Icon } = tabInfo(tab) ?? { label: "新标签页", Icon: Plus };
+            const { label, Icon } = tabInfo(tab, terminalTitle) ?? { label: "新标签页", Icon: Plus };
             return (
               <div key={key} className={styles.tab} data-selected={active === key || undefined}>
                 <button type="button" role="tab" aria-selected={active === key} tabIndex={active === key ? 0 : -1}
-                  title={tab.kind === "file" ? workspaceDisplayPath(tab.path, cwd) : tab.kind === "web" ? tab.url : label}
+                  title={tab.kind === "terminal" && terminalDevice ? `本机终端 · ${cwd || label}` :
+                    tab.kind === "file" ? workspaceDisplayPath(tab.path, cwd) : tab.kind === "web" ? tab.url : label}
                   onClick={() => open(tab)}
                   onKeyDown={event => {
                     if (event.key === "Delete") { close(key); return; }
@@ -170,7 +174,7 @@ export default function WorkspacePanel({
         <button type="button" title="收起右侧工作区" aria-label="收起右侧工作区" className={styles.collapse}
           onClick={collapse}><PanelRight size={17} strokeWidth={1.7} /></button>
       </header>
-      <div className={styles.content} role="tabpanel" aria-label={tabInfo(current)?.label ?? "新标签页"}>
+      <div className={styles.content} role="tabpanel" aria-label={tabInfo(current, terminalTitle)?.label ?? "新标签页"}>
         {visible && current.kind === "home" && (
           <WorkspaceNewTab paths={Object.keys(files)} cwd={cwd} recent={recent} open={open} onAttachFiles={onAttachFiles}
             token={chat.token} query={current.query ?? ""} onQuery={query => dispatchTab({ type: "open", tab: { kind: "home", query } })} />
@@ -204,11 +208,10 @@ export default function WorkspacePanel({
         ))}
         {terminals.map(tab => (
           <div key={tab.id} hidden={active !== tabKey(tab)}>
-            {workspace?.kind === "connector"
-              ? <p className={styles.empty}>终端仅可在云电脑项目中使用。</p>
-              : <WorkspaceTerminal token={chat.token} tabId={tab.id} active={visible && active === tabKey(tab)}
-                  onTitle={title => dispatchTab({ type: "terminalTitle", id: tab.id, title })}
-                  onFilesUpdated={chat.onFilesApplied} />}
+            <WorkspaceTerminal key={terminalDevice ?? "cloud"} {...terminalTarget(tab.id)}
+              active={visible && active === tabKey(tab)}
+              onTitle={title => dispatchTab({ type: "terminalTitle", id: tab.id, title })}
+              onFilesUpdated={chat.onFilesApplied} />
           </div>
         ))}
         {has("chat") && <div hidden={active !== "chat"}>

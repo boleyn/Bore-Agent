@@ -2,18 +2,17 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { useToast } from "@chakra-ui/react";
-import { connectTerminal, savedTerminal, type TerminalUpdates } from "./terminalSession";
+import { connectTerminal, savedTerminal, type TerminalUpdates, type TerminalTarget } from "./terminalSession";
 import styles from "./WorkspacePanel.module.css";
 
-type Props = {
-  token: string;
-  tabId: string;
+type Props = TerminalTarget & {
   active: boolean;
   onTitle: (title: string) => void;
   onFilesUpdated?: (changes: Record<string, { code: string }>, removed: string[]) => void;
 };
 
-export default function WorkspaceTerminal({ token, tabId, active, onTitle, onFilesUpdated }: Props) {
+export default function WorkspaceTerminal({ token, tabId, deviceId, active, onTitle, onFilesUpdated }: Props) {
+  const host = deviceId ? "本机" : "云电脑";
   const surface = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -29,6 +28,7 @@ export default function WorkspaceTerminal({ token, tabId, active, onTitle, onFil
   });
 
   useEffect(() => {
+    const target = { token, tabId, deviceId };
     const element = surface.current!;
     const terminal = new Terminal({
       disableStdin: true,
@@ -56,7 +56,7 @@ export default function WorkspaceTerminal({ token, tabId, active, onTitle, onFil
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(element);
-    terminal.textarea?.setAttribute("aria-label", "云电脑终端输入");
+    terminal.textarea?.setAttribute("aria-label", host + "终端输入");
     terminal.onTitleChange(title => titleChanged(title));
     let detach: (() => void) | undefined;
     const start = () => {
@@ -66,11 +66,11 @@ export default function WorkspaceTerminal({ token, tabId, active, onTitle, onFil
         // Restored background tabs need a live reader too. Preserve their
         // last size until xterm can measure the visible panel again.
         if (detach) return;
-        const previous = savedTerminal(token, tabId);
+        const previous = savedTerminal(target);
         if (!previous) return;
         terminal.resize(previous.cols, previous.rows);
       }
-      detach ??= connectTerminal(terminal, token, tabId, {
+      detach ??= connectTerminal(terminal, target, {
         ready: () => setStatus(null),
         disconnected: setStatus,
         updated: changes => changed(changes),
@@ -95,19 +95,19 @@ export default function WorkspaceTerminal({ token, tabId, active, onTitle, onFil
       instance.current = null;
       terminal.dispose();
     };
-  }, [token, tabId, attempt]);
+  }, [token, tabId, deviceId, host, attempt]);
 
   useEffect(() => {
     if (active && !status) instance.current?.focus();
   }, [active, status]);
 
   return (
-    <div className={styles.terminal} aria-label="云电脑终端" role="region"
+    <div className={styles.terminal} aria-label={host + "终端"} role="region"
       onKeyDown={event => event.stopPropagation()}
       onMouseDown={event => { if (event.target === event.currentTarget) instance.current?.focus(); }}>
       <div ref={surface} className={styles.terminalSurface} />
       {status && <div role="status" className={styles.terminalStatus}>
-        {status === "连接中" ? "正在连接云电脑…" : <>
+        {status === "连接中" ? "正在连接" + host + "…" : <>
           {status}
           <button type="button" onClick={() => { setStatus("连接中"); setAttempt(n => n + 1); }}>重新连接</button>
         </>}

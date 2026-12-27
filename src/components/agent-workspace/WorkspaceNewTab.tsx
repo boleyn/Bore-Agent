@@ -18,8 +18,8 @@ const shortcuts = [
   { kind: "files", label: "文件", Icon: Folders },
 ] as const;
 
-export function tabInfo(tab: WorkspaceTab) {
-  if (tab.kind === "terminal") return { label: tab.title || "终端", Icon: SquareTerminal };
+export function tabInfo(tab: WorkspaceTab, terminalTitle = "终端") {
+  if (tab.kind === "terminal") return { label: tab.title || terminalTitle, Icon: SquareTerminal };
   if (tab.kind === "pages") return { label: tab.title || "无标题页", Icon: FileText };
   if (tab.kind === "file") return { label: tab.path.split("/").pop() || tab.path, Icon: FileText };
   if (tab.kind === "web") return { label: isLoginPreview(tab.url) ? "欢迎回来 · 伯仁" : new URL(tab.url).host, Icon: Globe };

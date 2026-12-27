@@ -1,4 +1,4 @@
-//! Interactive shells are confined to the cloud worker. Keep the master
+//! Interactive PTYs for cloud workers and approved Unix CLI sessions. Keep the master
 //! nonblocking so a long read never delays input, cancellation, or another tab.
 use crate::workspace::{Workspace, string};
 use anyhow::{Context, Result, bail, ensure};
@@ -9,7 +9,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -28,15 +28,15 @@ const POLL: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(crate) struct Sessions(Mutex<HashMap<Uuid, Session>>);
 
-struct Session {
-    root: PathBuf,
+pub(crate) struct Session {
+    pub(crate) root: PathBuf,
     active: Instant,
-    terminal: Arc<Terminal>,
+    pub(crate) terminal: Arc<Terminal>,
     // Dropping the registry entry signals the reaper even with a pending read.
     _stop: oneshot::Sender<()>,
 }
 
-struct Terminal {
+pub(crate) struct Terminal {
     master: AsyncFd<File>,
     reader: AsyncMutex<()>,
     writer: AsyncMutex<()>,
@@ -70,24 +70,28 @@ impl Sessions {
             session.active = Instant::now();
             session.terminal.clone()
         };
+        let response = terminal.rpc(op, frame).await?;
+        if response["exited"] == true {
+            self.0.lock().unwrap().remove(&id);
+        }
+        Ok(response)
+    }
+}
+
+impl Terminal {
+    pub(crate) async fn rpc(&self, op: &str, frame: &Value) -> Result<Value> {
         match op {
-            "pty_read" => {
-                let response = terminal.read().await?;
-                if response["exited"] == true {
-                    self.0.lock().unwrap().remove(&id);
-                }
-                return Ok(response);
-            }
+            "pty_read" => return self.read().await,
             "pty_write" => {
                 let raw = string(frame, "data")?;
                 ensure!(raw.len() <= MAX_BYTES.div_ceil(3) * 4, "pty_bad_input");
                 let data = B64.decode(raw)?;
                 ensure!((1..=MAX_BYTES).contains(&data.len()), "pty_bad_input");
-                timeout(POLL, terminal.write(&data))
+                timeout(POLL, self.write(&data))
                     .await
                     .context("pty_write_timeout")??;
             }
-            "pty_resize" => resize(terminal.master.get_ref(), frame)?,
+            "pty_resize" => resize(self.master.get_ref(), frame)?,
             _ => bail!("unknown_op"),
         }
         Ok(json!({}))
@@ -97,23 +101,81 @@ impl Sessions {
 impl Session {
     fn open(ws: &Workspace, frame: &Value) -> Result<Self> {
         let home = ws.home.as_deref().context("cloud_project_required")?;
-        let (master, slave) = pair()?;
-        resize(&master, frame)?;
-        // SAFETY: this nonblocking File stays owned by AsyncFd with a stable fd.
-        let master = unsafe { AsyncFd::register(master)? };
         let mut shell = Command::new("/bin/bash");
         shell
             .args(["--noprofile", "--norc", "-i"])
-            .current_dir(&ws.root)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").context("missing_path")?)
             .env("SHELL", "/bin/bash")
             .env("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor")
             // Use data expansion, never interpolate the name into shell syntax.
             .env("PROMPT_COMMAND", r#"__bore_dir=${PWD##*/}; __bore_dir=${__bore_dir:-/}; __bore_dir=${__bore_dir//[[:cntrl:]]/?}; printf '\033]133;A\007\033]0;%s\007' "$__bore_dir""#)
-            .env("PS1", r"\u@\h ${__bore_dir} % ")
+            .env("PS1", r"\u@\h ${__bore_dir} % ");
+        Workspace::set_shell_home(&mut shell, home)?;
+        Self::spawn(shell, &ws.root, frame)
+    }
+
+    pub(crate) fn local(root: &Path, frame: &Value) -> Result<Self> {
+        // Only trust the local user's shell. The gateway never selects the
+        // executable, environment, home directory or startup commands.
+        let program = std::env::var_os("SHELL")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_file())
+            .unwrap_or_else(|| {
+                if cfg!(target_os = "macos") {
+                    "/bin/zsh".into()
+                } else {
+                    "/bin/sh".into()
+                }
+            });
+        let home = std::env::var_os("HOME").context("missing_home")?;
+        Self::spawn(
+            Self::login_shell(&program, Path::new(&home), root)?,
+            root,
+            frame,
+        )
+    }
+
+    fn login_shell(program: &Path, home: &Path, root: &Path) -> Result<Command> {
+        ensure!(home.is_absolute(), "invalid_home");
+        let mut shell = Command::new(program);
+        shell
+            .args(["-l", "-i"])
+            .env_clear()
+            .env("HOME", home)
+            .env("SHELL", program)
+            .env("PWD", root);
+        for name in [
+            "PATH",
+            "TMPDIR",
+            "LANG",
+            "LC_ALL",
+            "LC_CTYPE",
+            "XDG_RUNTIME_DIR",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                shell.env(name, value);
+            }
+        }
+        // A relative config directory could cause startup scripts to be
+        // loaded from the repository instead of the local user's profile.
+        for name in ["ZDOTDIR", "XDG_CONFIG_HOME"] {
+            if let Some(path) = std::env::var_os(name).filter(|p| Path::new(p).is_absolute()) {
+                shell.env(name, path);
+            }
+        }
+        Ok(shell)
+    }
+
+    fn spawn(mut shell: Command, root: &Path, frame: &Value) -> Result<Self> {
+        let (master, slave) = pair()?;
+        resize(&master, frame)?;
+        // SAFETY: this nonblocking File stays owned by AsyncFd with a stable fd.
+        let master = unsafe { AsyncFd::register(master)? };
+        shell
+            .current_dir(root)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
             .stdin(slave)
             .kill_on_drop(true);
         for name in ["USER", "LOGNAME"] {
@@ -121,7 +183,6 @@ impl Session {
                 shell.env(name, value);
             }
         }
-        Workspace::set_shell_home(&mut shell, home)?;
         // SAFETY: stdin has already been redirected to the slave in this child.
         // login_tty starts a new session, acquires its controlling terminal and
         // duplicates it onto stdout and stderr before exec.
@@ -139,7 +200,7 @@ impl Session {
             tokio::select! {
                 _ = child.wait() => {},
                 _ = closed => {
-                    // An interactive Bash propagates SIGHUP to its jobs. Do not
+                    // An interactive shell propagates SIGHUP to its jobs. Do not
                     // wait indefinitely if the shell traps it or was replaced.
                     if let Some(pid) = child.id() {
                         // SAFETY: the child is owned and has not been reaped.
@@ -150,7 +211,7 @@ impl Session {
             }
         });
         Ok(Self {
-            root: ws.root.clone(),
+            root: root.to_owned(),
             active: Instant::now(),
             terminal: Arc::new(Terminal {
                 master,

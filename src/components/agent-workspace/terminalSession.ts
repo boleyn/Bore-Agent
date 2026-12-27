@@ -13,15 +13,19 @@ type Callbacks = {
   updated: (changes: TerminalUpdates) => void;
 };
 
+// Only the project token goes over the wire. The device ID scopes the
+// browser's saved handle, never selects a host on the server.
+export type TerminalTarget = { token: string; tabId: string; deviceId?: string };
 type Link = { sessionId: string; cols: number; rows: number };
 type Output = { data: string; cursor: number; exited: boolean };
-const linkKey = (token: string, tabId: string) => "bore:pty:" + JSON.stringify([token, tabId]);
+const linkKey = ({ token, tabId, deviceId }: TerminalTarget) =>
+  "bore:pty:" + JSON.stringify(deviceId ? [token, tabId, deviceId] : [token, tabId]);
 const fallback = new Map<string, Link>();
 
 // Only the handle and size belong in this browser tab. Output stays with the
 // authenticated server session, including while a replacement page loads.
-export function savedTerminal(token: string, tabId: string): Link | undefined {
-  const key = linkKey(token, tabId);
+export function savedTerminal(target: TerminalTarget): Link | undefined {
+  const key = linkKey(target);
   try {
     const link = JSON.parse(sessionStorage.getItem(key) ?? "null");
     if (typeof link?.sessionId === "string" && /^[0-9a-f-]{36}$/i.test(link.sessionId)
@@ -31,8 +35,8 @@ export function savedTerminal(token: string, tabId: string): Link | undefined {
   return fallback.get(key);
 }
 
-function remember(token: string, tabId: string, link?: Link) {
-  const key = linkKey(token, tabId);
+function remember(target: TerminalTarget, link?: Link) {
+  const key = linkKey(target);
   try {
     if (link) sessionStorage.setItem(key, JSON.stringify(link));
     else sessionStorage.removeItem(key);
@@ -54,28 +58,31 @@ async function post<T>(token: string, payload: Record<string, unknown>, signal?:
     signal,
   });
   if (response.status === 404) throw new SessionExpired("终端会话已结束");
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || "云电脑连接中断");
-  return body;
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error || "终端连接中断");
+  }
+  return response.json();
 }
 
 // Only an explicit tab close or an exited shell should end the PTY.
-export async function closeTerminal(token: string, tabId: string): Promise<TerminalUpdates> {
-  const link = savedTerminal(token, tabId);
-  remember(token, tabId);
+export async function closeTerminal(target: TerminalTarget): Promise<TerminalUpdates> {
+  const link = savedTerminal(target);
+  remember(target);
   if (!link) return {};
   try {
-    return await post(token, { op: "close", sessionId: link.sessionId });
+    return await post(target.token, { op: "close", sessionId: link.sessionId });
   } catch (error) {
     if (error instanceof SessionExpired) return {};
     throw error;
   }
 }
 
-export function connectTerminal(terminal: Terminal, token: string, tabId: string, events: Callbacks) {
+export function connectTerminal(terminal: Terminal, target: TerminalTarget, events: Callbacks) {
+  const { token, deviceId } = target;
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
-  const previous = savedTerminal(token, tabId);
+  const previous = savedTerminal(target);
   let sessionId = previous?.sessionId;
   const encoder = new TextEncoder();
   let resizeTimer: ReturnType<typeof setTimeout>;
@@ -91,6 +98,7 @@ export function connectTerminal(terminal: Terminal, token: string, tabId: string
   }
 
   function detach() {
+    terminal.options.disableStdin = true;
     lifecycle.abort();
     clearTimeout(resizeTimer);
     clearTimeout(syncTimer);
@@ -100,11 +108,10 @@ export function connectTerminal(terminal: Terminal, token: string, tabId: string
   function disconnect(reason: unknown) {
     if (signal.aborted) return;
     detach();
-    terminal.options.disableStdin = true;
     if (reason === null || reason instanceof SessionExpired) {
-      void closeTerminal(token, tabId).then(events.updated).catch(() => {});
+      void closeTerminal(target).then(events.updated).catch(() => {});
     }
-    events.disconnected(reason instanceof TypeError ? "云电脑连接中断"
+    events.disconnected(reason instanceof TypeError ? "终端连接中断"
       : reason instanceof Error ? reason.message : "终端会话已结束");
   }
 
@@ -136,7 +143,7 @@ export function connectTerminal(terminal: Terminal, token: string, tabId: string
       sessionId = opened.sessionId;
     }
     if (!sessionId) throw new Error("终端会话不可用");
-    remember(token, tabId, { ...size, sessionId });
+    remember(target, { ...size, sessionId });
     if (terminal.cols !== size.cols || terminal.rows !== size.rows) {
       await resize(terminal.cols, terminal.rows);
     }
@@ -155,7 +162,7 @@ export function connectTerminal(terminal: Terminal, token: string, tabId: string
 
   async function resize(cols: number, rows: number) {
     if (!sessionId) return;
-    remember(token, tabId, { cols, rows, sessionId });
+    remember(target, { cols, rows, sessionId });
     await request("resize", { cols, rows });
   }
 
@@ -183,6 +190,8 @@ export function connectTerminal(terminal: Terminal, token: string, tabId: string
   }
 
   async function sync() {
+    // Local shells edit the actual worktree, with no cloud checkpoint.
+    if (deviceId) return;
     pendingSync = true;
     if (syncing || signal.aborted) return;
     syncing = true;

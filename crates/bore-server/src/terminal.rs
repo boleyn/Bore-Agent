@@ -163,9 +163,52 @@ struct Output {
     exited: bool,
     reading: Option<Poll>,
 }
+// Only cloud workspaces use snapshots. Local shells act on the actual
+// directory and must never seed or upload a mirror of the user's checkout.
+enum Host {
+    Cloud(Arc<cloud::Workspace>),
+    Local(devices::Pty),
+}
+impl Host {
+    async fn open(s: &AppState, uid: &str, project: &Document) -> Result<Self, Error> {
+        if project.get_str("userId") != Ok(uid) {
+            return Err(Error::forbidden());
+        }
+        match project
+            .get_document("workspace")
+            .and_then(|w| w.get_str("kind"))
+        {
+            Ok("connector") => Ok(Self::Local(devices::Pty::connect(s, uid, project).await?)),
+            Ok("remote-vm") => Ok(Self::Cloud(Arc::new(
+                cloud::Workspace::open(s, uid, project).await?,
+            ))),
+            _ => Err(Error::bad("该项目不支持终端")),
+        }
+    }
+
+    fn owns(&self, uid: &str, token: &str) -> bool {
+        match self {
+            Self::Cloud(host) => host.owns(uid, token),
+            Self::Local(host) => host.owns(uid, token),
+        }
+    }
+    async fn rpc(&self, s: &AppState, frame: Value) -> Result<Value, Error> {
+        match self {
+            Self::Cloud(host) => host.rpc(s, frame).await,
+            Self::Local(host) => host.rpc(frame).await,
+        }
+    }
+    async fn revoked(&self, s: &AppState) {
+        match self {
+            Self::Cloud(_) => std::future::pending().await,
+            Self::Local(host) => host.revoked(s).await,
+        }
+    }
+}
+
 struct Session {
     id: Uuid,
-    host: cloud::Workspace,
+    host: Host,
     output: Mutex<Output>,
     syncing: Mutex<Option<broadcast::Sender<Arc<Value>>>>,
     done: tokio_util::sync::CancellationToken,
@@ -181,7 +224,7 @@ impl Session {
     ) -> Result<Uuid, Error> {
         let registry = &s.cloud.terminals;
         let slot = registry.reserve(uid)?;
-        let host = cloud::Workspace::open(s, uid, &project).await?;
+        let host = Host::open(s, uid, &project).await?;
         let response = host
             .rpc(s, json!({"op":"pty_open","cols":cols,"rows":rows}))
             .await?;
@@ -194,50 +237,52 @@ impl Session {
             syncing: Mutex::default(),
             done: Default::default(),
         });
-        let done = session.done.clone();
+        // The public handle is never chosen by a remote device.
+        let handle = Uuid::new_v4();
         {
             let mut sessions = registry.sessions.lock().unwrap();
-            if sessions.contains_key(&id) {
-                return Err(unavailable());
-            }
             sessions.insert(
-                id,
+                handle,
                 Entry {
                     _slot: slot,
                     active: Instant::now(),
-                    session,
+                    session: session.clone(),
                 },
             );
         }
         let state = s.clone();
         tokio::spawn(async move {
             let mut deadline = Instant::now() + IDLE;
+            let lease = session.host.revoked(&state);
+            tokio::pin!(lease);
             loop {
-                tokio::select! {
-                    _=done.cancelled()=>return,
-                    _=tokio::time::sleep_until(deadline)=>{}
-                }
-                let entry = {
+                let revoked = tokio::select! {
+                    _=session.done.cancelled()=>return,
+                    _=&mut lease=>true,
+                    _=tokio::time::sleep_until(deadline)=>false,
+                };
+                {
                     let mut sessions = state.cloud.terminals.sessions.lock().unwrap();
-                    let Some(entry) = sessions.get(&id) else {
+                    let Some(entry) = sessions.get(&handle) else {
                         return;
                     };
                     deadline = entry.active + IDLE;
-                    if Instant::now() < deadline {
+                    if !revoked && Instant::now() < deadline {
                         continue;
                     }
-                    sessions.remove(&id)
-                };
-                if let Some(entry) = entry {
-                    entry.session.close(&state).await;
+                    sessions.remove(&handle);
                 }
+                session.close(&state).await;
                 return;
             }
         });
-        Ok(id)
+        Ok(handle)
     }
 
     async fn sync(self: &Arc<Self>, s: &AppState) -> Value {
+        let Host::Cloud(host) = &self.host else {
+            return json!({});
+        };
         let mut receiver = {
             let mut slot = self.syncing.lock().unwrap();
             if let Some(pending) = slot.as_ref() {
@@ -247,12 +292,9 @@ impl Session {
                 *slot = Some(tx);
                 let session = self.clone();
                 let state = s.clone();
+                let host = host.clone();
                 tokio::spawn(async move {
-                    let changes = session
-                        .host
-                        .checkpoint(&state)
-                        .await
-                        .unwrap_or_else(|_| warning());
+                    let changes = host.checkpoint(&state).await.unwrap_or_else(|_| warning());
                     if let Some(pending) = session.syncing.lock().unwrap().take() {
                         let _ = pending.send(Arc::new(changes));
                     }
@@ -445,7 +487,7 @@ pub(crate) async fn handle(State(s): State<AppState>, req: Request) -> Result<Re
                     .host
                     .rpc(
                         &s,
-                        json!({"op":"pty_write","sessionId":id.to_string(),"data":data}),
+                        json!({"op":"pty_write","sessionId":session.id.to_string(),"data":data}),
                     )
                     .await?;
                 json!({})

@@ -23,6 +23,7 @@ struct Request {
 pub(super) struct Peer {
     user: String,
     pub agent: bool,
+    pub pty: bool,
     pub browser: bool,
     pub scoped: bool,
     clock: bool,
@@ -97,6 +98,7 @@ impl Peer {
             browser: header(h, "x-fastgpt-browser") == Some("v1"),
             scoped: header(h, "x-bore-directory") == Some("scoped-v1"),
             agent: header(h, "x-bore-agent") == Some("stdio-v1"),
+            pty: header(h, "x-bore-pty") == Some("pty-v1"),
             expires: AtomicI64::new(expires),
         });
         (p, rx)
@@ -195,7 +197,13 @@ impl Peer {
                 },
                 Some(mut r)=requests.recv()=>{
                     if r.answer.is_closed(){continue}
-                    if pending.len()>=8 {let _=r.answer.send(Err(Error::bad("device_request_limit")));continue}
+                    // An idle terminal keeps one read outstanding. Reserve separate
+                    // space for writes, renewals, and agent traffic on this socket.
+                    let is_poll = |r:&Request| r.frame["type"]=="pty" && r.frame["ptyRequest"]["op"]=="pty_read";
+                    let long_poll = is_poll(&r);
+                    if pending.values().filter(|p|is_poll(p)==long_poll).count()>=8 {
+                        let _=r.answer.send(Err(Error::bad("device_request_limit")));continue
+                    }
                     let request=id();
                     r.frame["requestId"]=json!(request);
                     self.send(ws,r.frame.clone()).await?;
@@ -223,6 +231,7 @@ impl Peer {
                     if frame["operationId"]!=r.frame["operationId"] || frame["grantId"]!=r.frame["grantId"] {return Err(invalid())}
                     let (success,failure,field_name)=match r.frame["type"].as_str(){
                         Some("agent")=>("agent_result","agent_error","agentResult"),
+                        Some("pty")=>("pty_result","pty_error","ptyResult"),
                         Some("browser_start")=>("browser_result","browser_error","browserResult"),
                         Some("exec_output_query")=>("exec_output","exec_error","output"),
                         Some("grant_request"|"grant_renew"|"grant_revoke")=>("grant_result","grant_error","grant"),
@@ -247,6 +256,8 @@ impl Peer {
         let seconds = match frame["type"].as_str() {
             Some("grant_request") => 130,
             Some("browser_start") => 65,
+            // The PTY may poll for 10 s before sending an empty chunk.
+            Some("pty") => 20,
             Some("exec_start") => 610,
             Some("agent") if frame["agentRequest"]["final"] == true => 610,
             _ => 10,

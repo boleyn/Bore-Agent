@@ -32,7 +32,7 @@ pub(super) fn verify(uid: &str, req: &Value, d: &Document) -> Result<Value> {
     Ok(grant)
 }
 
-async fn execution(s: &AppState, uid: &str, req: &Value) -> Result<Value> {
+pub(super) async fn execution(s: &AppState, uid: &str, req: &Value) -> Result<Value> {
     let device = identifier(req, "deviceId")?;
     let app = identifier(req, "projectToken")?;
     let gid = identifier(req, "grantId")?;
