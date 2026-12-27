@@ -208,7 +208,7 @@ async fn run() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(144 << 20))
         .with_state(state.clone());
     jobs::start(&state);
-    let app = public_api(state);
+    let app = public_api(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     eprintln!("bore-server listening on {bind}");
     supervisor::run(async move {
         tokio::try_join!(async { axum::serve(public, app).await }, async {

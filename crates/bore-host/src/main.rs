@@ -1,5 +1,6 @@
 mod cli;
-mod native;
+mod client;
+mod device;
 mod project;
 #[cfg(unix)]
 mod pty;
@@ -363,17 +364,49 @@ async fn serve_lines(server: Arc<Server>) -> Result<()> {
     }
     Ok(())
 }
-fn main() -> Result<()> {
-    if let Some(result) = native::dispatch() {
-        return result;
-    }
-    agent()
-}
-
 #[tokio::main]
-async fn agent() -> Result<()> {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref().unwrap_or("connector") {
+async fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let command = args.first().map(String::as_str).unwrap_or_else(|| {
+        if env::var_os("AISTUDIO_CONNECTOR_TOKEN").is_some() {
+            "connector"
+        } else if env::var_os("BORE_MODEL_BASE_URL").is_some() {
+            "run"
+        } else {
+            "help"
+        }
+    });
+    let rest = args.get(1..).unwrap_or_default();
+    match command {
+        "help" | "--help" | "-h" => {
+            println!("{}", cli::HELP);
+            Ok(())
+        }
+        "version" | "--version" | "-V" => {
+            println!("bore {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        "skills" if rest.is_empty() => cli::skills(),
+        "status" if rest.is_empty() => client::status().await,
+        "logout" if rest.is_empty() || rest == ["--local"] => {
+            client::logout(!rest.is_empty()).await
+        }
+        "connect" if rest.len() == 1 => device::connect(PathBuf::from(&rest[0])).await,
+        "disconnect" if rest.is_empty() => device::forget(),
+        "login" | "run" | "cloud" => {
+            let operation = async {
+                if command == "login" {
+                    ensure!(rest.len() == 1, "用法：bore login <服务器地址>");
+                    client::login(&rest[0]).await
+                } else {
+                    cli::chat(command == "cloud", rest).await
+                }
+            };
+            tokio::select! {
+                _=tokio::signal::ctrl_c()=>bail!("已取消"),
+                result=operation=>result,
+            }
+        }
         #[cfg(unix)]
         "worker" => worker().await,
         "stdio" => {
@@ -384,7 +417,6 @@ async fn agent() -> Result<()> {
             ))
             .await
         }
-        "run" => cli::run(args.collect::<Vec<_>>().join(" ")).await,
         "connector" => {
             let token =
                 env::var("AISTUDIO_CONNECTOR_TOKEN").context("Set AISTUDIO_CONNECTOR_TOKEN")?;
@@ -410,7 +442,7 @@ async fn agent() -> Result<()> {
             axum::serve(listener, app(Server::new(ws, None, Some(token)))).await?;
             Ok(())
         }
-        _ => bail!("bore-host connector | stdio | worker | run <prompt>"),
+        _ => bail!("无效的命令或参数。请使用 bore --help 查看用法。"),
     }
 }
 

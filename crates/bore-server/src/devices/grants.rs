@@ -84,8 +84,17 @@ async fn request(
         .await?
     {
         let grant = wire(&existing)?;
-        renew(&peer, &grant).await?;
-        return Ok(grant);
+        match renew(&peer, &grant).await {
+            Ok(()) => return Ok(grant),
+            // A scoped CLI can reconnect with another approved directory.
+            // Ask the device for the new picker root. Never silently change
+            // an existing project's directory or other authorization.
+            Err(e)
+                if peer.scoped
+                    && app == "workspace-directory-picker"
+                    && e.1 == "grant_scope_mismatch" => {}
+            Err(e) => return Err(e),
+        }
     }
     let member = user
         .get_str("displayName")
@@ -140,7 +149,7 @@ pub(super) async fn api(State(s): State<AppState>, h: HeaderMap, Json(v): Json<V
     let action = field(&v, "action", 16)?;
     if action == "revoke" {
         let gid = identifier(&v, "grantId")?;
-        // Go compares the original permission fields, including its version and
+        // Connectors compare the original permission fields, including the version and
         // revoked flag. Invalidate the database first, then send the pre-image.
         let old = grants
             .find_one_and_update(
@@ -240,9 +249,18 @@ pub(super) async fn directories(
     )
     .await?;
     let peer = socket::peer(&uid, &device)?;
-    let current = v["directory"]
-        .as_str()
-        .unwrap_or(field(&grant, "workdir", 4096)?);
+    let root = field(&grant, "workdir", 4096)?;
+    let current = v["directory"].as_str().unwrap_or(root);
+    if peer.scoped && current != root {
+        let sep = if windows { '\\' } else { '/' };
+        let relative = current
+            .strip_prefix(root.trim_end_matches(sep))
+            .and_then(|part| part.strip_prefix(sep))
+            .ok_or_else(invalid)?;
+        if relative.split(sep).any(|s| matches!(s, "" | "." | "..")) {
+            return Err(invalid());
+        }
+    }
     let drives = windows && current.is_empty();
     if current.len() > 4096
         || current.contains('\0')
@@ -299,8 +317,13 @@ pub(super) async fn directories(
             .collect()
     };
     children.sort();
+    let parent = if peer.scoped && current == root {
+        None
+    } else {
+        parent_of(current, windows)
+    };
     Ok(Json(
-        json!({"current":current,"parent":parent_of(current,windows),"children":children}),
+        json!({"current":current,"parent":parent,"children":children}),
     ))
 }
 

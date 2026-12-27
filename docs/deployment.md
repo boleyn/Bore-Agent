@@ -81,7 +81,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 - 调度器 `bore-manager` 为每位用户建立独立的 Unix 套接字。执行容器只读挂载自己的控制目录，启动后由 `bore-host worker` 主动连接 `/run/worker/manager.sock` 并注册。调度器校验进程 UID 和工作区身份，健康检查通过后才返回 `ready`。执行容器无需开放端口，也没有 Docker 套接字或调度器令牌。
 - 同一条 HTTP/2 长连接并行承载对话、文件操作与取消请求。双方通过 PING 检测连接，断开后执行容器自动重新注册。心跳不会续租或阻止空闲回收。断线前已经发出的命令不会自动重放，重新提交前请先检查工作区，避免重复写入。
 - 每台云电脑使用独立的主机名空间。终端和设备页均显示 `bore@bore-cloud`，调度器仍按账号和容器 ID 区分实例。系统用户 `bore` 的 UID 和 GID 均为 1000，主目录仍是 `/home/user`，旧项目可直接使用。
-- **宿主插件**　云电脑在每轮开始时读取当前账号的 `~/.config/bore/mcp.json`。把程序和依赖装在用户卷上，使用独立环境以免改动 Hermes。桌面连接器按需设置 `BORE_HOST_MCP_CONFIG`。见[安装与权限](agent-architecture.md#在云电脑或连接器运行插件)。
+- **宿主插件**　云电脑在每轮开始时读取当前账号的 `~/.config/bore/mcp.json`。把程序和依赖装在用户卷上，使用独立环境以免改动 Hermes。CLI 连接器按需设置 `BORE_HOST_MCP_CONFIG`。见[安装与权限](agent-architecture.md#在云电脑或连接器运行插件)。
 - **云电脑内的 root 权限**。用户可以运行 `sudo 命令` 或 `sudo -i`，输入 `exit` 返回普通用户。以 `bore` 执行的智能体命令、脚本也可免密提权，运行外部项目或插件前请确认来源。执行容器关闭 Docker 的特权模式，保留 sudo、进程和文件管理所需的[有限能力](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)。`/home` 以外的系统改动（包括通过 apt 安装的软件）在容器回收重建后丢失。请用普通用户编辑项目，以免生成仅 root 可读写的文件。
 - 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
 - [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。任务完成、取消或客户端断开时，网关释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
@@ -90,7 +90,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 ### 从旧版执行器升级
 
-先等运行中的会话结束，再一起构建 Web 和沙盒镜像。请保持 Compose 项目名和卷名不变。原本已按用户分卷的部署可以继续使用原卷。桌面项目需安装带 `bore-host` 的新连接器。旧客户端无法执行宿主协议时会停止任务并报告错误。开发用 macOS 安装包可放到 `.aistudio/device-downloads/AIStudio-Connector-macOS.dmg`，本地 Compose 以只读形式映射到 `/downloads`。安装包需在 Web 启动前就位。
+先等运行中的会话结束，再一起构建 Web 和沙盒镜像。请保持 Compose 项目名和卷名不变。原本已按用户分卷的部署可以继续使用原卷。本机项目请使用新版 Rust CLI 重新配对。按[构建说明](../projects/local-device/DEVELOPMENT.md)将对应平台的单文件程序放入 `.aistudio/device-downloads/`，两套 Compose 均以只读方式挂载到 `/downloads`，启动 Web 前请先准备好下载文件。
 
 ```sh
 ./local-docker.sh build web sandbox
@@ -120,7 +120,7 @@ node projects/agent-sandbox/migrate-local.mjs
 
 ## 本机开发
 
-使用 [.nvmrc](../.nvmrc) 指定的 Node.js、Bun 1.3.10 和 Rust 1.94。桌面配对测试还需要 Go。
+使用 [.nvmrc](../.nvmrc) 指定的 Node.js、Bun 1.3.10 和 Rust 1.94。本机配对测试使用 Unix 伪终端。
 
 ```sh
 nvm install

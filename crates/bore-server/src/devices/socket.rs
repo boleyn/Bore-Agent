@@ -24,6 +24,7 @@ pub(super) struct Peer {
     user: String,
     pub agent: bool,
     pub browser: bool,
+    pub scoped: bool,
     clock: bool,
     epoch: String,
     expires: AtomicI64,
@@ -94,6 +95,7 @@ impl Peer {
             stop: CancellationToken::new(),
             clock: header(h, "x-fastgpt-clock") == Some("server-time-v1"),
             browser: header(h, "x-fastgpt-browser") == Some("v1"),
+            scoped: header(h, "x-bore-directory") == Some("scoped-v1"),
             agent: header(h, "x-bore-agent") == Some("stdio-v1"),
             expires: AtomicI64::new(expires),
         });

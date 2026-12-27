@@ -1,3 +1,4 @@
+mod cli;
 use super::*;
 use axum::{http::header::SET_COOKIE, routing::patch};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -12,6 +13,7 @@ const AVATAR: &str = "/icons/defaultAvatar.svg";
 const TTL: i64 = 604800;
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(cli::routes())
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
         .route("/api/auth/me", get(me))
@@ -31,6 +33,7 @@ pub async fn ensure_indexes(db: &Database) -> anyhow::Result<()> {
             .build();
         db.collection::<Document>(name).create_index(index).await?;
     }
+    cli::ensure_indexes(db).await?;
     Ok(())
 }
 pub fn users(s: &AppState) -> Collection<Document> {
@@ -42,14 +45,17 @@ struct Claims {
     username: String,
     iat: i64,
     exp: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    cli_epoch: String,
 }
-fn issue(key: &str, uid: String, username: String) -> Result<String, Error> {
+fn issue(key: &str, uid: String, username: String, cli_epoch: &str) -> Result<String, Error> {
     let now = chrono::Utc::now().timestamp();
     let claims = Claims {
         sub: uid,
         username,
         iat: now,
         exp: now + TTL,
+        cli_epoch: cli_epoch.to_owned(),
     };
     encode(
         &Header::default(),
@@ -127,6 +133,7 @@ async fn authenticated(s: &AppState, d: Document) -> Result<Response, Error> {
         &s.secret,
         uid.clone(),
         d.get_str("username").map_err(Error::internal)?.into(),
+        cli::epoch(&d),
     )?;
     let host = cloud::warm(s, &uid).await;
     Ok(cookie(
@@ -258,7 +265,14 @@ async fn change_password(
     let d = user(&s, &h).await?;
     verify(&d, param(&body, "oldPassword")?).await?;
     let next = hash(param(&body, "newPassword")?).await?;
-    update(&s, d, doc! {"passwordHash":next}).await?;
+    // One user write invalidates issued CLI credentials, in-flight approvals
+    // and the authority of old browser tokens to approve another login.
+    update(
+        &s,
+        d,
+        doc! {"passwordHash":next, "cliEpoch":uuid::Uuid::new_v4().to_string()},
+    )
+    .await?;
     Ok(Json(json!({"success":true})))
 }
 fn setting(name: &str) -> String {
@@ -395,7 +409,7 @@ mod tests {
     #[test]
     fn session_compatibility() {
         let key = "test-secret";
-        let token = issue(key, ObjectId::new().to_hex(), "plain".into()).unwrap();
+        let token = issue(key, ObjectId::new().to_hex(), "plain".into(), "").unwrap();
         for (name, value) in [
             ("cookie", format!("other=1; auth_token={token}")),
             ("authorization", format!("Bearer {token}")),

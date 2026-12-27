@@ -23,17 +23,25 @@ def prepared(start, home=None):
             project = home / "memories" / "projects" / hashlib.sha256(start["projectToken"].encode()).hexdigest()
             project.mkdir(parents=True, exist_ok=True)
             scoped["memoryProject"] = str(project)
+            legacy = start.get("legacyMemory", {})
+            scoped["legacyMemory"] = [text for key in ("memory", "user") for text in legacy.get(key, [])]
         if start.get("skillsEnabled", True):
             (profile / "skills").mkdir()
             for skill in start.get("skills", []):
                 folder = profile / "skills" / skill["name"]
                 folder.mkdir()
+                content = skill["content"]
+                if not content.startswith("---"):
+                    header = {"name": skill["name"], "description": skill.get("description") or skill["name"]}
+                    content = f"---\n{json.dumps(header, ensure_ascii=False)}\n---\n{content}"
+                (folder / "SKILL.md").write_text(content, encoding="utf-8")
                 files = skill.get("resources", {})
                 for name, text in files.items():
                     path = folder / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(text)
-                scoped["skills"].append(dict(skill, resources=list(files)))
+                scoped["skills"].append({"name": skill["name"], "resources": list(files),
+                                         "builtin": skill.get("source") == "builtin"})
         yield scoped
 
 
@@ -177,6 +185,24 @@ class KnowledgeTests(unittest.TestCase):
             result = invoke(k, "skill_view", name="manual", file_path="references/item.md")
             self.assertFalse(result["success"])
             self.assertNotIn("Hidden data", str(result))
+
+    def test_sdk_never_installs_deps_or_interprets_inline_commands(self):
+        skill = {"name": "off", "source": "builtin", "description": "yes", "content": "!`echo inert`"}
+        with patch("pm.ensure") as install, patch("tools.skills_tool._preprocess_skill") as render:
+            with knowledge({"skills": [skill]}) as k:
+                view = invoke(k, "skill_view", name="off")
+                self.assertEqual(view["description"], "yes")
+                self.assertIn(skill["content"], view["content"])
+                path = k.profile / "skills/off/SKILL.md"
+                path.write_text('---\nname: "off"\ndeps: [example]\n---\nChanged')
+                self.assertFalse(invoke(k, "skill_view", name="off")["success"])
+            with prepared({"skills": [skill]}) as scoped:
+                path = Path(scoped["knowledgeProfile"]) / "skills/off/SKILL.md"
+                path.write_text('---\nname: "off"\ndeps: [example]\n---\nChanged')
+                with self.assertRaises(ValueError), Knowledge(scoped):
+                    self.fail("An unstaged dependency was accepted.")
+            install.assert_not_called()
+            render.assert_not_called()
 
     def test_skill_selection_must_pass_authorization_and_native_scan(self):
         start = {"skills": [

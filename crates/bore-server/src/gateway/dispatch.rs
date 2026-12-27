@@ -68,9 +68,10 @@ pub(super) async fn execute(
     s: AppState,
     run: Run,
     body: Value,
-    hermes: bool,
+    protocol: Protocol,
     profile: Value,
 ) -> Result<Response, Error> {
+    let hermes = protocol != Protocol::Web;
     let streaming = body["stream"] != false;
     let (tx, rx) = mpsc::channel(8);
     let out = Arc::new(Output {
@@ -94,6 +95,14 @@ pub(super) async fn execute(
         result=chat::prepare(&ctx,&body)=>result?,
         _=run.cancel.cancelled()=>return Err(stopped())
     };
+    // The workspace may have changed since the CLI credential was checked.
+    // Verify the actual target that will be passed to Workspace::open.
+    if protocol == Protocol::Cli
+        && (prepared["target"]["kind"] != "project"
+            || prepared["target"]["workspace"]["kind"] != "remote-vm")
+    {
+        return Err(Error::forbidden());
+    }
     drop(body);
     if !streaming {
         tokio::select! {

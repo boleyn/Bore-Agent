@@ -34,29 +34,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/skills/{id}", get(detail).patch(update).delete(remove))
 }
-fn frontmatter(content: &str) -> Value {
-    let mut lines = content.trim_start().lines();
-    if lines.next().map(str::trim) != Some("---") {
-        return Value::Null;
-    }
-    let mut header = String::new();
-    for line in lines {
-        if line.trim() == "---" {
-            return serde_yaml::from_str(&header).unwrap_or_default();
-        }
-        if header.len() + line.len() > 64 * 1024 {
-            return Value::Null;
-        }
-        header.push_str(line);
-        header.push('\n');
-    }
-    Value::Null
-}
-pub(crate) fn metadata(content: &str) -> (String, String) {
-    let front = frontmatter(content);
-    let field = |k: &str| front[k].as_str().unwrap_or("").trim().to_owned();
-    (field("name"), field("description"))
-}
+pub(crate) use bore_agent::skills::{frontmatter, metadata};
 async fn builtins(state: &AppState) -> Result<Vec<Value>, Error> {
     let mut result = vec![];
     let mut dirs = match fs::read_dir(state.root.join("skills")).await {

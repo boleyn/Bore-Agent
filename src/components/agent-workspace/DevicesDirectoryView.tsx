@@ -30,7 +30,7 @@ import {
   Download,
   Laptop,
   LayoutGrid,
-  Link2,
+  SquareTerminal,
   List,
   MoreHorizontal,
   Pencil,
@@ -56,14 +56,7 @@ import {
 } from "@shared/sandbox/cloudHostStatus";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 
-type PairedDeviceItem = {
-  remark?: string;
-  deviceId: string;
-  name: string;
-  platform: string;
-  online: boolean;
-  browserSupported?: boolean;
-};
+import { DeviceMenu, usePairedDevices, type PairedDeviceItem } from "./DeviceActions";
 
 type CloudHostInfo = {
   status: CloudHostStatus;
@@ -161,7 +154,7 @@ function createEmptyForm(kind: InfraResourceKind): ResourceFormState {
   };
 }
 
-export default function DevicesDirectoryView() {
+export default function DevicesDirectoryView({ openCliLogin = false }: { openCliLogin?: boolean }) {
   const toast = useToast();
 
   const drawer = useDrawer();
@@ -175,21 +168,8 @@ export default function DevicesDirectoryView() {
   const [loadingCloud, setLoadingCloud] = useState(true);
 
   // 本地设备
-  const [devices, setDevices] = useState<PairedDeviceItem[]>([]);
-  const [loadingDevices, setLoadingDevices] = useState(true);
-  const [listError, setListError] = useState("");
-  const [remarkTarget, setRemarkTarget] = useState<PairedDeviceItem | null>(null);
-  const [remark, setRemark] = useState("");
-  const [savingRemark, setSavingRemark] = useState(false);
-  const [revokeTarget, setRevokeTarget] = useState<PairedDeviceItem | null>(null);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [pairDialogOpen, setPairDialogOpen] = useState(false);
-  const [pairDialogTitle, setPairDialogTitle] = useState("连接本地设备");
-  const [pairMessage, setPairMessage] = useState("");
-  const [inviteLink, setInviteLink] = useState("");
-  const [pairingLocal, setPairingLocal] = useState(false);
+  const { devices, loadingDevices, listError, loadDevices, select, dialog } = usePairedDevices(openCliLogin);
 
-  // SSH & 数据库
   const [resources, setResources] = useState<InfraResourceItem[]>([]);
   const [loadingResources, setLoadingResources] = useState(true);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -212,23 +192,6 @@ export default function DevicesDirectoryView() {
       setCloudHost({ status: "unavailable" });
     } finally {
       setLoadingCloud(false);
-    }
-  }, []);
-
-  const loadDevices = useCallback(async (background = false) => {
-    if (!background) setLoadingDevices(true);
-    try {
-      const response = await fetch("/api/core/localDevice/manage", {
-        headers: withAuthHeaders({}),
-      });
-      if (!response.ok) throw new Error();
-      const data = (await response.json()) as { devices?: PairedDeviceItem[] };
-      setDevices(Array.isArray(data.devices) ? data.devices : []);
-      setListError("");
-    } catch {
-      setListError("设备列表加载失败，请刷新重试。");
-    } finally {
-      setLoadingDevices(false);
     }
   }, []);
 
@@ -259,13 +222,11 @@ export default function DevicesDirectoryView() {
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      refreshAll(false);
+      void loadCloudHost();
+      void loadResources();
     });
-    const timer = window.setInterval(() => {
-      void loadDevices(true);
-    }, 5000);
-    return () => { cancelAnimationFrame(frame); window.clearInterval(timer); };
-  }, [refreshAll, loadDevices]);
+    return () => cancelAnimationFrame(frame);
+  }, [loadCloudHost, loadResources]);
 
   const cloudMeta = getCloudHostStatusMeta(cloudHost?.status);
   const sshResources = useMemo(() => resources.filter((r) => r.kind === "ssh"), [resources]);
@@ -338,198 +299,6 @@ export default function DevicesDirectoryView() {
     });
   }, [allRows, category, searchQuery]);
 
-  // 本地设备操作
-  const saveRemark = async (device: PairedDeviceItem) => {
-    setSavingRemark(true);
-    try {
-      const response = await fetch("/api/core/localDevice/manage", {
-        method: "POST",
-        headers: withAuthHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({
-          action: "remark",
-          deviceId: device.deviceId,
-          remark: remark.trim(),
-        }),
-      });
-      if (!response.ok) throw new Error();
-      setRemarkTarget(null);
-      toast({ title: "备注已更新", status: "success" });
-      await loadDevices(true);
-    } catch {
-      toast({ title: "备注保存失败，请重试", status: "error" });
-    } finally {
-      setSavingRemark(false);
-    }
-  };
-
-  const revokeDeviceItem = async (device: PairedDeviceItem) => {
-    setRevokingId(device.deviceId);
-    try {
-      const response = await fetch("/api/core/localDevice/manage", {
-        method: "POST",
-        headers: withAuthHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ action: "revoke", deviceId: device.deviceId }),
-      });
-      if (!response.ok) throw new Error();
-      setRevokeTarget(null);
-      if (remarkTarget?.deviceId === device.deviceId) setRemarkTarget(null);
-      toast({ title: `已移除「${deviceDisplayName(device)}」`, status: "success" });
-      await loadDevices(true);
-    } catch {
-      toast({ title: "移除设备失败，请重试", status: "error" });
-    } finally {
-      setRevokingId(null);
-    }
-  };
-
-  const createInvite = async () => {
-    const response = await fetch("/api/core/localDevice/invite", {
-      method: "POST",
-      headers: withAuthHeaders({ "content-type": "application/json" }),
-      body: JSON.stringify({ action: "create" }),
-    });
-    if (!response.ok) throw new Error("无法创建邀请，请重试。");
-    return (await response.json()).code as string;
-  };
-
-  const inviteOtherDevice = async () => {
-    setPairDialogTitle("添加其他电脑");
-    setInviteLink("");
-    setPairMessage("正在生成授权链接…");
-    setPairDialogOpen(true);
-    try {
-      const code = await createInvite();
-      setInviteLink(window.location.origin + "/account/devices#connect=" + code);
-      setPairMessage(
-        "在另一台电脑打开伯仁连接器，选择「添加授权」并粘贴链接。链接 10 分钟内有效。"
-      );
-    } catch {
-      setPairMessage("无法创建邀请，请重试。");
-    }
-  };
-
-  const handlePairLocalBridge = async () => {
-    setPairDialogTitle("连接此电脑");
-    setInviteLink("");
-    setPairMessage("正在联系伯仁连接器…");
-    setPairDialogOpen(true);
-    setPairingLocal(true);
-    try {
-      const status = await fetch("http://127.0.0.1:13005/status")
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
-      if (status?.inviteDecision || !status) {
-        if (
-          status &&
-          devices.some(
-            (device) =>
-              device.deviceId === status.deviceId ||
-              status.deviceIds?.includes(device.deviceId)
-          )
-        ) {
-          setPairMessage("此电脑已在设备列表中。");
-          return;
-        }
-        const code = await createInvite();
-        setPairMessage("请在本机的伯仁连接器窗口确认账号授权。");
-        const result = await fetch("http://127.0.0.1:13005/invite", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ code, waitForDecision: true }),
-        });
-        if (result.status !== 404) {
-          if (!result.ok) {
-            throw new Error(
-              result.status === 403
-                ? "本机授权未完成，可以重试连接。"
-                : "连接器未能完成邀请，请重试。"
-            );
-          }
-          setPairMessage("连接器已接受请求，正在刷新设备列表…");
-          await loadDevices();
-          toast({ title: "已连接此电脑", status: "success" });
-          setPairDialogOpen(false);
-          return;
-        }
-      }
-      const bridgeRes = await fetch("http://127.0.0.1:13005/pair", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ nonce: crypto.randomUUID() }),
-      });
-      if (!bridgeRes.ok) {
-        const reason = (await bridgeRes.text()).trim();
-        const hints: Record<string, string> = {
-          no_pending_pairing: "配对已过期，请在连接器中重新连接后重试",
-          origin_not_allowed: "连接器的平台地址与当前网页不同，请检查连接设置",
-          invalid_request: "网页与连接器的配对协议不兼容，请更新连接器",
-          local_pairing_rejected: "本机配对已取消",
-        };
-        throw new Error(hints[reason] || `本机连接器配对失败（HTTP ${bridgeRes.status}）`);
-      }
-      const bridgeData = (await bridgeRes.json()) as {
-        deviceId?: string;
-        pairingId?: string;
-        confirmationCode?: string;
-        name?: string;
-      };
-      if (bridgeData.deviceId) {
-        await loadDevices();
-        toast({ title: "本机电脑已绑定", status: "success" });
-        setPairDialogOpen(false);
-        return;
-      }
-      if (!bridgeData.pairingId || !bridgeData.confirmationCode) {
-        throw new Error("本机配对桥返回格式异常");
-      }
-      const confirmRes = await fetch("/api/core/localDevice/pair", {
-        method: "POST",
-        headers: withAuthHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({
-          action: "confirm",
-          pairingId: bridgeData.pairingId,
-          confirmationCode: bridgeData.confirmationCode,
-          deviceLabel: bridgeData.name,
-        }),
-      });
-      if (!confirmRes.ok) {
-        const err = (await confirmRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || "绑定本机电脑失败");
-      }
-      toast({ title: "已绑定本机电脑", status: "success" });
-      await loadDevices();
-      setPairDialogOpen(false);
-    } catch (err) {
-      setPairMessage(
-        err instanceof TypeError
-          ? `无法联系连接器（127.0.0.1:13005）。请确认伯仁连接器已启动，并在连接设置中核对平台地址为 ${window.location.origin}`
-          : err instanceof Error
-            ? err.message
-            : "连接失败，请重试。"
-      );
-    } finally {
-      setPairingLocal(false);
-    }
-  };
-
-  const copyInviteLink = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-      toast({ title: "已复制邀请链接", status: "success" });
-    } catch {
-      toast({ title: "复制失败，请手动复制", status: "error" });
-    }
-  };
-
-  const downloadClient = () => {
-    const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
-    const url = isMac
-      ? "/downloads/AIStudio-Connector-macOS.dmg"
-      : "/downloads/AIStudio-Connector-Windows.zip";
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
-
-  // SSH & 数据库操作
   const openEditResource = (item: InfraResourceItem) => {
     setResourceForm({
       resourceId: item.resourceId,
@@ -637,11 +406,8 @@ export default function DevicesDirectoryView() {
 
   const renderAddMenuItems = () => (
     <MenuList>
-      <MenuItem icon={<Laptop size={17} />} onClick={() => void handlePairLocalBridge()}>
-        连接此电脑
-      </MenuItem>
-      <MenuItem icon={<Link2 size={17} />} onClick={() => void inviteOtherDevice()}>
-        添加其他电脑（授权链接）
+      <MenuItem icon={<Laptop size={17} />} onClick={() => select("pair")}>
+        连接电脑
       </MenuItem>
       <MenuItem icon={<Server size={17} />} onClick={() => setResourceForm(createEmptyForm("ssh"))}>
         添加服务器 (SSH)
@@ -652,8 +418,8 @@ export default function DevicesDirectoryView() {
       >
         添加数据库
       </MenuItem>
-      <MenuItem icon={<Download size={17} />} onClick={downloadClient}>
-        下载伯仁连接器
+      <MenuItem icon={<Download size={17} />} onClick={() => select("download")}>
+        下载 Bore CLI
       </MenuItem>
     </MenuList>
   );
@@ -684,44 +450,7 @@ export default function DevicesDirectoryView() {
     }
 
     if (row.rawDevice) {
-      const device = row.rawDevice;
-      return (
-        <Menu placement="bottom-end" isLazy>
-          <MenuButton
-            as={IconButton}
-            aria-label={`${row.name}更多操作`}
-            size="sm"
-            variant="ghost"
-            borderRadius="8px"
-            color="ink.secondary"
-            _hover={{ bg: "blackAlpha.100", color: "ink.primary" }}
-            icon={<MoreHorizontal size={18} />}
-          />
-          <MenuList minW="132px" py={1}>
-            <MenuItem
-              icon={<Pencil size={16} />}
-              fontSize="sm"
-              onClick={() => {
-                setRemarkTarget(device);
-                setRemark(device.remark || "");
-              }}
-            >
-              修改备注
-            </MenuItem>
-            <MenuItem
-              icon={<Trash2 size={16} />}
-              fontSize="sm"
-              color="red.500"
-              onClick={() => {
-                setRemarkTarget(null);
-                setRevokeTarget(device);
-              }}
-            >
-              移除设备
-            </MenuItem>
-          </MenuList>
-        </Menu>
-      );
+      return <DeviceMenu device={row.rawDevice} select={select} />;
     }
 
     if (row.rawResource) {
@@ -868,8 +597,7 @@ export default function DevicesDirectoryView() {
                   onClick={() => {
                     setCategory(row.category);
                     if (row.rawDevice) {
-                      setRemarkTarget(row.rawDevice);
-                      setRemark(row.rawDevice.remark || "");
+                      select({ kind: "remark", device: row.rawDevice });
                     } else if (row.rawResource) {
                       openEditResource(row.rawResource);
                     }
@@ -922,7 +650,7 @@ export default function DevicesDirectoryView() {
               />
             </HStack>
 
-            <HStack spacing={2.5}>
+            <HStack spacing={2.5} flexWrap="wrap">
               <InputGroup size="md" minW={0} w={{ base: "full", md: "200px" }}>
                 <InputLeftElement pointerEvents="none" color="ink.muted">
                   <Search size={16} />
@@ -966,6 +694,10 @@ export default function DevicesDirectoryView() {
                   />
                 </Tooltip>
               </HStack>
+              <Button size="sm" h="38px" borderRadius="full" variant="outline"
+                leftIcon={<SquareTerminal size={17} />} onClick={() => select("login")}>
+                CLI 登录
+              </Button>
               <Menu placement="bottom-end">
                 <MenuButton
                   as={Button}
@@ -979,7 +711,6 @@ export default function DevicesDirectoryView() {
                   rightIcon={<ChevronDown size={16} />}
                   _hover={{ bg: "#2a2a2a" }}
                   _active={{ bg: "#000000" }}
-                  isLoading={pairingLocal}
                 >
                   添加
                 </MenuButton>
@@ -1035,14 +766,14 @@ export default function DevicesDirectoryView() {
                   onClick={() => {
                     if (category === "ssh") setResourceForm(createEmptyForm("ssh"));
                     else if (category === "database") setResourceForm(createEmptyForm("database"));
-                    else void handlePairLocalBridge();
+                    else select("pair");
                   }}
                 >
                   {category === "ssh"
                     ? "添加服务器 (SSH)"
                     : category === "database"
                       ? "添加数据库"
-                      : "连接此电脑"}
+                      : "连接电脑"}
                 </Button>
               )}
             </Box>
@@ -1059,8 +790,8 @@ export default function DevicesDirectoryView() {
               >
                 <Box flex="2" minW={0}>名称</Box>
                 <Box flex="2.5" minW={0} display={{ base: "none", sm: "block" }}>连接信息</Box>
-                <Box w="110px" flexShrink={0}>状态</Box>
-                <Box w="76px" flexShrink={0} textAlign="right" />
+                <Box w={{ base: "94px", sm: "110px" }} flexShrink={0}>状态</Box>
+                <Box w={{ base: "64px", sm: "76px" }} flexShrink={0} textAlign="right" />
               </Flex>
 
               <VStack align="stretch" spacing={0}>
@@ -1083,9 +814,14 @@ export default function DevicesDirectoryView() {
                         >
                           {renderCategoryIcon(row.category, 16)}
                         </Box>
-                        <Text fontSize="15px" fontWeight="500" color="ink.primary" noOfLines={1}>
-                          {row.name}
-                        </Text>
+                        <Box minW={0}>
+                          <Text fontSize="15px" fontWeight="500" color="ink.primary" noOfLines={1}>
+                            {row.name}
+                          </Text>
+                          {row.rawDevice?.browserSupported && (
+                            <Text display={{ sm: "none" }} fontSize="12px" color="ink.secondary">支持本地浏览器</Text>
+                          )}
+                        </Box>
                       </HStack>
 
                       <Box flex="2.5" minW={0} pr={3} display={{ base: "none", sm: "block" }}>
@@ -1094,14 +830,14 @@ export default function DevicesDirectoryView() {
                         </Text>
                       </Box>
 
-                      <HStack w="110px" flexShrink={0} spacing={2}>
+                      <HStack w={{ base: "94px", sm: "110px" }} flexShrink={0} spacing={2}>
                         <Box boxSize="7px" borderRadius="full" bg={row.statusDotColor} />
                         <Text fontSize="12.5px" color="ink.secondary" noOfLines={1}>
                           {row.statusLabel}
                         </Text>
                       </HStack>
 
-                      <Box w="76px" flexShrink={0} textAlign="right">
+                      <Box w={{ base: "64px", sm: "76px" }} flexShrink={0} textAlign="right">
                         {renderRowActions(row)}
                       </Box>
                     </Flex>
@@ -1148,165 +884,7 @@ export default function DevicesDirectoryView() {
         </Box>
       </Box>
 
-      {/* 连接此电脑 / 添加其他电脑弹窗 */}
-      <AppDialog
-        isOpen={pairDialogOpen}
-        onClose={() => {
-          if (!pairingLocal) setPairDialogOpen(false);
-        }}
-        size="md"
-        title={pairDialogTitle}
-        footer={
-          <HStack spacing={2} justify="flex-end" w="full">
-            {!inviteLink && (
-              <Button
-                size="sm"
-                variant="outline"
-                isLoading={pairingLocal}
-                onClick={() => void handlePairLocalBridge()}
-              >
-                重试连接
-              </Button>
-            )}
-            <Button
-              size="sm"
-              bg="#111111"
-              color="white"
-              _hover={{ bg: "#2a2a2a" }}
-              isDisabled={pairingLocal}
-              onClick={() => setPairDialogOpen(false)}
-            >
-              完成
-            </Button>
-          </HStack>
-        }
-      >
-        <VStack align="stretch" spacing={3}>
-          {pairingLocal && (
-            <BoreLoading label={pairMessage || "正在联系伯仁连接器"} size={44} py={4} />
-          )}
-          {!pairingLocal && pairMessage && (
-            <Text role="status" color="ink.secondary" fontSize="sm">
-              {pairMessage}
-            </Text>
-          )}
-          {inviteLink && (
-            <HStack spacing={2}>
-              <Input
-                size="sm"
-                value={inviteLink}
-                isReadOnly
-                onClick={(e) => e.currentTarget.select()}
-                aria-label="邀请链接"
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                flexShrink={0}
-                onClick={() => void copyInviteLink()}
-              >
-                复制链接
-              </Button>
-            </HStack>
-          )}
-          {inviteLink &&
-            ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname) && (
-              <Text color="ink.muted" fontSize="xs">
-                连接其他电脑时，请从两台电脑都能访问的平台地址打开工作台并创建邀请。
-              </Text>
-            )}
-        </VStack>
-      </AppDialog>
-
-      {/* 修改本地设备备注弹窗 */}
-      <AppDialog
-        isOpen={Boolean(remarkTarget)}
-        onClose={() => {
-          if (!savingRemark) setRemarkTarget(null);
-        }}
-        size="sm"
-        title="修改设备备注"
-        footer={
-          <HStack spacing={2} justify="flex-end" w="full">
-            <Button
-              size="sm"
-              variant="ghost"
-              isDisabled={savingRemark}
-              onClick={() => setRemarkTarget(null)}
-            >
-              取消
-            </Button>
-            <Button
-              size="sm"
-              bg="#111111"
-              color="white"
-              _hover={{ bg: "#2a2a2a" }}
-              isLoading={savingRemark}
-              onClick={() => {
-                if (remarkTarget) void saveRemark(remarkTarget);
-              }}
-            >
-              保存
-            </Button>
-          </HStack>
-        }
-      >
-        <FormControl>
-          <FormLabel fontSize="xs" mb={1}>
-            电脑备注
-          </FormLabel>
-          <Input
-            size="sm"
-            placeholder="例如：办公 Mac"
-            maxLength={32}
-            autoFocus
-            value={remark}
-            onChange={(e) => setRemark(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && remarkTarget) {
-                e.preventDefault();
-                void saveRemark(remarkTarget);
-              }
-            }}
-          />
-        </FormControl>
-      </AppDialog>
-
-      {/* 移除本地设备确认弹窗 */}
-      <AppDialog
-        isOpen={Boolean(revokeTarget)}
-        onClose={() => {
-          if (!revokingId) setRevokeTarget(null);
-        }}
-        size="sm"
-        title="移除设备"
-        footer={
-          <HStack spacing={2} justify="flex-end" w="full">
-            <Button
-              size="sm"
-              variant="ghost"
-              isDisabled={Boolean(revokingId)}
-              onClick={() => setRevokeTarget(null)}
-            >
-              取消
-            </Button>
-            <Button
-              size="sm"
-              colorScheme="red"
-              isLoading={Boolean(revokingId)}
-              onClick={() => {
-                if (revokeTarget) void revokeDeviceItem(revokeTarget);
-              }}
-            >
-              确认移除
-            </Button>
-          </HStack>
-        }
-      >
-        <Text fontSize="sm" color="ink.secondary">
-          确定移除「{revokeTarget ? deviceDisplayName(revokeTarget) : ""}」？移除后如需使用需重新配对。
-        </Text>
-      </AppDialog>
+      {dialog}
 
       {/* 移除 SSH/数据库资源确认弹窗 */}
       <AppDialog

@@ -73,6 +73,18 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 用 `./local-docker.sh down` 停止服务并保留数据卷。遇到问题可查看[部署与排错](docs/deployment.md)，其中也有外接 MongoDB 和 S3 的配置。
 
+## 从终端使用 Bore
+
+在工作台「设备 → 下载 CLI」选择当前系统对应的单文件程序。管理员可用 `sh scripts/build-cli.sh` [生成下载文件](projects/local-device/DEVELOPMENT.md)。本机执行、云端对话和设备共享分别选择，详见 [Bore CLI 手册](projects/local-device/HANDBOOK.md)。
+
+| 场景 | 命令 | 工作位置 |
+| --- | --- | --- |
+| 读本地代码 | `bore run --read-only "项目如何测试"` | 当前目录，使用自己配置的模型 |
+| 从终端用云电脑 | `bore login http://127.0.0.1:18367` → 网页确认 → `bore cloud` | 授权的云项目，使用工作台的模型和 Hermes |
+| 从网页操作本机 | `bore connect .` → 粘贴邀请并确认 | 当前电脑，按 Ctrl+C 停止共享 |
+
+登录码有效期 10 分钟，只在自己的工作台输入。云端授权有效期 7 天，使用 `bore logout` 或在网页撤销。登录不开放本机目录。连接本机时，Shell 具有当前系统用户权限。
+
 ## 右侧工作区
 
 点击对话右上角的工作区按钮，点 **＋** 新建标签。想写文档，选「页面」。想看网站，直接在「搜索文件或输入 URL」中输入网址。
@@ -129,7 +141,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 | 任务 | 执行位置 | 源码入口 |
 | --- | --- | --- |
 | 在云项目里生成周报 | Rust 调度器唤醒账号专属容器。宿主为本轮启动官方 Hermes Agent，项目文件和记忆保存在用户卷 | [调度器](crates/bore-manager/) · [宿主](crates/bore-host/) · [Hermes](projects/hermes-runtime/runner.py) |
-| 编辑本机已有目录 | 配对[桌面连接器](projects/local-device/HANDBOOK.md)，由本机 Rust 智能体在授权目录中工作 | [Rust 智能体](crates/bore-agent/) · [独立 CLI](docs/agent-architecture.md#命令行独立运行) |
+| 编辑本机已有目录 | 配对[Bore CLI](projects/local-device/HANDBOOK.md)，由本机 Rust 智能体在授权目录中工作 | [Rust 智能体](crates/bore-agent/) · [独立 CLI](docs/agent-architecture.md#命令行独立运行) |
 | 保存并分享成果 | Rust 服务将页面、会话和访问权限存入 MongoDB，将附件和项目快照写入 S3 兼容存储 | [资料空间](crates/bore-server/src/library.rs) · [站点与分享](crates/bore-server/src/share.rs) |
 
 对外的 `/v1` 默认提供模型列表与文本对话。需要独立的 Hermes 会话、Runs 或 Python 插件时，可为外部客户端配置[独立 HTTP 网关](docs/hermes-migration.md#对外-http-接口)。该实例单独保存会话和文件。
@@ -148,13 +160,11 @@ bun test src
 bun run build
 ```
 
-要连同桌面连接器一起验证，请先安装 [Go 工具链](projects/local-device/go.mod)。在仓库根目录运行以下命令，让 Go 测试直接启动 Rust 宿主，检查授权目录、文件读写与本机插件。详见[桌面连接器开发指南](projects/local-device/DEVELOPMENT.md)。
+本机连接测试使用 Unix 伪终端启动真实的 Rust CLI，验证设备配对、子目录、文件分片读写、撤销与进程回收。详见[构建与验证](projects/local-device/DEVELOPMENT.md)。
 
 ```sh
 export BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host"
 cargo test --locked -p bore-server desktop_bridge -- --ignored
-(cd projects/local-device && go test ./...)
-node --test projects/local-device/packaging/build.test.mjs
 ```
 
 <details>
@@ -177,6 +187,6 @@ node --test projects/local-device/packaging/build.test.mjs
 | [架构与 API](docs/agent-architecture.md) | 请求时序、终端重连、工具扩展和连接器 |
 | [Hermes 运行与验收](docs/hermes-migration.md) | 运行时版本、技能、记忆隔离及网关配置 |
 | [上下文管理](docs/context-engineering.md) | 预算计算、工具发现与归档恢复 |
-| [桌面连接器手册](projects/local-device/HANDBOOK.md) | 配对电脑、授权目录和本机执行 |
+| [Bore CLI 手册](projects/local-device/HANDBOOK.md) | 配对电脑、授权目录和本机执行 |
 
 许可标注见 [package.json](package.json) 中的 Apache-2.0。

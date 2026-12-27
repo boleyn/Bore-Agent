@@ -68,7 +68,7 @@ export function parseWorkspaceRoute(
   if (pathname === "/skills") {
     return { view: "skills" };
   }
-  if (pathname === "/devices") {
+  if (pathname === "/devices" || pathname === "/account/devices") {
     return { view: "devices" };
   }
   if (pathname.startsWith("/c/")) {
@@ -125,6 +125,8 @@ export function buildWorkspaceLocation(
     extraQuery?: Record<string, string | string[] | undefined>;
   },
 ): WorkspaceLocation {
+  // The CLI sign-in link is a single-use entry into the regular workspace.
+  if (currentPathname === "/account/devices") currentPathname = "/";
   const { view, conversationId, extraQuery = {} } = options;
 
   const cleanExtra: Record<string, string | string[]> = {};

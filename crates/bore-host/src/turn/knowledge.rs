@@ -1,6 +1,7 @@
 //! Build a fresh, private skill tree for the SDK and retain only this user's
 //! memory roots. The caller supplies the authenticated project token, never a path.
 use anyhow::{Result, ensure};
+use bore_agent::skills::hermes_manifest;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -74,13 +75,17 @@ fn save_resource(root: &Path, relative: &str, text: &str) -> std::io::Result<boo
         .next_back()
         .expect("a split yields at least one element");
     let dir = parts.try_fold(root.to_owned(), |parent, part| directory(&parent, part))?;
+    write_private(&dir.join(filename), text)?;
+    Ok(true)
+}
+
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(0o600)
-        .open(dir.join(filename))?
-        .write_all(text.as_bytes())?;
-    Ok(true)
+        .open(path)?
+        .write_all(text.as_bytes())
 }
 
 fn stage_skills(profile: &Path, skills: Value) -> Result<Vec<Value>> {
@@ -90,11 +95,16 @@ fn stage_skills(profile: &Path, skills: Value) -> Result<Vec<Value>> {
         return Ok(staged);
     };
     for mut skill in skills {
-        let Some(name) = skill["name"].as_str() else {
+        if !skill.is_object() {
+            continue;
+        }
+        let resources = skill["resources"].take();
+        let (Some(name), Some(content)) = (skill["name"].as_str(), skill["content"].as_str())
+        else {
             continue;
         };
         // MAX_NAME_LENGTH in the pinned Hermes skills_tool.
-        if !component(name) || name.chars().count() > 64 || !skill["content"].is_string() {
+        if !component(name) || name.chars().count() > 64 {
             continue;
         }
         let folder = root.join(name);
@@ -105,8 +115,11 @@ fn stage_skills(profile: &Path, skills: Value) -> Result<Vec<Value>> {
         }
         // Hermes will parse and scan the manifest. A resource may never
         // supply another manifest or replace anything already staged.
+        let description = skill["description"].as_str().unwrap_or_default();
+        let manifest = hermes_manifest(name, description, content);
+        write_private(&folder.join("SKILL.md"), &manifest)?;
         let mut files = Vec::new();
-        if let Value::Object(mut resources) = skill["resources"].take() {
+        if let Value::Object(mut resources) = resources {
             // Resolve file vs. subdirectory conflicts consistently even if a
             // different workspace dependency enables serde_json/preserve_order.
             resources.sort_keys();
@@ -124,10 +137,60 @@ fn stage_skills(profile: &Path, skills: Value) -> Result<Vec<Value>> {
                 }
             }
         }
-        skill["resources"] = Value::from(files);
-        staged.push(skill);
+        // The SDK receives only a catalog. Manifest and resource bytes remain
+        // in the host's disposable profile, never duplicated on the wire.
+        staged.push(json!({"name":name,"builtin":skill["source"]=="builtin","resources":files}));
     }
     Ok(staged)
+}
+
+fn memory_prompt(prompt: &mut Value, parent: bool, writable: bool) {
+    let mut text = match prompt.take() {
+        Value::String(text) => text,
+        _ => String::new(),
+    };
+    text.push_str("\n\nMemory scope: 'memory' belongs only to this project. 'user' is shared across this account's projects, for durable user preferences only. Never save credentials, private project details in the user profile, or transient task progress.");
+    if writable {
+        text.push_str(
+            "\n\nUse memory for durable facts, including corrections and requests to forget.",
+        );
+    }
+    if parent {
+        text.push_str("\n\nUse session_search to look up details from earlier conversations in this project. Prefer user messages over assistant summaries when retrieving original facts.");
+    }
+    *prompt = Value::String(text);
+}
+
+fn prepare_memory(input: &mut Value, home: &Path) -> Result<()> {
+    input["memoryProject"] = Value::Null;
+    let legacy = input["legacyMemory"].take();
+    let Some(token) = input["projectToken"].as_str().filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    if input["memoryEnabled"] == false {
+        return Ok(());
+    }
+    input["memoryProject"] = json!(memory_root(home, token)?);
+    let parent = input["isSubagent"] != true;
+    let mode = input["permissionMode"].as_str().unwrap_or("default");
+    let writable = parent && matches!(mode, "default" | "goal");
+    if parent && mode == "plan" && input["executionPrompt"].is_string() {
+        memory_prompt(&mut input["executionPrompt"], true, true);
+    }
+    memory_prompt(&mut input["systemPrompt"], parent, writable);
+
+    // Both legacy files were project-local. Import them into project memory
+    // only, under the SDK's lock and security scanning in ProjectMemory.
+    if writable && legacy.is_object() {
+        let entries: Vec<_> = ["memory", "user"]
+            .into_iter()
+            .flat_map(|key| legacy[key].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .collect();
+        input["legacyMemory"] = json!(entries);
+    }
+    Ok(())
 }
 
 pub(super) fn prepare(mut input: Value, home: &Path, scratch: &Path) -> Result<Value> {
@@ -138,12 +201,7 @@ pub(super) fn prepare(mut input: Value, home: &Path, scratch: &Path) -> Result<V
     let profile = scratch.canonicalize()?.join("profile");
     fs::DirBuilder::new().mode(0o700).create(&profile)?;
     input["knowledgeProfile"] = json!(profile);
-    input["memoryProject"] = Value::Null;
-    if input["memoryEnabled"] != false
-        && let Some(token) = input["projectToken"].as_str().filter(|s| !s.is_empty())
-    {
-        input["memoryProject"] = json!(memory_root(home, token)?);
-    }
+    prepare_memory(&mut input, home)?;
     let skills = input["skills"].take();
     input["skills"] = if input["skillsEnabled"] == false {
         json!([])
@@ -249,7 +307,20 @@ mod tests {
             "safe"
         );
         assert_eq!(fs::read_to_string(folder.join("data")).unwrap(), "first");
-        assert!(!folder.join("SKILL.md").exists());
+        let manifest = folder.join("SKILL.md");
+        let staged = fs::read_to_string(&manifest).unwrap();
+        assert_eq!(
+            bore_agent::skills::metadata(&staged),
+            ("项目 guide".into(), "项目 guide".into())
+        );
+        assert!(staged.ends_with("\nuse it"));
+        assert_eq!(
+            manifest.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(skills[0].get("content").is_none());
+        assert!(!skills[0]["builtin"].as_bool().unwrap());
+        assert!(write_private(&manifest, "replacement").is_err());
         assert!(!folder.join("a").exists());
         assert!(!root.join("escape").exists());
         assert!(!save_resource(&folder, &"a".repeat(256), "bad").unwrap());
@@ -259,6 +330,42 @@ mod tests {
         assert!(!home.path().join("file").exists());
         drop(scratch);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn authorization_controls_imports_and_both_prompts() {
+        let home = tempdir().unwrap();
+        for (mode, child, writable) in [
+            ("default", false, true),
+            ("goal", false, true),
+            ("plan", false, false),
+            ("default", true, false),
+        ] {
+            let mut input = json!({"projectToken":"alpha","isSubagent":child,"permissionMode":mode,
+                "legacyMemory":{"memory":["first","",25],"user":["second"]},
+                "systemPrompt":"Start.","executionPrompt":"Execute."});
+            prepare_memory(&mut input, home.path()).unwrap();
+            let prompt = input["systemPrompt"].as_str().unwrap();
+            assert!(prompt.starts_with("Start.") && prompt.contains("Memory scope"));
+            assert_eq!(prompt.contains("Use memory"), writable);
+            assert_eq!(prompt.contains("session_search"), !child);
+            if mode == "plan" {
+                assert!(
+                    input["executionPrompt"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Use memory")
+                );
+            }
+            assert_eq!(
+                input["legacyMemory"],
+                if writable {
+                    json!(["first", "second"])
+                } else {
+                    Value::Null
+                }
+            );
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod context;
 pub mod mcp;
 mod model;
 pub mod planning;
+pub mod skills;
 mod turn;
 
 pub use context::groups as conversation_groups;

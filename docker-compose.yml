@@ -54,6 +54,7 @@ services:
 
     volumes:
       - ./config:/app/config:ro
+      - ./.aistudio/device-downloads:/app/public/downloads:ro
       - ./data/projects:/app/data/projects
       - ./data/customization:/app/data/customization
       - ./data/sandboxes:/app/.aistudio/sandboxes

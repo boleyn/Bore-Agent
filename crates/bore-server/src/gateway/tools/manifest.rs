@@ -11,8 +11,7 @@ struct Definition {
 }
 
 static DEFINITIONS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
-    let mut all: Vec<Value> =
-        serde_json::from_str(include_str!("definitions.json")).expect("invalid tool manifest");
+    let mut all = bore_agent::catalog::definitions();
     let mut device = all
         .iter()
         .find(|tool| tool["name"] == "Bash")

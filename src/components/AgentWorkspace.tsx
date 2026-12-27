@@ -583,7 +583,7 @@ export default function AgentWorkspace({
       });
       selectDeviceAccess(projectToken, { kind: "connector", deviceId, grantId: grant.grantId });
     } catch {
-      toast({ title: "无法访问这台电脑，请确认连接器在线并在本机批准", status: "warning" });
+      toast({ title: "无法访问这台电脑，请检查 bore connect 是否正在运行，并在终端确认授权", status: "warning" });
     } finally {
       setRequestingDeviceAccess(false);
     }
@@ -949,7 +949,7 @@ export default function AgentWorkspace({
           }}
         />
       )}
-      {(activeNav === "devices" || drawer.shown("devices")) && <DevicesDirectoryView />}
+      {(activeNav === "devices" || drawer.shown("devices")) && <DevicesDirectoryView openCliLogin={router.pathname === "/account/devices"} />}
 
       {(activeNav === "plugins" || activeNav === "skills" || drawer.shown("plugins")) && (
         <CustomizeView
@@ -1396,10 +1396,13 @@ export default function AgentWorkspace({
                         void fetchPairedDevices();
                       }
                     }}>
-                    <Text noOfLines={1}>{newWorkspaceWorkdir || "选择文件夹"}</Text>
+                    <Text noOfLines={1}>{newWorkspaceWorkdir || "使用 CLI 连接目录"}</Text>
                   </Button>
                 </Box>
               </HStack>
+              <Text color="ink.secondary" fontSize="sm">
+                默认使用 bore connect 指定的目录，也可选择其中的子文件夹。
+              </Text>
               {choosingFolderDevice && !newWorkspaceDeviceId && (
                 <VStack align="stretch" spacing={1}>
                   {pairedDevices.filter(device => device.online).map(device => (

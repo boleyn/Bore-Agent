@@ -9,7 +9,6 @@ from pathlib import Path
 
 from agent.runtime_scope import bind_profile_scope
 from agent.skill_utils import is_quarantined_project_skill, parse_frontmatter
-from hermes_yaml import safe_dump
 from tools import memory_tool, skills_tool
 
 
@@ -34,7 +33,7 @@ class ProjectMemory(memory_tool.MemoryStore):
             raise ValueError("Unsafe Hermes memory file")
         return path
 
-    def migrate(self, legacy: dict):
+    def migrate(self, legacy: list[str]):
         # Both files used to be project-local. Never put old USER.md entries into
         # the account-wide profile. A forgotten entry must stay forgotten even if
         # the old server still attaches the historical files to the next turn.
@@ -42,30 +41,19 @@ class ProjectMemory(memory_tool.MemoryStore):
         with self._file_lock(marker):
             if marker.exists() or marker.is_symlink():
                 return
-            skipped = 0
-            for target in ("memory", "user"):
-                entries = legacy.get(target)
-                if isinstance(entries, list):
-                    for text in entries:
-                        if isinstance(text, str) and text.strip():
-                            if not self.add("memory", text).get("success"):
-                                skipped += 1
+            skipped = sum(not self.add("memory", text).get("success") for text in legacy)
             if skipped:
                 logging.warning("Hermes rejected %d legacy entries. Original files retained.", skipped)
             marker.touch(mode=0o600, exist_ok=False)
 
 
-def _manifest(skill: dict) -> str:
-    # Reading a skill must not invoke the package manager or inline shell.
-    # Keep Hermes' metadata, including supported platforms and linked files.
-    content = skill["content"]
-    meta, body = parse_frontmatter(content)
-    if meta.get("name") == skill["name"] and meta.get("description") and "deps" not in meta:
-        return content
-    meta.pop("deps", None)
-    meta["name"] = skill["name"]
-    meta["description"] = skill.get("description") or meta.get("description") or skill["name"]
-    return "---\n" + safe_dump(meta, sort_keys=False) + "---\n" + body
+def _safe_manifest(path: Path, name: str) -> bool:
+    # The SDK interprets YAML 1.1 and can request packages even with
+    # preprocess=False. Check its actual interpretation before every load.
+    if not path.is_file() or path.resolve() != path:
+        return False
+    meta, _ = parse_frontmatter(path.read_text(encoding="utf-8-sig"))
+    return meta.get("name") == name and "deps" not in meta
 
 
 class Knowledge:
@@ -87,11 +75,11 @@ class Knowledge:
                 raise ValueError("Unsafe knowledge profile")
             self.stack.enter_context(bind_profile_scope(self.profile, hydrate_secrets=False))
             if self.skills_enabled:
-                self._mount_skills()
+                self._scan_skills()
             if project := self.start.get("memoryProject"):
                 self.store = ProjectMemory(project)
                 legacy = self.start.get("legacyMemory")
-                if self._can_write(self.start.get("permissionMode", "default")) and isinstance(legacy, dict) and legacy:
+                if self._can_write(self.start.get("permissionMode", "default")) and isinstance(legacy, list) and legacy:
                     self.store.migrate(legacy)
                 self.store.load_from_disk()
             return self
@@ -105,17 +93,15 @@ class Knowledge:
     def _can_write(self, mode: str) -> bool:
         return self.store is not None and not self.start.get("isSubagent") and mode in ("default", "goal")
 
-    def _mount_skills(self):
+    def _scan_skills(self):
         root = self.profile / "skills"
         for index, item in enumerate(self.start["skills"]):
             name = item["name"]
             folder = root / name
-            if folder.resolve(strict=True) != folder or folder.parent != root:
-                raise ValueError("Unsafe staged skill")
             manifest = folder / "SKILL.md"
-            with manifest.open("x", encoding="utf-8") as file:
-                file.write(_manifest(item))
-            if item.get("source") != "builtin" and is_quarantined_project_skill(manifest):
+            if folder.parent != root or not _safe_manifest(manifest, name):
+                raise ValueError("Unsafe staged skill")
+            if not item["builtin"] and is_quarantined_project_skill(manifest):
                 # Quarantined skills are not part of the native search tree.
                 folder.rename(self.profile / f"blocked-{index}")
                 continue
@@ -180,26 +166,17 @@ class Knowledge:
             if resource is not None and (not isinstance(resource, str) or resource not in self.resources[skill]):
                 return _error("Skill file is not available.")
             folder = self.profile / "skills" / skill
-            paths = [folder / "SKILL.md"]
+            if not self._private_roots() or not _safe_manifest(folder / "SKILL.md", skill):
+                return _error("Unsafe skill manifest.")
             if resource:
-                paths.append(folder / resource)
-            if not self._private_roots() or any(not p.is_file() or p.resolve() != p for p in paths):
-                return _error("Unsafe skill path.")
+                path = folder / resource
+                if not path.is_file() or path.resolve() != path:
+                    return _error("Unsafe skill path.")
             return skills_tool.skill_view(skill, file_path=resource, preprocess=False)
 
     def prompt(self, *, include_index: bool = True) -> str:
         sections = []
         if self.store is not None:
-            sections.append(
-                "Memory scope: 'memory' belongs only to this project. 'user' is shared across this "
-                "account's projects, for durable user preferences only. Never save credentials, "
-                "private project details in the user profile, or transient task progress."
-            )
-            if self._can_write(self.start.get("permissionMode", "default")):
-                sections.append("Use memory for durable facts, including corrections and requests to forget.")
-            if not self.start.get("isSubagent"):
-                sections.append("Use session_search to look up details from earlier conversations in this project. "
-                                "Prefer user messages over assistant summaries when retrieving original facts.")
             for target in ("user", "memory"):
                 if block := self.store.format_for_system_prompt(target):
                     sections.append(block)
@@ -213,11 +190,9 @@ class Knowledge:
                 sections.append("<available_skills>\n" + self.index + "\n</available_skills>")
             selected = self.start.get("selectedSkills")
             if isinstance(selected, list):
-                by_name = {n.lower(): n for n in self.resources}
-                names = dict.fromkeys(
-                    by_name[n.strip().lower()] for n in selected
-                    if isinstance(n, str) and n.strip().lower() in by_name
-                )
+                # The gateway canonicalizes selections. Keep only names that
+                # also passed the SDK scan and the platform/visibility checks.
+                names = dict.fromkeys(n for n in selected if isinstance(n, str) and n in self.resources)
                 if names:
                     sections.append(
                         "The user selected these skills. You must call skill_view for each one "

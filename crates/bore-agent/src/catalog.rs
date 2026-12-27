@@ -7,6 +7,10 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 mod lexical;
 
+pub fn definitions() -> Vec<Value> {
+    serde_json::from_str(include_str!("definitions.json")).expect("invalid tool manifest")
+}
+
 #[derive(Deserialize)]
 struct Disclosure {
     core: Vec<String>,

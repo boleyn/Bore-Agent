@@ -72,6 +72,7 @@ async fn launch(mut cmd: Command, input: Value, host: &Bridge) -> Result<Value, 
         .env_clear()
         .env("HOME", home)
         .env("HERMES_HOME", &dir)
+        .env("HERMES_DISABLE_LAZY_INSTALLS", "1")
         .env("TMPDIR", scratch.path())
         .env("LANG", "C.UTF-8")
         .env("PATH", "/opt/hermes/venv/bin:/usr/local/bin:/usr/bin:/bin")

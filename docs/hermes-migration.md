@@ -2,7 +2,7 @@
 
 # 云电脑中的 Hermes Agent
 
-新建云电脑项目即可使用官方 Hermes Agent。每轮请求都在当前账号的容器里启动 `AIAgent.run_conversation()`，由 Hermes 调用模型、选择工具并处理结果。Bore 沿用原有的项目权限、模型中继、审批和文件交付流程。桌面连接器、本机目录和独立 CLI 继续使用 Rust 智能体。
+新建云电脑项目即可使用官方 Hermes Agent。每轮请求都在当前账号的容器里启动 `AIAgent.run_conversation()`，由 Hermes 调用模型、选择工具并处理结果。Bore 沿用原有的项目权限、模型中继、审批和文件交付流程。从终端运行 `bore cloud` 时也会进入这个云项目。独立运行 `bore run` 或通过 `bore connect` 接入本机项目时，使用的是本机上的 Rust 智能体。
 
 ![按工作区选择运行时，虚线为可选的外部 HTTP 转发](images/runtime.svg)
 
@@ -35,7 +35,7 @@ print(AIAgent.__module__, memory_tool.__file__, skills_tool.__file__)'
 | 记住项目约定 | `memory`，目标 `memory` | 当前项目，例如指标定义与构建命令 |
 | 找回说过的话 | `session_search` | 当前项目或技能下的其他有效会话 |
 
-[Rust 技能目录](../crates/bore-server/src/skills/runtime.rs)按账号和项目列出可用技能。[Rust 网关](../crates/bore-server/src/gateway/knowledge.rs)按本轮权限组装技能清单。[云端 Rust 宿主](../crates/bore-host/src/turn/knowledge.rs)准备临时资源目录和持久记忆目录，官方 Hermes 读取技能说明、执行模型循环并管理长期记忆。
+[共享的 Rust 解析器](../crates/bore-agent/src/skills.rs)处理本地 CLI 和云项目的技能说明及元数据。[Rust 技能目录](../crates/bore-server/src/skills/runtime.rs)按账号和项目列出可用技能。[Rust 网关](../crates/bore-server/src/gateway/knowledge.rs)按本轮权限组装技能清单。[云端 Rust 宿主](../crates/bore-host/src/turn/knowledge.rs)准备临时资源目录和持久记忆目录，官方 Hermes 读取技能说明、执行模型循环并管理长期记忆。
 
 **技能按需加载。** 选择某项技能后，系统提示会要求模型先用 `skill_view` 阅读说明。技能文件只在本轮开放，读取说明不会自动安装依赖或执行其中的命令。计划模式和子代理可读取已有记忆，无法通过 `memory` 修改它。执行或目标模式下可要求智能体新增、纠正和删除记忆。记忆在下一轮重新载入。请勿保存密码或 API 密钥。
 

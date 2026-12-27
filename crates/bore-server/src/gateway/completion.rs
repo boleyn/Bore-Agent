@@ -13,6 +13,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input<'a> {
+    #[serde(default)]
     model: &'a str,
     #[serde(default)]
     stream: bool,
@@ -27,11 +28,15 @@ struct Message<'a> {
 }
 
 #[allow(clippy::result_large_err)]
-pub(super) fn validate(body: &mut Value, h: &HeaderMap) -> Result<(), Response> {
+pub(super) fn validate(
+    body: &mut Value,
+    h: &HeaderMap,
+    allow_default: bool,
+) -> Result<(), Response> {
     if !h.contains_key("x-hermes-session-id")
         && !h.contains_key("x-hermes-session-key")
         && let Ok(input) = Input::deserialize(&*body)
-        && !input.model.trim().is_empty()
+        && (!input.model.trim().is_empty() || (allow_default && body.get("model").is_none()))
         && input
             .messages
             .iter()
@@ -165,7 +170,7 @@ mod tests {
             {"role":"assistant","content":"二"},{"role":"user","content":"三"}
         ]});
         let h = HeaderMap::new();
-        validate(&mut body, &h).unwrap();
+        validate(&mut body, &h, false).unwrap();
         assert_eq!(body["stream"], false);
         assert_eq!(body["model"], "demo");
         for (k, v) in [
@@ -184,7 +189,7 @@ mod tests {
         ] {
             let mut bad = body.clone();
             bad[k] = v;
-            let err = validate(&mut bad, &h).unwrap_err();
+            let err = validate(&mut bad, &h, false).unwrap_err();
             assert_eq!(err.status(), StatusCode::BAD_REQUEST);
             let payload = axum::body::to_bytes(err.into_body(), 1024).await.unwrap();
             assert_eq!(
@@ -195,9 +200,31 @@ mod tests {
         for header in ["x-hermes-session-key", "x-hermes-session-id"] {
             let mut h = HeaderMap::new();
             h.insert(header, "".parse().unwrap());
-            assert!(validate(&mut body, &h).is_err());
+            assert!(validate(&mut body, &h, false).is_err());
         }
     }
+    #[test]
+    fn cli_allows_an_omitted_model_but_no_workspace_override() {
+        let h = HeaderMap::new();
+        let mut body = json!({"messages":[{"role":"user","content":"你好"}]});
+        assert!(validate(&mut body, &h, false).is_err());
+        validate(&mut body, &h, true).unwrap();
+        assert_eq!(body["model"], "");
+        assert_eq!(body["stream"], false);
+        body["model"] = json!("demo");
+        for key in [
+            "token",
+            "projectToken",
+            "deviceAccess",
+            "conversationId",
+            "channel",
+        ] {
+            let mut input = body.clone();
+            input[key] = json!("override");
+            assert!(validate(&mut input, &h, true).is_err());
+        }
+    }
+
     #[test]
     fn stream_has_one_id_no_internal_details_no_duplicate_text_and_one_terminator() {
         let mut c = Completion::new("demo", true);

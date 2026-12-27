@@ -22,6 +22,13 @@ mod workspace;
 use dispatch::Context;
 mod web_preview;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Protocol {
+    Web,
+    Stateless,
+    Cli,
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -114,7 +121,7 @@ async fn conversation(State(s): State<AppState>, req: Request) -> Result<Respons
     let bytes = to_bytes(data, if side { 2 << 20 } else { 16 << 20 })
         .await
         .map_err(|_| Error::new(StatusCode::PAYLOAD_TOO_LARGE, "请求过大"))?;
-    let mut b: Value = if bytes.is_empty() {
+    let b: Value = if bytes.is_empty() {
         json!({})
     } else {
         serde_json::from_slice(&bytes).map_err(|_| Error::bad("JSON 格式无效"))?
@@ -166,30 +173,48 @@ async fn conversation(State(s): State<AppState>, req: Request) -> Result<Respons
         )
         .await;
     }
-    let chat = if hermes {
-        if let Err(e) = completion::validate(&mut b, &parts.headers) {
-            return Ok(e);
-        }
-        history::new_id()
-    } else {
-        if b["stream"] == false {
-            return Err(Error::bad("v2 chat requires stream=true"));
-        }
-        b["conversation_id"]
-            .as_str()
-            .or_else(|| b["conversationId"].as_str())
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{kind}-{token}"))
-    };
+    if hermes {
+        return stateless(s, u, token, &parts.headers, b, Protocol::Stateless).await;
+    }
+    if b["stream"] == false {
+        return Err(Error::bad("v2 chat requires stream=true"));
+    }
+    let chat = b["conversation_id"]
+        .as_str()
+        .or_else(|| b["conversationId"].as_str())
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{kind}-{token}"));
     let profile = models::profile(&s, &u, &b).await?;
     let run = runs::Run::start(runs::Scope {
         user: uid,
         token,
         chat,
     });
-    dispatch::execute(s, run, b, hermes, profile).await
+    dispatch::execute(s, run, b, Protocol::Web, profile).await
 }
+
+pub(crate) async fn stateless(
+    s: AppState,
+    user: Document,
+    token: String,
+    headers: &HeaderMap,
+    mut body: Value,
+    protocol: Protocol,
+) -> Result<Response, Error> {
+    if let Err(e) = completion::validate(&mut body, headers, protocol == Protocol::Cli) {
+        return Ok(e);
+    }
+    let profile = models::profile(&s, &user, &body).await?;
+    body["model"] = profile["id"].clone();
+    let run = runs::Run::start(runs::Scope {
+        user: id(&user)?,
+        token,
+        chat: history::new_id(),
+    });
+    dispatch::execute(s, run, body, protocol, profile).await
+}
+
 pub async fn render(s: &AppState, req: Request) -> Result<Response, Error> {
     let (mut parts, body) = req.into_parts();
     let path = parts

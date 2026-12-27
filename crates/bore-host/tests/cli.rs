@@ -54,6 +54,10 @@ async fn completion(
 }
 
 async fn cli(root: &Path, app: Router) -> Output {
+    command(root, app, &["run", "save and read"]).await
+}
+
+async fn command(root: &Path, app: Router, args: &[&str]) -> Output {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
     let task = tokio::spawn(async move {
@@ -64,7 +68,8 @@ async fn cli(root: &Path, app: Router) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bore-host"))
             .kill_on_drop(true)
             .current_dir(root)
-            .args(["run", "save and read"])
+            .args(args)
+            .env_remove("BORE_HOST_MCP_CONFIG")
             .env("BORE_MODEL_BASE_URL", format!("http://{addr}/v1/"))
             .env("BORE_MODEL_NAME", "mock-model")
             .env("BORE_MODEL_KEY", "fixture-token")
@@ -133,4 +138,41 @@ async fn failed_model_does_not_echo_private_provider_diagnostics() {
     let out = cli(dir.path(), app).await;
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("model_http_401"));
+}
+
+#[tokio::test]
+async fn explicit_local_skill_and_read_only_policy_apply_to_tool_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let skill = dir.path().join("skills/review");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: review\ndescription: Check edits\n---\nREVIEW_INSTRUCTIONS",
+    )
+    .unwrap();
+    let other = dir.path().join("skills/other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("SKILL.md"), "UNSELECTED_INSTRUCTIONS").unwrap();
+    let requests = Requests::default();
+    let app = Router::new()
+        .route("/v1/chat/completions", post(completion))
+        .with_state(requests.clone());
+    let out = command(
+        dir.path(),
+        app,
+        &["run", "--skill", "review", "--read-only", "check"],
+    )
+    .await;
+    assert!(out.status.success());
+    let requests = requests.lock().unwrap();
+    let body = &requests[0];
+    let prompt = body["messages"][0]["content"].as_str().unwrap();
+    assert!(prompt.contains("REVIEW_INSTRUCTIONS"));
+    assert!(!prompt.contains("UNSELECTED_INSTRUCTIONS"));
+    assert!(body["tools"].as_array().unwrap().iter().all(|t| matches!(
+        t["function"]["name"].as_str(),
+        Some("Read" | "Glob" | "Grep")
+    )));
+    assert!(!dir.path().join("example.txt").exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[Write] failed"));
 }
