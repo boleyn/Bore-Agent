@@ -75,7 +75,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 ## 从终端使用 Bore
 
-在工作台「设备 → 下载 CLI」选择当前系统对应的单文件程序。管理员可用 `sh scripts/build-cli.sh` [生成下载文件](projects/local-device/DEVELOPMENT.md)。本机执行、云端对话和设备共享分别选择，详见 [Bore CLI 手册](projects/local-device/HANDBOOK.md)。
+在工作台「设备 → 下载 CLI」选择当前系统对应的单文件程序。下载包需由管理员[单独构建并发布](docs/deployment.md#发布-cli-和配置反向代理)。Mac 版先配置[固定签名身份](projects/local-device/DEVELOPMENT.md#macos-升级签名)。本机执行、云端对话和设备共享分别选择，详见 [Bore CLI 手册](projects/local-device/HANDBOOK.md)。
 
 | 场景 | 命令 | 工作位置 |
 | --- | --- | --- |
@@ -183,7 +183,7 @@ cargo test --locked -p bore-server desktop_bridge -- --ignored
 | 文档 | 适合查阅 |
 | --- | --- |
 | [工作台指南](docs/workspace.md) | 项目、设备、模板、账号设置和交付流程 |
-| [部署与排错](docs/deployment.md) | 容器权限、数据卷、升级、模型和存储配置 |
+| [部署与排错](docs/deployment.md) | 容器权限、数据卷、升级、模型、存储和[文件与终端验收](docs/deployment.md#文件与终端验收) |
 | [架构与 API](docs/agent-architecture.md) | 请求时序、终端重连、工具扩展和连接器 |
 | [Hermes 运行与验收](docs/hermes-migration.md) | 运行时版本、技能、记忆隔离及网关配置 |
 | [上下文管理](docs/context-engineering.md) | 预算计算、工具发现与归档恢复 |

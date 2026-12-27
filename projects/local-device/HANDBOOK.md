@@ -21,6 +21,12 @@ install -m 755 bore "$HOME/.local/bin/bore"
 
 Windows 在 PowerShell 中运行 `.\bore.exe --help`，也可把文件放进 PATH 中的目录。无需启动桌面应用、后台托盘或本地 HTTP 服务。私有部署若还没有安装包，管理员可按[构建说明](DEVELOPMENT.md)生成。请只使用可信来源的二进制文件。
 
+### 升级已配对的设备
+
+先保存终端里的工作。在运行 `bore connect` 的终端按 Ctrl+C，按上面的下载步骤更新程序。用 `command -v bore`（Windows 用 `Get-Command bore`）确认实际执行的是刚安装的文件，再用 `bore status` 检查原有登录和配对状态。回到原项目目录执行 `bore connect .`，核对账号和路径后确认。无需运行 `bore disconnect` 或 `bore logout`。
+
+在网页上按[文件与终端验收](../../docs/deployment.md#文件与终端验收)检查主机与路径。如果原终端提示会话已结束，点「启动新会话」。
+
 ### 在 Mac 上升级
 
 请从同一可信来源获取新版本，替换原位置的 `bore`。默认配置下，登录会话和设备配对分别保存在 macOS 钥匙串中。首次从旧临时签名升级时，系统可能分别提示授权。核对来源和程序后，选择「始终允许」，后续使用相同签名身份的更新就能继续读取。无需删除 `~/.bore` 或重新配对。如每次更新都要求授权，请管理员检查[构建签名](DEVELOPMENT.md#macos-升级签名)。

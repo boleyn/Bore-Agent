@@ -93,6 +93,17 @@ sequenceDiagram
 
 打开普通 HTTPS 网页时，工作区通过[网页预览接口](../crates/bore-server/src/gateway/web_preview.rs)检查允许嵌入的响应头。服务端只向公开地址发起 HEAD 请求，地址不包含查询参数和片段，不转发用户凭据。检测到网站禁止嵌入时提供「复制网址」。服务端无法判断时，已知拒绝嵌入的 GitHub 站点会提示复制网址，其他网站由浏览器在隔离框架中直接加载并执行网站的安全策略。百度搜索脚本需要访问站点自身的 Cookie 和存储，只有跨域的 `https://www.baidu.com` 和 `https://baidu.com` 额外启用 `allow-same-origin`。工作区无法读取跨域网页内部跳转后的地址、表单或滚动位置。
 
+### 项目文件
+
+[实时文件接口](../crates/bore-server/src/projects/code.rs)通过 `GET /api/code` 的 `workspace-files` 和 `workspace-view` 操作列出最近文件、读取指定内容。[服务端](../crates/bore-server/src/devices/files.rs)根据登录用户和项目记录选择主机。
+
+| 项目类型 | 读取路径 |
+| --- | --- |
+| 云电脑 `remote-vm` | 通过[云电脑连接](../crates/bore-server/src/cloud/workspace.rs)读取终端所在的项目目录。目录不存在时才用快照初始化。已有目录即使为空也直接读取 |
+| 已配对设备 `connector` | 通过[项目目录授权](../crates/bore-server/src/devices/project.rs)向同一台设备发送请求。设备离线、授权被撤销或旧 CLI 未声明文件能力时返回错误 |
+
+两种主机复用[文件筛选和分块读取](../crates/bore-host/src/device/files.rs)。列表只返回元数据，读取时每块最多 512 KiB。传输过程中发现大小或修改时间改变，服务端会中止这次预览。归档版本仍从对象存储读取。部署后按[文件与终端验收](deployment.md#文件与终端验收)检查。
+
 ### 项目终端
 
 在右侧工作区点「＋」→「终端」，即可在当前项目目录打开交互式 Shell。云项目使用容器内的 Bash。本机项目使用已配对设备上的登录 Shell，例如 macOS 的 zsh。给对话临时添加另一台设备不会改变项目终端的位置。输入 `tty`、`pwd -P`、`stty size` 可以查看终端设备、真实路径和行列数。
@@ -101,7 +112,7 @@ sequenceDiagram
 - [Rust 终端接口](../crates/bore-server/src/terminal.rs)将终端会话同时绑定到当前账号和项目，由对应主机[分配伪终端](../crates/bore-host/src/pty.rs)。键盘输入直接交给 Shell 执行，无需模型调用。云端 Bash 返回提示符时，工作区检查并同步项目文件变更。
 - [本机终端](../crates/bore-server/src/devices/pty.rs)通过 CLI 的出站 WebSocket 复用项目设备授权。服务端校验账号、设备、项目、目录和授权版本，连接器只在获准目录启动 Shell。文件直接写入本机磁盘。命令以当前系统用户的权限运行，可以访问该用户有权读写的项目外路径。
 - 刷新网页时，工作区按项目和对话恢复终端标签，重新连接原 Shell。当前目录、环境变量和前台任务都留在原进程。[回放缓冲区](../crates/bore-server/src/terminal/replay.rs)在服务端内存中为每个会话保留最近 512 KiB 的终端输出。浏览器按字节位置接收后续输出，回放历史时关闭输入，避免重复执行命令。
-- 切换标签或收起工作区时，Shell 继续运行。点击终端标签的「×」会结束该会话。关闭网页或网络中断后，服务端等待五分钟，期间可以用原浏览器标签恢复连接。超时或服务重启后不能恢复原会话。断开 CLI 或撤销设备授权会结束对应的本机 Shell。重新连接后需新开终端，之前的命令不会自动重发。
+- 切换标签或收起工作区时，Shell 继续运行。点击终端标签的「×」会结束该会话。关闭网页或网络中断后，服务端等待五分钟，期间可以用原浏览器标签恢复连接。超时或服务重启后不能恢复原会话。断开 CLI 或撤销设备授权会结束对应的本机 Shell。重新连接后点「启动新会话」可打开新的 Shell，之前的命令不会自动重发。
 
 ## 模块边界
 
@@ -297,5 +308,5 @@ docker run --rm --network none --user 1000:1000 \
 | `compiler_and_thumbnail_cli` | 本机 Node.js、esbuild 与 sharp，验证打包、非法导入及缩略图处理。先安装锁定的 JS 依赖 |
 | Python 单元测试 | 在无网络的临时容器中加载官方 Hermes，模拟模型响应并验证多轮工具、技能和记忆 |
 | [check-isolation.sh](../projects/agent-sandbox/check-isolation.sh) | 云电脑隔离、回收、持久化、权限和取消 |
-| [check-web.sh](../projects/agent-sandbox/check-web.sh) | 注册两个临时账号，检查网页 SSE、宿主命令、跨账号拒绝、接口回读、计划模式写保护、目标续接与前台只读委派 |
+| [check-web.sh](../projects/agent-sandbox/check-web.sh) | 注册两个临时账号，检查网页 SSE、宿主命令、云端终端与实时文件一致性、跨账号拒绝、接口回读、计划模式写保护、目标续接与前台只读委派 |
 | [check-server.sh](../scripts/check-server.sh) | 在临时 MongoDB 和 S3 环境检查 Rust 服务。覆盖历史、检索、目录迁移、网盘、定时任务、后台委派、资料空间、过期清理、站点与分享 |

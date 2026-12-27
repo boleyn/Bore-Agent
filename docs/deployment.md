@@ -10,6 +10,8 @@
 
 两套 Compose 都占用宿主机的 18367 端口。切换前请先停止当前这一套。
 
+已有部署可直接查看[升级顺序](#从旧版执行器升级)、[发布 CLI 和配置反向代理](#发布-cli-和配置反向代理)、[文件与终端验收](#文件与终端验收)和[故障排查](#按症状排查)。
+
 ## 本地联调
 
 首次启动按 [README](../README.md#快速启动) 生成 `.env.bore-local`。凭据保存在本地，这个文件已被 Git 和 Docker 构建上下文排除。不要把它上传到仓库或粘贴进工单。
@@ -90,18 +92,28 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 ### 从旧版执行器升级
 
-先等运行中的会话结束，再一起构建 Web 和沙盒镜像。请保持 Compose 项目名和卷名不变。原本已按用户分卷的部署可以继续使用原卷。使用旧桌面版的本机项目需先改用 Rust CLI 并重新配对。已经通过 Rust CLI 配对的机器可以原位升级。Mac 下载包要沿用[同一签名身份](../projects/local-device/DEVELOPMENT.md#macos-升级签名)。按[构建说明](../projects/local-device/DEVELOPMENT.md)将对应平台的单文件程序放入 `.aistudio/device-downloads/`，两套 Compose 均以只读方式挂载到 `/downloads`，启动 Web 前请先准备好下载文件。
+1. **保留数据。** 备份 MongoDB、对象存储、用户工作卷、配置和旧版下载包。保持 Compose 项目名、卷名和原有密钥不变。已按用户分卷的部署继续使用原卷。仍在用共享卷 `bore-local_workspaces` 时，先看[旧版本地工作区迁移](#旧版本地工作区迁移)。
+2. **准备下载包。** 需要连接本机时，先按下方[发布步骤](#发布-cli-和配置反向代理)放好 CLI。只使用网页云电脑的用户无需安装 CLI。
+3. **同步升级服务。** 终端和实时文件依赖同一版本的 Web 与沙盒。重启前等任务结束并保存终端工作。重启会结束原 Shell，刷新网页只能恢复标签。根据部署方式选用下表中的服务名。
+
+| 部署方式 | Web | 沙盒 | 升级命令 |
+| --- | --- | --- | --- |
+| 本地联调 | `web` | `sandbox` | 使用下方脚本 |
+| 独立存储 | `nextjs-ai-studio` | `agent-sandbox` | 按[独立存储部署](#独立存储部署)重建两项服务 |
+
+本地联调在仓库根目录运行以下命令。
 
 ```sh
 ./local-docker.sh build web sandbox
 ./projects/agent-sandbox/check-isolation.sh
 ./projects/agent-sandbox/check-web.sh
 ./local-docker.sh up -d --no-build --wait
+curl -fsS http://127.0.0.1:18367/health/ready
 ```
 
 两项检查只操作临时环境。验收范围见[宿主验证](agent-architecture.md#验证)。构建时需要获取 Rust 依赖、GitHub 上的 Hermes 源码及 Python 包。运行 Compose 无需在宿主机安装 Rust、Python 或 Hermes。旧 `MEMORY.md` 和 `USER.md` 仅按项目导入，升级前请保留原工作区备份，详见[旧记忆导入](hermes-migration.md#已有部署)。
 
-云电脑使用真实的 `/home/user` 主目录。升级前请备份 MongoDB 和用户卷。服务启动时会给旧项目分配可读目录名，首次唤醒云电脑时会在原卷内迁移用户主目录，首次打开项目运行任务时再原位改名。项目 ID、聊天历史、记忆和旧对象存储的键保持不变。若同一卷的新旧目录同时存在，迁移会停止。请先核对两个目录的文件并备份，再移开重名目录。
+云电脑使用真实的 `/home/user` 主目录。服务启动时会给旧项目分配可读目录名，首次唤醒云电脑时会在原卷内迁移用户主目录。首次查看实时文件、打开终端或执行任务时，都可能触发旧项目目录原位改名。项目 ID、聊天历史、记忆和旧对象存储的键保持不变。若同一卷的新旧目录同时存在，迁移会停止。请先核对两个目录的文件并备份，再移开重名目录。
 
 同一账号首次创建「周报」时使用 `/home/user/projects/周报`，再次创建时使用 `周报-2`。目录在创建时确定，后续修改项目标题不会移动文件。删除项目后保留该目录的占用记录，避免新项目读到旧文件。
 
@@ -117,6 +129,58 @@ node projects/agent-sandbox/migrate-local.mjs
 ```
 
 独立存储部署继续使用原有的 `data/sandboxes` 作为 Web 镜像。上线前备份原目录，未纳入文件快照的环境配置需另外迁移至对应用户卷。
+
+## 发布 CLI 和配置反向代理
+
+Docker 构建不会自动生成各平台的下载包。按 [CLI 构建表](../projects/local-device/DEVELOPMENT.md#构建单文件)在相应构建机上运行 `sh scripts/build-cli.sh`。Mac 先配置[固定签名身份](../projects/local-device/DEVELOPMENT.md#macos-升级签名)。构建机和服务器分开时，只复制要发布的二进制文件，保留表中的文件名。
+
+| 位置 | Apple 芯片 Mac 示例 |
+| --- | --- |
+| 部署主机的仓库目录 | `.aistudio/device-downloads/bore-darwin-arm64` |
+| Web 容器内的只读挂载 | `/app/public/downloads/bore-darwin-arm64` |
+| 浏览器访问路径 | `/downloads/bore-darwin-arm64` |
+
+首次添加某个架构的文件后，启动或重启 Web，让 Next.js 重新索引静态资源。下载目录对外开放，请勿放入私钥、签名配置、凭据或备份。
+
+**使用反向代理时**，将下列请求转发到同一个 Web 服务。浏览器和 CLI 使用相同的外部地址。远程部署使用 HTTPS。
+
+| 请求 | 代理配置与验收 |
+| --- | --- |
+| `POST /api/core/localDevice/discovery` | 保留外部 `Host` 和非默认端口。HTTPS 入口设置 `X-Forwarded-Proto: https`，返回的 `gatewayUrl` 应为相同主机和端口的 `wss://…/local-device/connect` |
+| `/local-device/connect` | 支持 WebSocket 升级，转发 `Authorization`、`X-Bore-Agent`、`X-Bore-Directory`、`X-Bore-Pty`、`X-Bore-Files` 和 `X-FastGPT-Clock` |
+| `POST /api/core/sandbox/terminal`、`GET /api/code` | 保留认证信息、终端的 `X-Project-Token` 和文件接口的查询参数。允许终端长轮询，不缓存用户文件 |
+| `HEAD` 和 `GET /downloads/bore-*` | 网页先用 HEAD 检查再下载。应直接返回 200 和非空二进制文件，避免重定向到登录页或返回 HTML、JSON |
+
+以下命令在部署主机的仓库根目录执行。按实际入口和已发布架构调整变量。回环 HTTP 的网关地址使用 `ws://`。最后一条命令没有输出且退出码为 0，表示下载内容与发布文件一致。
+
+```sh
+base=http://127.0.0.1:18367
+name=bore-darwin-arm64
+curl -fsS -X POST "$base/api/core/localDevice/discovery"
+curl -fsSI "$base/downloads/$name"
+curl -fsS "$base/downloads/$name" | cmp - ".aistudio/device-downloads/$name"
+```
+
+**更新已配对设备。** 先保存工作，在运行 `bore connect` 的终端按 Ctrl+C，按[安装手册](../projects/local-device/HANDBOOK.md#下载)替换程序，再在原项目目录运行 `bore connect .`，核对账号和路径后输入 `yes`。正常升级不要执行 `bore disconnect`，它会清除配对。旧桌面客户端迁移到 Rust CLI 时才需要重新配对。
+
+## 文件与终端验收
+
+分别在云电脑和已配对设备上打开一个测试项目。点「＋ → 终端」，在新打开的 Shell 中运行以下命令。使用空目录或确认 `bore-check.txt` 不存在，避免覆盖已有文件。
+
+```sh
+(set -C; { uname -s; hostname; pwd -P; } > bore-check.txt) && cat bore-check.txt
+```
+
+| 项目 | 终端与「＋ → 文件 → 最近生成或修改」中的预览应一致 |
+| --- | --- |
+| 云电脑 | `Linux`、`bore-cloud`、`/home/user/projects/项目目录名` |
+| 已配对设备 | 运行 `bore connect` 的主机系统、主机名和项目授权路径。Mac 的系统名是 `Darwin` |
+
+1. 确认上一步成功创建了测试文件。在原终端执行 `echo BORE-OK >> bore-check.txt`。切回预览，应看到新增的一行。刷新网页后再核对已选标签和终端记录。
+2. 只删除刚创建的测试文件，运行 `unlink bore-check.txt`。刷新文件列表后该文件应消失。云端「已归档输出」是另存的历史副本，不能用来判断当前磁盘内容。
+3. 如果使用设备连接，可在测试设备停止 `bore connect` 后刷新。工作台应提示本机离线，不会切换到云端。重新连接后点「启动新会话」恢复输入。
+
+列表始终以项目根目录为准。在终端中 `cd` 不会切换文件面板的根目录。可见范围、自动刷新和大小限制见[工作台指南](workspace.md#查找项目最近生成的文件)。
 
 ## 本机开发
 
@@ -163,7 +227,7 @@ bun run start
 
 ```sh
 docker compose -f docker-compose.yml config --quiet
-docker compose -f docker-compose.yml up -d --build
+docker compose -f docker-compose.yml up -d --build --wait
 docker compose -f docker-compose.yml ps
 ```
 
@@ -182,7 +246,11 @@ docker compose -f docker-compose.yml ps
 | 能回答但写不出文件 | 确认使用执行模式、模型支持工具调用、沙盒健康 | 新建空项目写入 `check.md` 并刷新回读 |
 | 云电脑升级后无法就绪 | 检查 Web 和沙盒是否已一起重建，核对[镜像中的 Hermes 模块](hermes-migration.md#确认镜像) | 在「我的设备」查看连接状态，检查沙盒日志 |
 | 找不到记忆或旧会话 | 检查 `AI_MEMORY_ENABLED`、当前账号与云项目 | 核对记忆目标，搜索另一个会话中出现过的原文 |
-| 文件预览或上传失败 | 查看存储服务和桶配置，核对签名地址、端口、CORS 来源 | 从工作台打开文件卡片，避免把带签名的链接贴入日志 |
+| 下载 CLI 显示暂不可用 | 检查架构、只读挂载和 Web 用户的读取权限 | 按[下载检查](#发布-cli-和配置反向代理)核对 HEAD 和 GET |
+| Mac 每次升级都弹出密码框 | 检查是否混用了临时签名和正式构建包 | 在构建机运行 `sh scripts/check-cli-signing.sh`，区分[钥匙串授权和共享目录确认](../projects/local-device/HANDBOOK.md#在-mac-上升级) |
+| 终端能用但「最近生成或修改」不可用 | 云端核对 Web 和沙盒是否同步升级。本机确认重启了新版 CLI，代理保留 `X-Bore-Files` | 用[文件与终端验收](#文件与终端验收)检查项目目录及实时预览 |
+| 终端重启后无法输入 | 检查项目所在的主机连接，确认原 Shell 是否已结束 | 连接恢复后点「启动新会话」，先核对上条命令是否已执行 |
+| 归档预览或附件上传失败 | 查看存储服务和桶配置，核对签名地址、端口、CORS 来源 | 从工作台打开文件卡片，避免把带签名的链接贴入日志 |
 | 站点构建失败或没有封面 | 检查项目入口、静态资源、Node.js 和锁定的 esbuild、sharp 依赖 | 在仓库根目录执行 `cargo test --locked -p bore-server compiler_and_thumbnail_cli -- --ignored` |
 | 默认模式访问 Runs 返回 404 | 检查 `HERMES_API_ORIGIN` 是否实际注入 Web 容器 | 按接入指南检查 `/v1/capabilities` |
 
