@@ -83,7 +83,7 @@ export default function ConnectorAttachmentPicker({ provider, finalFocusRef, onC
       closeOnEsc={!attaching} closeOnOverlayClick={!attaching} scrollBehavior="inside" isCentered>
       <ModalOverlay />
       <ModalContent mx={3}>
-        <ModalHeader>从 {provider === "dropbox" ? "Dropbox" : "SharePoint"} 添加文件</ModalHeader>
+        <ModalHeader pr={16}>从 {provider === "dropbox" ? "Dropbox" : "SharePoint"} 添加文件</ModalHeader>
         <ModalCloseButton isDisabled={attaching} />
         <ModalBody>
           <Flex as="form" gap={2} onSubmit={(event) => {

@@ -150,7 +150,6 @@ async fn connectors_mongo_round_trip() {
         root: root.path().to_path_buf().into(),
         http: http.clone(),
         proxy: http.clone(),
-        internal: uuid::Uuid::new_v4().to_string().into(),
         cloud: crate::cloud::Cloud::new().unwrap(),
     };
     let (upstream, provider_server) = serve(Router::new().fallback(mock_cloud)).await;

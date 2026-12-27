@@ -1,5 +1,5 @@
 //! Public API boundary. Native routes own authentication and access checks.
-//! The extension process connects to Rust to receive turns for TypeScript plugins.
+//! The authenticated run owns its model, tool permissions and event stream.
 use super::*;
 use axum::{
     body::{Body, to_bytes},
@@ -7,11 +7,19 @@ use axum::{
     routing::any,
 };
 use std::collections::BTreeSet;
+mod background;
+mod chat;
 mod completion;
 mod connector;
+mod dispatch;
+mod inference;
+mod knowledge;
 mod runs;
-pub(crate) mod worker;
-pub(crate) use runs::interaction;
+mod session;
+mod tools;
+mod turn;
+mod workspace;
+use dispatch::Context;
 mod web_preview;
 
 pub fn routes() -> Router<AppState> {
@@ -180,7 +188,7 @@ async fn conversation(State(s): State<AppState>, req: Request) -> Result<Respons
         token,
         chat,
     });
-    worker::execute(run, b, hermes, profile).await
+    dispatch::execute(s, run, b, hermes, profile).await
 }
 pub async fn render(s: &AppState, req: Request) -> Result<Response, Error> {
     let (mut parts, body) = req.into_parts();
@@ -210,31 +218,6 @@ pub async fn render(s: &AppState, req: Request) -> Result<Response, Error> {
         .await
         .map(stream)
         .map_err(|_| Error::new(StatusCode::BAD_GATEWAY, "服务正在启动，请稍后重试"))
-}
-pub async fn model(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Response, Error> {
-    check_internal(&h, &s)?;
-    let uid = h
-        .get("x-bore-user")
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(Error::unauthorized)?;
-    let owner = auth::by_id(&s, uid).await?;
-    let channel = h
-        .get("x-bore-channel")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    let upstream = models::relay(&s, &owner, body, channel).await?;
-    let mut response = stream(upstream);
-    // Provider headers (especially cookies) do not belong to the workspace origin.
-    let content = response.headers().get(header::CONTENT_TYPE).cloned();
-    response.headers_mut().clear();
-    if let Some(value) = content {
-        response.headers_mut().insert(header::CONTENT_TYPE, value);
-    }
-    Ok(response)
 }
 async fn models_list(State(s): State<AppState>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let owner = auth::user(&s, &h).await?;

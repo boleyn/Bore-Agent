@@ -229,13 +229,13 @@ func TestDesktopAgent(t *testing.T) {
 	}
 }
 
-// TestDesktopBridge is the desktop peer for desktopAgent.test.ts. It binds its
+// TestDesktopBridge is the desktop peer for the Rust desktop_bridge test. It binds its
 // approval to the test directory and accepts only the loopback fixture.
 func TestDesktopBridge(t *testing.T) {
 	address := os.Getenv("BORE_TEST_WEB_GATEWAY")
 	root := os.Getenv("BORE_TEST_ROOT")
 	if address == "" {
-		t.Skip("started by desktopAgent.test.ts")
+		t.Skip("started by the Rust desktop_bridge test")
 	}
 	if !strings.HasPrefix(address, "ws://127.0.0.1:") || !strings.HasPrefix(filepath.Base(root), "bore-bridge-") || !filepath.IsAbs(root) {
 		t.Fatal("unexpected fixture")

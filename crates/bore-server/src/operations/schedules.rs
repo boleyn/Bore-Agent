@@ -181,21 +181,17 @@ fn stored_spec(record: &Document) -> Document {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
-pub(crate) async fn draft(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let uid = id(&crate::internal_user(&s, &headers).await?)?;
+pub(crate) async fn draft(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let uid = id(&crate::auth::by_id(s, uid).await?)?;
     let token = param(&body, "token")?;
     let chat = param(&body, "chatId")?;
     if !check(token, 128) || !check(chat, 128) {
         return Err(invalid());
     }
     // The tool may run before the first messages are persisted. Activation checks the conversation.
-    projects::code::load(&s, &uid, token, false).await?;
-    let key = insert(&s, &uid, token, chat, &body["spec"], "paused").await?;
-    Ok(Json(key))
+    projects::code::load(s, &uid, token, false).await?;
+    let key = insert(s, &uid, token, chat, &body["spec"], "paused").await?;
+    Ok(key)
 }
 async fn insert(
     s: &AppState,

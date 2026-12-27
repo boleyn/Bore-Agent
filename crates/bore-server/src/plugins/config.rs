@@ -1,5 +1,5 @@
 //! Operator policy and user-specific remote MCP configurations are read by
-//! the server. The worker receives only source identifiers and display labels.
+//! the server. Prompts include only source identifiers and display labels.
 use super::*;
 
 fn parse_policy(raw: &str) -> Result<Value, Error> {
@@ -14,12 +14,24 @@ fn parse_policy(raw: &str) -> Result<Value, Error> {
         }
         for item in ids.as_array().ok_or_else(invalid)? {
             let id = item.as_str().ok_or_else(invalid)?;
-            if id.is_empty()
-                || id.starts_with('-')
-                || !id
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-            {
+            // Fail closed on typos in an operator's deny-list.
+            if !matches!(
+                id,
+                "mcp"
+                    | "file"
+                    | "terminal"
+                    | "planning"
+                    | "memory"
+                    | "project"
+                    | "web"
+                    | "skills"
+                    | "delegation"
+                    | "schedules"
+                    | "site-connections"
+                    | "library-spaces"
+                    | "browser"
+                    | "goal"
+            ) {
                 return Err(invalid());
             }
         }
@@ -84,7 +96,7 @@ mod tests {
     }
     #[test]
     fn policy_is_a_list_of_ids_never_a_module_path() {
-        assert!(parse_policy(r#"{"enabled":["mcp","tools-2"],"disabled":[]}"#).is_ok());
+        assert!(parse_policy(r#"{"enabled":["mcp","web"],"disabled":[]}"#).is_ok());
         for raw in [
             "[]",
             "null",
@@ -92,6 +104,7 @@ mod tests {
             r#"{"enabled":false}"#,
             r#"{"disabled":["/src/plugin.js"]}"#,
             r#"{"enabled":["-x"]}"#,
+            r#"{"disabled":["termnal"]}"#,
         ] {
             assert!(parse_policy(raw).is_err());
         }

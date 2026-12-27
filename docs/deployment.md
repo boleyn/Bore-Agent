@@ -18,7 +18,7 @@
 flowchart LR
     UI["浏览器"] -->|"18367"| Web["web · bore-server · Rust"]
     Web --> Render["Next.js 页面"]
-    Tools["Node.js · 会话与平台扩展"] -->|"主动连接"| Web
+    Render -->|"仅服务端渲染数据 · 8093"| Web
     UI -->|"14568 · 签名链接"| Store["storage · S3rver"]
     Web -->|"账号与会话"| DB["mongo · MongoDB 8"]
     Web -->|"已认证用户 ID"| Box["sandbox · bore-manager"]
@@ -53,22 +53,21 @@ Web 与存储容器共享网络命名空间，让浏览器和签名客户端都�
 | --- | --- | --- |
 | `bore-server` | `:3000` | 对外 HTTP 与 WebSocket 入口。处理账号、项目、会话、模型、终端、设备、网盘、技能、插件管理、资料空间、站点、定时任务和 Hermes 路由 |
 | Next.js | `127.0.0.1:3001` | 渲染工作台和静态资源。服务端页面向 Rust 请求[页面数据](../crates/bore-server/src/views.rs) |
-| Node.js 扩展 | 主动连接 Rust 的 `/worker` | 接入模型 SDK、注册平台工具并转发会话事件。每轮对话独占一条内部 WebSocket 连接 |
-| `bore-server` 内部接口 | `127.0.0.1:8093` | 向渲染与扩展进程提供受保护的内部接口，按账号校验会话、文件、工具和设备访问 |
+| `bore-server` 页面数据 | `127.0.0.1:8093` | 仅开放 `POST /view/{name}`，使用专用凭据为 Next.js 服务端渲染提供数据 |
 
-扩展进程无需监听端口。启动器为渲染和扩展分别生成临时通信凭证，并按白名单传递子进程环境变量。MongoDB、对象存储、平台模型和调度器的服务凭据由 Rust 服务读取。只向用户开放统一入口，保留回环端口供服务内部通信。本地联调另在 `127.0.0.1:14568` 提供 S3rver，供浏览器访问签名链接。
+[会话、模型和工具调度](../crates/bore-server/src/gateway/)都在 Rust 服务进程中完成。启动器仅托管 Next.js 渲染进程，为它生成临时通信凭证，并按白名单传递环境变量。MongoDB、对象存储、平台模型和调度器的服务凭据由 Rust 服务读取。只向用户开放统一入口，保留回环端口供服务内部通信。本地联调另在 `127.0.0.1:14568` 提供 S3rver，供浏览器访问签名链接。
 
 ```sh
 curl -fsS http://127.0.0.1:18367/health/ready
 ./local-docker.sh logs --tail 60 web sandbox
 ```
 
-健康检查验证 MongoDB、页面渲染及扩展进程，返回 `runtime: bore-server` 和 `hostProtocol: 2`。模型及用户云电脑可用性需要另行检查。完整验证使用下方的 Docker 验收脚本。
+健康检查验证 MongoDB 和登录页渲染，返回 `runtime: bore-server` 和 `hostProtocol: 2`。模型及用户云电脑可用性需要另行检查。完整验证使用下方的 Docker 验收脚本。
 
 ### 后台任务与持久化
 
 - [定时任务](../crates/bore-server/src/operations/schedules/worker.rs)由 Rust 服务从 MongoDB 领取。任务使用系统模型将文字结果写回会话，不调用外部工具。运行失败或记录持续处于执行状态超过十分钟时会暂停。恢复前核对会话，避免重复执行。
-- [后台委派](../crates/bore-server/src/tasks.rs)使用 MongoDB 的 `agent_tasks` 保存状态和结果。同一部署同时运行最多 8 项，每个会话最多 2 项。执行进程每秒检查取消请求，租约持续 60 秒。失联后，下次检查会把过期任务标记为 `interrupted`。系统不会自动重试，请先核对工作区的实际变更。
+- [后台委派](../crates/bore-server/src/tasks.rs)使用 MongoDB 的 `agent_tasks` 保存状态和结果。同一部署同时运行最多 8 项，每个会话最多 2 项。执行期间定期检查取消请求，租约持续 60 秒。失联后，下次检查会把过期任务标记为 `interrupted`。系统不会自动重试，请先核对工作区的实际变更。
 - 如需保留旧版委派历史，请在重建前备份 Web 容器中的 `/app/.aistudio/agent-tasks/`。本地 Compose 的 `runtime` 卷保留此目录。独立存储部署需自行将备份恢复到新容器的相同路径。访问历史时，Rust 会按账号、项目和会话读取原文件，将已结束的记录迁入 MongoDB。
 - [回收站](../crates/bore-server/src/library/trash.rs)启动时检查一次，此后每小时检查。删除满 30 天的资料条目会被清理。旧记录缺少删除日期时，从补录日期起计算。父目录要等子项清理完成后才能删除。
 - 静态站点产物可从项目文件重新构建。请优先备份 MongoDB、S3 存储桶、用户工作卷和自定义配置，另行保管 `JWT_SECRET` 等长期凭据。
@@ -85,7 +84,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 - **宿主插件**　云电脑在每轮开始时读取当前账号的 `~/.config/bore/mcp.json`。把程序和依赖装在用户卷上，使用独立环境以免改动 Hermes。桌面连接器按需设置 `BORE_HOST_MCP_CONFIG`。见[安装与权限](agent-architecture.md#在云电脑或连接器运行插件)。
 - **云电脑内的 root 权限**。用户可以运行 `sudo 命令` 或 `sudo -i`，输入 `exit` 返回普通用户。以 `bore` 执行的智能体命令、脚本也可免密提权，运行外部项目或插件前请确认来源。执行容器关闭 Docker 的特权模式，保留 sudo、进程和文件管理所需的[有限能力](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)。`/home` 以外的系统改动（包括通过 apt 安装的软件）在容器回收重建后丢失。请用普通用户编辑项目，以免生成仅 root 可读写的文件。
 - 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
-- [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。扩展进程退出或连接中断后，网关自动释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
+- [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。任务完成、取消或客户端断开时，网关释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
 - 回收后用户工作卷保留。智能体直接操作工作卷。启动任务时只补齐缺失的项目文件，正常结束后将当前项目同步到 Web 镜像并尝试归档到 S3。缓存、工具配置等未进入快照的文件需单独备份工作卷。用户卷以 `-home` 结尾，使用 `docker volume ls --filter label=bore.worker.scope` 查看。不要清理休眠用户的卷或随意更换 Compose 项目名。
 - 调度与执行协议同步升级到 v2，Web 和调度服务需一起重建。配置单个 Web 实例和单个调度服务，工作区镜像锁在 Web 进程内。同一用户可并行运行多个会话，宿主处理每个会话的工具顺序，Rust 网关按用户和项目目录串行写入归档。请避免两个会话同时编辑同一文件。
 

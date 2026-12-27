@@ -91,13 +91,9 @@ fn prepare_tool(name: &str, id: &str, args: &Value) -> Result<Value, Error> {
     )
 }
 
-pub(crate) async fn prepare(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    internal_user(&state, &headers).await?;
-    prepare_tool(param(&body, "name")?, param(&body, "id")?, &body["input"]).map(Json)
+pub(crate) async fn prepare(state: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    crate::auth::by_id(state, uid).await?;
+    prepare_tool(param(&body, "name")?, param(&body, "id")?, &body["input"])
 }
 
 /// Convert a gateway decision to a tool observation, never the reverse.

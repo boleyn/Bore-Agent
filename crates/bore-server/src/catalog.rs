@@ -17,12 +17,9 @@ pub(crate) struct RequestBody {
     loaded: bool,
 }
 
-pub(crate) async fn search(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<RequestBody>,
-) -> Result<Json<Value>, Error> {
-    crate::internal_user(&state, &headers).await?;
+pub(crate) async fn search(state: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    crate::auth::by_id(state, uid).await?;
+    let body: RequestBody = serde_json::from_value(body)?;
     let answer = match body.catalog.search(&body.args, body.loaded) {
         Search::Ready(answer) => answer,
         Search::Remote(id) => json!({"loadSource":id}),
@@ -44,7 +41,7 @@ pub(crate) async fn search(
             ranking.finish(&matches)
         }
     };
-    Ok(Json(answer))
+    Ok(answer)
 }
 
 type Vector = Arc<[f32]>;

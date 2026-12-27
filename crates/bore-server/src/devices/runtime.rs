@@ -2,7 +2,6 @@
 //! supplies opaque identifiers. The server supplies identity, versions, local
 //! directory, browser approval and lease expiry from its own records.
 use super::*;
-use axum::{extract::ws::WebSocketUpgrade, response::IntoResponse};
 use sha2::{Digest, Sha256};
 
 pub(super) fn denied() -> Error {
@@ -64,63 +63,48 @@ async fn execution(s: &AppState, uid: &str, req: &Value) -> Result<Value> {
     verify(uid, req, &grant.ok_or_else(denied)?)
 }
 
-pub(crate) async fn connect(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Result<impl IntoResponse> {
-    let uid = owner(&crate::internal_user(&s, &h).await?)?;
-    Ok(desktop::upgrade(ws, move |req| {
+pub(crate) async fn desktop_session(
+    s: &AppState,
+    uid: &str,
+    req: Value,
+) -> Result<desktop::Session> {
+    let s = s.clone();
+    let uid = uid.to_owned();
+    desktop::Session::open(req, move |req| {
         let s = s.clone();
         let uid = uid.clone();
         async move { execution(&s, &uid, &req).await }
-    }))
+    })
+    .await
 }
 
-pub(crate) async fn rpc(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(req): Json<Value>,
-) -> Response {
-    let uid = owner(&crate::internal_user(&s, &h).await?)?;
-    let grant = execution(&s, &uid, &req).await?;
-    match req["op"].as_str() {
-        Some("workdir") => Ok(Json(json!({"workdir":grant["workdir"]}))),
-        Some("browser") => {
-            let peer = socket::peer(&uid, field(&grant, "deviceId", 128)?)?;
-            if !peer.browser {
-                return Err(Error::bad("browser_unavailable"));
-            }
-            let browser = approve(&s, &peer, &uid, &grant, &req).await?;
-            let run = browser_call(&peer, &browser, &req, || async {
-                if execution(&s, &uid, &req).await? != grant {
-                    return Err(denied());
-                }
-                Ok(())
-            })
-            .await;
-            if let Err(error) = &run
-                && (matches!(
-                    error.1.as_str(),
-                    "browser_grant_missing"
-                        | "grant_expired"
-                        | "grant_revoked"
-                        | "grant_unavailable"
-                ) || (browser["browserMode"] == "sharedTab"
-                    && error.1 == "browser_unavailable"))
-            {
-                store(&s,GRANTS).update_one(doc!{"grantId":field(&browser,"grantId",128)?,"teamId":&uid,"memberId":&uid,"revoked":false},
-                    doc!{"$set":{"revoked":true},"$inc":{"version":1}}).await?;
-                let _ = peer
-                    .call(
-                        json!({"type":"grant_revoke","grantId":browser["grantId"],"grant":browser}),
-                    )
-                    .await;
-            }
-            Ok(Json(json!({"data":run?})))
-        }
-        _ => Err(invalid()),
+pub(crate) async fn browser(s: &AppState, uid: &str, req: &Value) -> Result<Value> {
+    let grant = execution(s, uid, req).await?;
+    let peer = socket::peer(uid, field(&grant, "deviceId", 128)?)?;
+    if !peer.browser {
+        return Err(Error::bad("browser_unavailable"));
     }
+    let browser = approve(s, &peer, uid, &grant, req).await?;
+    let run = browser_call(&peer, &browser, req, || async {
+        if execution(s, uid, req).await? != grant {
+            return Err(denied());
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(error) = &run
+        && (matches!(
+            error.1.as_str(),
+            "browser_grant_missing" | "grant_expired" | "grant_revoked" | "grant_unavailable"
+        ) || (browser["browserMode"] == "sharedTab" && error.1 == "browser_unavailable"))
+    {
+        store(s,GRANTS).update_one(doc!{"grantId":field(&browser,"grantId",128)?,"teamId":uid,"memberId":uid,"revoked":false},
+                    doc!{"$set":{"revoked":true},"$inc":{"version":1}}).await?;
+        let _ = peer
+            .call(json!({"type":"grant_revoke","grantId":browser["grantId"],"grant":browser}))
+            .await;
+    }
+    run
 }
 
 fn browser_scope(execution: &Value, req: &Value) -> Result<Value> {

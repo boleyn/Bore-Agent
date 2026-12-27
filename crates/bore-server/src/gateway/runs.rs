@@ -103,12 +103,8 @@ async fn wait(scope: &Scope, id: Uuid, mut info: Value) -> Result<Value, Error> 
     Ok(rx.await.unwrap_or_default())
 }
 
-pub(crate) async fn interaction(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(mut body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let user = id(&internal_user(&s, &h).await?)?;
+pub(crate) async fn interaction(s: &AppState, uid: &str, mut body: Value) -> Result<Value, Error> {
+    let user = id(&crate::auth::by_id(s, uid).await?)?;
     let scope = Scope {
         user,
         token: param(&body, "token")?.into(),
@@ -118,7 +114,7 @@ pub(crate) async fn interaction(
     let info = body["interaction"].take();
     let kind = param(&info, "kind")?.to_owned();
     let decision = wait(&scope, id, info).await?;
-    Ok(Json(crate::planning::with_result(&kind, decision)))
+    Ok(crate::planning::with_result(&kind, decision))
 }
 
 fn pending(scope: &Scope) -> Vec<Value> {

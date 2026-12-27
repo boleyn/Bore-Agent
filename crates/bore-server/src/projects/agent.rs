@@ -5,20 +5,16 @@ mod attachments;
 mod diagnostics;
 use uuid::Uuid;
 
-pub(crate) async fn bridge(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let uid = id(&crate::internal_user(&s, &headers).await?)?;
+pub(crate) async fn bridge(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let uid = id(&crate::auth::by_id(s, uid).await?)?;
     let token = param(&body, "token")?;
-    access(&s, &uid, token).await?;
+    access(s, &uid, token).await?;
     let action = param(&body, "action")?;
     let scope = doc! {"token":token,"userId":&uid};
-    let project = projects(&s).find_one(scope.clone()).await?;
+    let project = projects(s).find_one(scope.clone()).await?;
     if action == "compile" {
         let info = json!(project.as_ref().and_then(|p| p.get("sandpackCompileInfo")));
-        return Ok(Json(diagnostics::report(&info, &body["options"])));
+        return Ok(diagnostics::report(&info, &body["options"]));
     }
     let (data, is_project) = if let Some(d) = project {
         sources::safe_token(token)?;
@@ -35,7 +31,7 @@ pub(crate) async fn bridge(
     match action {
         "load" => {
             let contents = if is_project {
-                files(&s, &data).await?
+                files(s, &data).await?
             } else {
                 json!(data.get("files"))
             };
@@ -45,7 +41,7 @@ pub(crate) async fn bridge(
             result["files"] = contents;
             result["attachments"] = Value::Object(uploads.files);
             result["imageBlocks"] = Value::Array(uploads.images);
-            Ok(Json(result))
+            Ok(result)
         }
         "commit" => {
             if (body["kind"] == "project") != is_project {
@@ -55,7 +51,7 @@ pub(crate) async fn bridge(
             if !changed.is_object() {
                 return Err(Error::bad("无效的文件内容"));
             }
-            snapshot(&s, token, &body).await?;
+            snapshot(s, token, &body).await?;
             if is_project {
                 let version = if body["versioned"] == true {
                     let version = Uuid::new_v4().simple().to_string();
@@ -69,8 +65,8 @@ pub(crate) async fn bridge(
                     None
                 };
                 storage::upload(token, changed).await?;
-                refresh_count(&s, token, scope).await?;
-                Ok(Json(json!({"version":version})))
+                refresh_count(s, token, scope).await?;
+                Ok(json!({"version":version}))
             } else {
                 let patch = skill_update(&data, changed)?;
                 if s.db
@@ -82,7 +78,7 @@ pub(crate) async fn bridge(
                 {
                     return Err(Error::missing());
                 }
-                Ok(Json(json!({})))
+                Ok(json!({}))
             }
         }
         _ => Err(Error::missing()),

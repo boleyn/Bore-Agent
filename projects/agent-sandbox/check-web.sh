@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the Rust listener, page renderer and SDK integrations against throwaway storage and an SSE fixture.
+# Runs the Rust listener, page renderer and cloud agent against throwaway storage and an SSE fixture.
 # No host ports or credentials from a running Bore deployment are used.
 set -eu
 cd "$(dirname "$0")/../.."

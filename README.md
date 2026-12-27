@@ -112,13 +112,14 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 ## 运行架构
 
-[**bore-server**](crates/bore-server/src/main.rs) 用 Rust 和 Axum 处理所有对外 API，包括聊天流、工具审批、终端和设备连接。账号、会话、网盘、站点与定时任务由 Rust 服务读写 MongoDB 和对象存储。Next.js 渲染界面，TypeScript 扩展负责会话接入和平台工具注册。
+[**bore-server**](crates/bore-server/src/main.rs) 用 Rust 和 Axum 处理所有对外 API，包括聊天流、工具审批、终端和设备连接。账号、会话、网盘、站点与定时任务由 Rust 服务读写 MongoDB 和对象存储。[Rust 会话网关](crates/bore-server/src/gateway/session.rs)在同一进程中组装上下文、请求模型、校验工具权限并推送进度。Next.js 负责渲染工作台，站点构建和缩略图生成按需调用 Node.js。
 
 **本地插件跟着项目的执行位置走。** 打开「插件 → 云电脑插件」，可复制一个时钟示例。在云电脑安装服务后，Rust 宿主直接用该账号的 Python、Node.js 或原生程序启动 [MCP stdio 插件](docs/agent-architecture.md#在云电脑或连接器运行插件)。本机项目可由连接器单独启用。无需为用户插件重新构建 Web 镜像。
 
 | 想了解的行为 | 对应代码 |
 | --- | --- |
-| 等待审批时关闭网页，任务如何取消 | [请求分发](crates/bore-server/src/gateway/worker.rs) · [停止与审批](crates/bore-server/src/gateway/runs.rs) |
+| 等待审批时关闭网页，任务如何取消 | [请求分发](crates/bore-server/src/gateway/dispatch.rs) · [停止与审批](crates/bore-server/src/gateway/runs.rs) |
+| 刷新后，哪些会话内容能续接 | [消息与交付](crates/bore-server/src/gateway/chat.rs) · [检查点校验](crates/bore-server/src/history/transcript.rs) |
 | 重新打开终端后，为什么还能接着工作 | [终端服务](crates/bore-server/src/terminal.rs) · [云电脑租约](crates/bore-server/src/cloud/workspace.rs) |
 | 谁发现并启动本地插件 | [Rust 工具目录](crates/bore-agent/src/catalog.rs) · [宿主插件进程](crates/bore-host/src/turn/mcp.rs) |
 | 工具如何读取已授权的资料 | [MCP 客户端](crates/bore-server/src/plugins/mcp.rs) · [网盘连接](crates/bore-server/src/connectors/) · [会话检索](crates/bore-server/src/recall.rs) |
@@ -143,11 +144,18 @@ cargo build --locked -p bore-host
 cargo test --locked -p bore-server compiler_and_thumbnail_cli -- --ignored
 bun run typecheck
 bun run lint
-bun test src projects
+bun test src
 bun run build
 ```
 
-要连同桌面连接器一起验证，请先安装 [Go 工具链](projects/local-device/go.mod)。在仓库根目录执行 `BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host" bun test src projects`，会额外检查设备授权、文件同步和浏览器操作取消。详见[桌面连接器开发指南](projects/local-device/DEVELOPMENT.md)。
+要连同桌面连接器一起验证，请先安装 [Go 工具链](projects/local-device/go.mod)。在仓库根目录运行以下命令，让 Go 测试直接启动 Rust 宿主，检查授权目录、文件读写与本机插件。详见[桌面连接器开发指南](projects/local-device/DEVELOPMENT.md)。
+
+```sh
+export BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host"
+cargo test --locked -p bore-server desktop_bridge -- --ignored
+(cd projects/local-device && go test ./...)
+node --test projects/local-device/packaging/build.test.mjs
+```
 
 <details>
 <summary><strong>Docker 验收</strong>　检查隔离、迁移、终端、对话和存储</summary>

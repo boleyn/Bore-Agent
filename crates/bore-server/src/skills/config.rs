@@ -110,15 +110,11 @@ fn system(root: &FsPath, disabled: &[Value]) -> Result<(Map<String, Value>, Vec<
     Ok((files, skills))
 }
 
-pub(crate) async fn runtime_config(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let owner = crate::id(&crate::internal_user(&s, &h).await?)?;
+pub(crate) async fn runtime_config(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let owner = crate::id(&crate::auth::by_id(s, uid).await?)?;
     let (state, (policy, configs)) = tokio::try_join!(
-        records(&s),
-        plugins::runtime(&s, &owner, body["subagent"] == true)
+        records(s),
+        plugins::runtime(s, &owner, body["subagent"] == true)
     )?;
     let hidden = disabled(&state, &owner);
     let mut available = managed(&state, &owner, &hidden, &body["selectedSkills"]);
@@ -131,7 +127,7 @@ pub(crate) async fn runtime_config(
     let mut result = json!({"policy":policy,"mcp":configs,"disabled":hidden});
     result["files"] = Value::Object(files);
     result["skills"] = Value::Array(available);
-    Ok(Json(result))
+    Ok(result)
 }
 
 #[cfg(test)]

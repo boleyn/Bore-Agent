@@ -296,7 +296,7 @@ const ChatItem = ({
   return (
     <Flex justify={isUser ? "flex-end" : "flex-start"} w="100%">
       <Modal isOpen={Boolean(preview)} onClose={()=>setPreview(undefined)} size="2xl" scrollBehavior="inside" isCentered>
-        <ModalOverlay/><ModalContent mx={4} borderRadius="18px"><ModalHeader pr={12} fontSize="md" overflowWrap="anywhere">{preview?.name}</ModalHeader>
+        <ModalOverlay/><ModalContent mx={4} borderRadius="18px"><ModalHeader pr={16} fontSize="md">{preview?.name}</ModalHeader>
           <ModalCloseButton aria-label="关闭附件预览"/><ModalBody pb={6} minW={0}>
             {previewError ? <Flex direction="column" align="center" gap={3} py={6}>
               <Box role="alert" textAlign="center"><Text fontWeight="600">无法预览附件</Text>
@@ -736,7 +736,7 @@ const ChatItem = ({
       <Modal isOpen={isDetailModalOpen} onClose={handleCloseDetailModal} size="xl">
         <ModalOverlay bg="blackAlpha.400" />
         <ModalContent>
-          <ModalHeader fontSize="sm">{detailModalData?.title || "工具详情"}</ModalHeader>
+          <ModalHeader pr={16} fontSize="sm">{detailModalData?.title || "工具详情"}</ModalHeader>
           <ModalCloseButton />
           <ModalBody pb={4}>
             <Flex justify="flex-end" mb={2}>

@@ -41,25 +41,21 @@ async fn tasks_mongo_round_trip() {
     let state = AppState {
         db: db.clone(),
         root: root.path().to_path_buf().into(),
-        internal: Uuid::new_v4().to_string().into(),
         secret: Uuid::new_v4().to_string().into(),
         http: http.clone(),
         proxy: http,
         cloud: crate::cloud::Cloud::new().unwrap(),
     };
-    let mut headers = HeaderMap::new();
     let args = json!({"token":"p","chatId":"c","action":"start","prompt":"generate"});
     assert_eq!(
-        bridge(State(state.clone()), headers.clone(), Json(args.clone()))
+        bridge(&state, &ObjectId::new().to_hex(), args.clone())
             .await
             .unwrap_err()
             .0,
         401
     );
-    headers.insert("x-bore-internal", state.internal.parse().unwrap());
-    headers.insert("x-bore-user", uid.parse().unwrap());
-    let rpc = |payload: Value| bridge(State(state.clone()), headers.clone(), Json(payload));
-    let created = rpc(args).await.unwrap().0;
+    let rpc = |payload: Value| bridge(&state, &uid, payload);
+    let created = rpc(args).await.unwrap();
     let task = &created["task"];
     let id = task["id"].as_str().unwrap();
     let lease = &created["lease"];
@@ -68,8 +64,7 @@ async fn tasks_mongo_round_trip() {
     for chat in ["other", "0"] {
         let got = rpc(json!({"token":"p","chatId":chat,"action":"get","id":id}))
             .await
-            .unwrap()
-            .0;
+            .unwrap();
         assert!(got.is_null());
     }
     assert!(

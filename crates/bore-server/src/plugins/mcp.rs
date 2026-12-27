@@ -1,10 +1,6 @@
 use super::{network, text};
 use crate::{AppState, Error};
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, HeaderValue, StatusCode},
-};
+use axum::http::{HeaderValue, StatusCode};
 use bore_agent::mcp::{Discovery, Tool, call_result};
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
@@ -190,7 +186,7 @@ pub async fn probe(plugin: &Value) -> Result<usize, Error> {
 }
 
 // No upstream endpoint, credential or server-provided session identifier leaves
-// Rust. The worker can only address the tools advertised during discovery.
+// Rust. Only calls to tools advertised during discovery are accepted.
 struct Connection {
     owner: String,
     plugin: String,
@@ -298,36 +294,32 @@ async fn enabled(state: &AppState, owner: &str, id: &str) -> Result<Value, Error
     Ok(plugin)
 }
 
-pub(crate) async fn tool(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let owner = crate::id(&crate::internal_user(&s, &headers).await?)?;
+pub(crate) async fn tool(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let owner = crate::id(&crate::auth::by_id(s, uid).await?)?;
     match text(&body, "op") {
         "open" => {
             let id = crate::param(&body, "plugin")?;
-            let plugin = enabled(&s, &owner, id).await?;
+            let plugin = enabled(s, &owner, id).await?;
             let (session, tools) = Session::connect(&plugin).await?;
             let handle = register(Connection::new(owner, id.to_owned(), session, &tools)).await?;
-            Ok(Json(json!({"handle":handle,"tools":tools})))
+            Ok(json!({"handle":handle,"tools":tools}))
         }
         "call" => {
             let conn = lookup(&owner, crate::param(&body, "handle")?, false).await?;
-            let plugin = enabled(&s, &owner, &conn.plugin).await?;
+            let plugin = enabled(s, &owner, &conn.plugin).await?;
             let (url, key) = settings(&plugin)?;
             if url != conn.session.url || key != conn.session.key {
                 return Err(Error::forbidden());
             }
-            Ok(Json(
+            Ok(
                 tokio::time::timeout(Duration::from_secs(60), conn.call(body))
                     .await
                     .map_err(|_| failed())??,
-            ))
+            )
         }
         "close" => {
             lookup(&owner, crate::param(&body, "handle")?, true).await?;
-            Ok(Json(json!({})))
+            Ok(json!({}))
         }
         _ => Err(Error::bad("无效的 MCP 操作")),
     }

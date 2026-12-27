@@ -6,9 +6,9 @@
 
 项目的执行位置决定智能体运行在哪台电脑。云项目由 Rust 调度器唤醒当前账号的容器，`bore-host` 为每轮请求启动一个官方 Hermes `AIAgent` 进程。桌面连接器、本机目录连接器和独立 CLI 继续使用 Rust 主循环。
 
-[Rust 服务 `bore-server`](../crates/bore-server/src/main.rs) 是工作台页面和 API 的统一入口。Axum 路由处理业务请求，请求页面时再交给 Next.js 渲染。Rust 负责访问 MongoDB 和 S3、转发平台模型请求、管理用户授权及设备连接。Rust 宿主加载授权工具目录、派发工具调用并管理本地插件进程。TypeScript 扩展进程按会话注册平台能力，适配模型 SDK 和流式事件。桌面连接器用 Go 处理设备配对、本地确认、进程生命周期和跨平台打包。
+[Rust 服务 `bore-server`](../crates/bore-server/src/main.rs) 统一处理工作台请求。Axum 管理账号、设备授权、模型调用、会话和文件存储。Next.js 渲染工作台，使用回环地址上的 `POST /view/{name}` 读取页面数据。站点发布时，Rust 按需调用 Node.js 打包项目和生成缩略图。桌面连接器用 Go 处理配对、确认窗口、进程管理和跨平台打包。
 
-[平台扩展进程](../src/integrations/runtime.ts)向 Rust 的回环接口发起带凭证的 WebSocket 连接，等待[任务分发](../crates/bore-server/src/gateway/worker.rs)。每条连接只接收一轮对话。收到请求后，扩展进程在执行前先建立下一条空闲连接，因此等待确认时其他会话仍能使用工具。Rust 将 SDK 事件转换为 SSE，客户端断线或点击停止时撤销本轮待审批项并释放连接。
+[请求分发](../crates/bore-server/src/gateway/dispatch.rs)为每轮对话分配独立的异步任务与有界事件队列。[聊天模块](../crates/bore-server/src/gateway/chat.rs)先校验设备访问、读取会话历史、组装本轮消息，再由[会话模块](../crates/bore-server/src/gateway/session.rs)选择执行环境并下发获准使用的工具。模型调用、平台工具、用户审批和消息保存都在 Rust 进程中协调。等待审批时，其他会话仍可继续运行。客户端断线或点击停止时，服务取消本轮任务并释放相关资源。
 
 ## 一次文件交付
 
@@ -16,14 +16,12 @@
 sequenceDiagram
     participant U as 工作台
     participant G as bore-server · Rust
-    participant X as TypeScript 扩展
     participant C as 云调度器或桌面连接器
     participant H as bore-host 与项目运行时
     participant M as 模型
     U->>G: 项目与消息
     G->>G: 验证账号、项目、设备授权
-    G->>X: 传递已校验的会话和本轮配置
-    X->>G: 请求历史、技能、工具和工作区
+    G->>G: 加载历史和技能，筛选本轮可用工具
     G->>C: 获取用户租约或打开授权目录
     C->>H: start · 上下文和可用工具
     alt 云电脑
@@ -47,8 +45,8 @@ sequenceDiagram
         end
         H-->>G: 推送进度或请求平台工具和审批
         opt 平台工具
-            G->>X: 调用本轮已启用的工具
-            X-->>G: 返回结果或等待用户确认
+            G->>G: 校验参数与授权，需要时等待用户确认
+            G-->>H: 返回工具结果
         end
         G-->>U: 显示进度和确认卡片
         opt 点击停止
@@ -68,12 +66,12 @@ sequenceDiagram
 
 1. `bore-host` 在项目目录启动镜像内的 `/opt/hermes/venv/bin/python -I -u /opt/bore/hermes-runtime/runner.py`。子进程只获得运行需要的环境，`HERMES_HOME` 指向当前账号的持久卷。
 2. [Python 入口](../projects/hermes-runtime/runner.py)调用 `AIAgent.run_conversation`，传入本轮消息、历史、提示词和获准使用的工具。Hermes 决定何时请求模型、执行哪项工具及何时结束。模型客户端通过标准输入输出与 Rust 宿主交换消息，平台密钥留在 Web 服务。
-3. Hermes 直接处理 `skills_list`、`skill_view` 和 `memory`。[Rust 宿主](../crates/bore-host/src/turn.rs)处理文件、命令、工具检索、计划进度和本机插件。涉及账号凭据或用户审批的操作交给网关。`session_search` 由 Web 侧带上已验证的账号、项目与会话信息，在 Rust 内部接口检索 MongoDB。
+3. Hermes 直接处理 `skills_list`、`skill_view` 和 `memory`。[Rust 宿主](../crates/bore-host/src/turn.rs)处理文件、命令、工具检索、计划进度和本机插件。涉及账号凭据或用户审批的操作交给网关。`session_search` 由 Web 侧带上已验证的账号、项目与会话信息，调用 Rust 会话检索模块查询 MongoDB。
 4. [Rust 适配层](../crates/bore-host/src/turn/hermes/state.rs)管理回调、工具错误、用量、检查点和执行模式切换，并将状态、模型增量、工具结果和最终消息交给工作台。取消时终止本轮进程组。容器回收后，文件和记忆仍在用户卷中。
 
 ### 宿主协议
 
-[Rust 网关](../crates/bore-server/src/cloud/agent.rs)先核对账号与项目或技能目录，再向调度器申请租约。扩展进程通过回环接口 `POST /sandbox/lease` 保持连接，用返回的临时编号向 `POST /sandbox/agent` 提交消息。网关逐次核对账号，填入工作区和真实目录。旧项目的迁移路径只取自项目记录。连接关闭时编号立即失效，网关释放租约。
+[Rust 网关](../crates/bore-server/src/cloud/agent.rs)先核对账号与项目或技能目录，再向调度器申请租约。会话直接持有租约，在提交宿主请求时填入已校验的工作区和真实目录。旧项目的迁移路径只取自项目记录。任务结束或取消后释放租约。
 
 - **云电脑**通过内部 HTTP `POST /agent` 接收任务。管理器验证调度令牌和用户标识，通过执行容器主动建立的 HTTP/2 长连接转发。每个账号使用独立 Unix 套接字。浏览器无法指定容器或把执行位置改成 Web 服务器。工作卷保留文件、依赖与个人配置。任务开始补齐项目种子文件，结束时同步该项目快照并按配置保存到 S3。两次工具调用之间直接读写工作卷。
 - **桌面**通过已授权的 WebSocket 会话分片传输。连接器启动 `bore-host stdio`，每行一条 JSON。一次会话复用同一进程，子任务有独立的 `runId`。设备暂停、授权撤销或失联会关闭进程。桌面进程占用一个执行槽，支持前台子任务及并行只读研究，独立后台委派限其他支持的宿主。
@@ -109,26 +107,27 @@ sequenceDiagram
 | 目录 | 排查入口 | 负责的行为 |
 | --- | --- | --- |
 | [前端](../src/features/chat/components/) | ChatPanelView、ChatItem | 输入、交互卡片、文件预览和历史渲染 |
-| [Rust HTTP 服务](../crates/bore-server/src/main.rs) | auth、gateway、[views](../crates/bore-server/src/views.rs) | 路由、登录检查、内部接口与服务端页面数据 |
+| [Rust HTTP 服务](../crates/bore-server/src/main.rs) | auth、gateway、[views](../crates/bore-server/src/views.rs) | 路由、登录检查与服务端页面数据 |
 | [会话](../crates/bore-server/src/history/)与[模型](../crates/bore-server/src/models/) | read、write、catalog、native | 历史、检查点、系统和个人模型配置、上游请求 |
 | [项目](../crates/bore-server/src/projects/)与[存储](../crates/bore-server/src/storage.rs) | directories、sources、agent | 分配真实目录、读取项目文件、保存快照和版本 |
 | [资料空间](../crates/bore-server/src/library/)与[站点](../crates/bore-server/src/share/) | pages、tools、artifact、publish、build | 页面协作、技能成果、文件快照、成员授权、克隆与发布 |
 | [设备](../crates/bore-server/src/devices/)与[网盘](../crates/bore-server/src/connectors/) | grants、desktop、oauth、files | 设备授权、桌面命令、OAuth 和文件导入 |
 | [后台任务](../crates/bore-server/src/jobs.rs) | schedules、trash | 到期任务领取与写回、资料空间回收站清理 |
-| [后台委派](../crates/bore-server/src/tasks.rs) | [工具适配](../src/agent/delegation/taskStore.ts)、[历史迁移](../crates/bore-server/src/tasks/legacy.rs) | MongoDB 原子领取执行名额、续租、取消与结果查询 |
-| [扩展进程](../src/integrations/) | [会话初始化](../src/agent/gateway/session.ts)、[内部调用](../src/server/bridge.ts) | 授权工具注册、平台服务调用与对话事件适配 |
+| [后台委派](../crates/bore-server/src/tasks.rs) | [历史迁移](../crates/bore-server/src/tasks/legacy.rs) | MongoDB 原子领取执行名额、续租、取消与结果查询 |
+| [请求分发](../crates/bore-server/src/gateway/dispatch.rs) | [会话初始化](../crates/bore-server/src/gateway/session.rs)、[消息与成果保存](../crates/bore-server/src/gateway/chat.rs) | 请求校验、会话生命周期、历史重放、SSE 与取消 |
 | [宿主工具目录](../crates/bore-agent/src/catalog.rs)与[本地插件](../crates/bore-host/src/turn/mcp.rs) | catalog、planning、mcp | 按授权发现工具、发送计划进度、启动并回收本机服务 |
 | [Hermes 云端运行时](../projects/hermes-runtime/) | runner、knowledge | 调用官方 AIAgent，绑定本轮工具、技能与记忆 |
-| [会话检索](../crates/bore-server/src/recall.rs) | POST /recall | 校验用户和项目权限，检索其他会话中的可见文本 |
+| [会话检索](../crates/bore-server/src/recall.rs) | session_search | 校验用户和项目权限，检索其他会话中的可见文本 |
 | [Rust 主循环](../crates/bore-agent/) | turn、context、checkpoint、model | 桌面、本机目录和 CLI 的工具轮次、历史压缩与用量统计 |
 | [宿主进程](../crates/bore-host/) | main、turn、tools、workspace | 执行工具、文件访问、取消、命令行与连接器 |
 | [浏览器宿主](../crates/bore-host/src/native.rs) | browser-native-host | 注册 Chrome、Edge 扩展，以当前系统账号转发共享标签页消息。连接器负责本机确认与授权检查 |
 | [容器管理器](../crates/bore-manager/) | main、docker | 用户隔离、工作卷、租约及回收 |
-| [会话转发](../src/agent/app/agentLoop.ts) | runAgentLoop | 中继模型、插件和审批请求，分发网页事件 |
-| [工具](../src/agent/tools/) | registry、builtins | 能力过滤、参数校验与实际调用 |
-| [技能](../src/agent/skills/)与[插件](../src/agent/plugins/) | catalog、runtime | 发现技能，注册和释放按请求启用的插件 |
-| [上下文](../src/agent/context/) | budget、artifacts、transcript | 预算估算、归档与重放 |
-| [执行环境](../src/agent/sandbox/) | environments | 在云电脑与本机目录间统一文件和命令操作 |
+| [宿主通信](../crates/bore-server/src/gateway/turn.rs) | [模型流](../crates/bore-server/src/gateway/inference.rs)、[交互审批](../crates/bore-server/src/gateway/runs.rs) | 分批传递模型响应、处理工具调用与审批 |
+| [平台工具](../crates/bore-server/src/gateway/tools.rs) | [工具声明](../crates/bore-server/src/gateway/tools/definitions.json)、[权限与参数](../crates/bore-server/src/gateway/tools/manifest.rs) | 筛选能力、校验参数、调用平台服务 |
+| [技能与记忆](../crates/bore-server/src/gateway/knowledge.rs) | [技能目录](../crates/bore-server/src/skills/runtime.rs)、[宿主目录](../crates/bore-host/src/turn/knowledge.rs) | 按用户、项目和模式生成本轮可用资源 |
+| [上下文](../crates/bore-server/src/gateway/chat/messages.rs) | [历史指纹](../crates/bore-server/src/history/transcript.rs)、[宿主预算](../crates/bore-agent/src/context.rs) | 引用和附件、消息重放、预算估算与归档 |
+| [执行环境](../crates/bore-server/src/gateway/workspace.rs) | [云电脑](../crates/bore-server/src/cloud/agent.rs)、[桌面](../crates/bore-server/src/devices/desktop.rs) | 打开工作区，传递宿主请求与文件变更 |
+
 
 ### 从项目到分享链接
 
@@ -193,29 +192,24 @@ Python 插件由官方进程加载。将可信插件放入该实例 HERMES_HOME 
 | 本轮限制 | 需要启用 `mcp`。计划获批前及子智能体均不能启动本地服务。最多 8 个启用项，服务名只用字母、数字、短横线或下划线，不允许连续双下划线、末尾下划线或与远程来源重名。 |
 | 平台权限 | HTTPS MCP 凭据、网盘授权与用户审批由 Rust 服务端管理。本地服务没有平台审批权。 |
 
-## 添加平台扩展
+## 添加平台工具
 
-在受信任的服务端模块声明 `AgentPlugin`，加入[静态清单](../src/agent/plugins/builtins.ts)。以下示意省略了工具定义与资源初始化。
+按工具要访问的数据选择执行位置。
 
-```ts
-const plugin: AgentPlugin = {
-  manifest: { id: "reports", version: "1.0.0", description: "Reports" },
-  setup(ctx) {
-    ctx.registerTool(reportTool);
-    ctx.registerSkill({ name: "summary", content: skillMarkdown });
-    ctx.registerPrompt(tools => tools.has("report") ? "Use report for reports." : undefined);
-    ctx.onDispose(() => resource.close());
-  },
-};
-```
+| 工具需要什么 | 如何接入 |
+| --- | --- |
+| 已安装在用户电脑上的程序或依赖 | 在对应云电脑或桌面连接器配置 [MCP stdio](#在云电脑或连接器运行插件) |
+| 已提供公网 HTTPS 接口的 MCP 服务 | 由账号在「插件」中添加服务，Rust 服务端管理凭据和连接 |
+| 工作台账号、审批、项目数据或平台密钥 | 在 Rust 网关实现受权限约束的平台工具 |
+| 参考说明、示例或配套脚本 | 编写 `SKILL.md`，按项目挂载或加入 [skills/](../skills/) |
 
-`defaultEnabled` 未设置的扩展需要显式启用。项目上传文件不能成为 Node 可执行插件。静态清单让扩展进程可在构建期打包插件依赖。插件注册的技能可提供说明正文。需要脚本的内置技能通过 `skills/` 资源目录挂载。
+新增内置平台工具时，先在[工具清单](../crates/bore-server/src/gateway/tools/definitions.json)声明名称、工具组、说明和 JSON Schema，再检查[权限规则](../crates/bore-server/src/gateway/tools/manifest.rs)和[执行入口](../crates/bore-server/src/gateway/tools.rs)。用计划模式、执行模式与子代理分别验证工具可见性和实际调用权限。项目中的脚本只在已授权的执行环境里运行。
+
+例如，要在部署中禁用网页工具，可给 Web 容器设置以下环境变量，再重建该容器。
 
 ```env
-AGENT_PLUGINS={"enabled":["reports"],"disabled":["web"]}
+AGENT_PLUGINS={"disabled":["web"]}
 ```
-
-禁用优先于启用。重复工具名（不区分大小写）、无效 manifest、未知插件 ID、缺失必要环境变量会显式报错。初始化失败会释放已获取的插件资源。每轮都有独立 registry，不影响其他项目或会话。
 
 ## 插件与技能
 
@@ -223,7 +217,7 @@ AGENT_PLUGINS={"enabled":["reports"],"disabled":["web"]}
 
 远程服务的「测试连接」和对话中的工具调用都由 [Rust MCP 客户端](../crates/bore-server/src/plugins/mcp.rs)执行。[网络层](../crates/bore-server/src/plugins/network.rs)拒绝私有或保留地址，固定校验过的公网 IPv4 地址，以原域名验证 TLS，并禁止重定向。只有系统 DNS 返回的所有 IPv4 地址都属于 Fake IP 网段 `198.18.0.0/15` 时，才通过 Cloudflare 的 HTTPS DNS 复查，复查结果也要通过公网地址校验。
 
-1. 对话开始时，[扩展进程](../src/agent/plugins/builtins.ts)只接收当前账号已安装并启用的插件标识及显示名称。
+1. 对话开始时，[工具目录](../crates/bore-server/src/gateway/tools/manifest.rs)只向宿主发布当前账号已安装并启用的服务标识及显示名称。
 2. 首次检索该来源或调用已知工具时，Rust 建立会话，分页读取最多 100 个工具，返回工具说明、参数结构和临时句柄。服务地址、认证密钥和上游会话标识由 Rust 保管。
 3. 每次调用都会复核账号、启用状态和连接配置。对话本轮结束时释放连接，异常中断留下的空闲连接会在 30 分钟后清理。
 
@@ -235,7 +229,7 @@ AGENT_PLUGINS={"enabled":["reports"],"disabled":["web"]}
 
 工具列表和实际调用都要检查权限。计划模式禁止写工具和本地插件进程，远程 MCP 只有显式声明 `readOnlyHint` 才可调用。子代理不继续委派。云端计划模式和子代理可使用本轮记忆快照，无法调用 `memory` 修改内容。
 
-技能目录汇总当前项目 `/skills`、启用的内置技能、当前账号的自定义技能及插件提供的技能。技能按名称大小写归一匹配，同名项目技能优先于内置技能。云电脑为每轮创建临时技能目录，Hermes 通过 `skills_list` 和 `skill_view` 读取已授权的说明及参考文件。读技能时关闭预处理，脚本执行仍要经过工具权限检查。作用范围和验收方法见[技能与记忆](hermes-migration.md#技能与记忆)。
+技能目录汇总当前项目 `/skills`、启用的内置技能、当前账号的自定义技能。技能按名称大小写归一匹配，同名项目技能优先于内置技能。云电脑为每轮创建临时技能目录，Hermes 通过 `skills_list` 和 `skill_view` 读取已授权的说明及参考文件。读技能时关闭预处理，脚本执行仍要经过工具权限检查。作用范围和验收方法见[技能与记忆](hermes-migration.md#技能与记忆)。
 
 ## 命令行独立运行
 
@@ -277,8 +271,12 @@ cargo build --locked -p bore-host
 cargo test --locked -p bore-server compiler_and_thumbnail_cli -- --ignored
 bun run typecheck
 bun run lint
-# 包含桌面通道测试，需要 Go。省略 BORE_HOST_TEST_BINARY 可跳过这部分。
-BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host" bun test src projects
+bun test src
+# 桌面连接器测试需要 Go 和上面构建的 Rust 宿主。
+export BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host"
+cargo test --locked -p bore-server desktop_bridge -- --ignored
+(cd projects/local-device && go test ./...)
+node --test projects/local-device/packaging/build.test.mjs
 ./local-docker.sh build web sandbox
 docker run --rm --network none --user 1000:1000 \
   -e HOME=/tmp -e HERMES_HOME=/tmp/.hermes bore-local:sandbox \
@@ -290,8 +288,9 @@ docker run --rm --network none --user 1000:1000 \
 
 | 验证项 | 主要覆盖范围 |
 | --- | --- |
+| `desktop_bridge` | 用临时 Rust 服务和 Go 连接器检查桌面会话，从项目根目录运行，按上面命令配置宿主路径 |
 | `compiler_and_thumbnail_cli` | 本机 Node.js、esbuild 与 sharp，验证打包、非法导入及缩略图处理。先安装锁定的 JS 依赖 |
 | Python 单元测试 | 在无网络的临时容器中加载官方 Hermes，模拟模型响应并验证多轮工具、技能和记忆 |
 | [check-isolation.sh](../projects/agent-sandbox/check-isolation.sh) | 云电脑隔离、回收、持久化、权限和取消 |
-| [check-web.sh](../projects/agent-sandbox/check-web.sh) | 注册两个临时账号，检查网页 SSE、宿主命令、跨账号拒绝、接口回读和计划模式写保护 |
+| [check-web.sh](../projects/agent-sandbox/check-web.sh) | 注册两个临时账号，检查网页 SSE、宿主命令、跨账号拒绝、接口回读、计划模式写保护、目标续接与前台只读委派 |
 | [check-server.sh](../scripts/check-server.sh) | 在临时 MongoDB 和 S3 环境检查 Rust 服务。覆盖历史、检索、目录迁移、网盘、定时任务、后台委派、资料空间、过期清理、站点与分享 |

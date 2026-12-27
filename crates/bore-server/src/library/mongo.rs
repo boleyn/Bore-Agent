@@ -20,7 +20,6 @@ async fn library_mongo_round_trip() {
         root: tmp.path().to_path_buf().into(),
         secret: secret.clone().into(),
         http: http.clone(),
-        internal: Uuid::new_v4().to_string().into(),
         proxy: http.clone(),
         cloud: crate::cloud::Cloud::new().unwrap(),
     };
@@ -283,44 +282,36 @@ async fn library_mongo_round_trip() {
 }
 
 async fn agent_tools(s: &AppState, me: &str, other: &str, upload: &str, version: &str) {
-    let headers = |user: &str| {
-        let mut h = HeaderMap::new();
-        h.insert("x-bore-internal", s.internal.parse().unwrap());
-        h.insert("x-bore-user", user.parse().unwrap());
-        h
-    };
     let call = |name: &str, input: Value| {
         tool(
-            State(s.clone()),
-            headers(me),
-            Json(json!({"token":"p","chatId":"c","toolUseId":"fixture","name":name,"input":input})),
+            s,
+            me,
+            json!({"token":"p","chatId":"c","toolUseId":"fixture","name":name,"input":input}),
         )
     };
     let read = |key: &str| call("ReadLibraryPage", json!({"pageId":key}));
     let space = call("CreateLibrarySpace", json!({"name":"Space"}))
         .await
-        .unwrap()
-        .0;
+        .unwrap();
     let create = || {
         call(
             "CreateLibraryPage",
             json!({"name":"Demo","body":format!("{}尾","📝".repeat(8000)),"spaceId":space["id"]}),
         )
     };
-    let page = create().await.unwrap().0;
+    let page = create().await.unwrap();
     let key = string(&page, "id");
-    assert_eq!(create().await.unwrap().0, page);
+    assert_eq!(create().await.unwrap(), page);
     assert!(string(&page, "url").ends_with(string(&space, "id")));
     let found = call(
         "FindLibraryPages",
         json!({"title":"Demo.md","parentId":space["id"]}),
     )
     .await
-    .unwrap()
-    .0;
+    .unwrap();
     assert_eq!(found["pages"][0]["id"], key);
     assert_eq!(found["pages"][0]["parentName"], "Space");
-    let first = read(key).await.unwrap().0;
+    let first = read(key).await.unwrap();
     assert_eq!(first["nextOffset"], 8000);
     assert_eq!(first["revision"], 0);
     let last = call(
@@ -328,8 +319,7 @@ async fn agent_tools(s: &AppState, me: &str, other: &str, upload: &str, version:
         json!({"pageId":key,"offset":8000,"revision":0}),
     )
     .await
-    .unwrap()
-    .0;
+    .unwrap();
     assert_eq!(last["body"], "尾");
     let edit = || {
         call(
@@ -337,31 +327,25 @@ async fn agent_tools(s: &AppState, me: &str, other: &str, upload: &str, version:
             json!({"pageId":key,"original":"尾","replacement":"！","revision":0}),
         )
     };
-    assert_eq!(edit().await.unwrap().0["revision"], 1);
+    assert_eq!(edit().await.unwrap()["revision"], 1);
     assert_eq!(edit().await.unwrap_err().0, 409);
     for _ in 0..2 {
         let _ = call("RenameLibraryPage", json!({"pageId":key,"name":"Renamed"}))
             .await
             .unwrap();
     }
-    assert_eq!(read(key).await.unwrap().0["revision"], 2);
-    assert_eq!(read(upload).await.unwrap().0["body"], "ok");
-    assert_eq!(read(version).await.unwrap().0["body"], "previous");
+    assert_eq!(read(key).await.unwrap()["revision"], 2);
+    assert_eq!(read(upload).await.unwrap()["body"], "ok");
+    assert_eq!(read(version).await.unwrap()["body"], "previous");
     let args = json!({"token":"p","name":"ReadLibraryPage","input":{"pageId":key}});
     assert_eq!(
-        tool(State(s.clone()), HeaderMap::new(), Json(args.clone()))
+        tool(s, &ObjectId::new().to_hex(), args.clone())
             .await
             .unwrap_err()
             .0,
         401
     );
-    assert_eq!(
-        tool(State(s.clone()), headers(other), Json(args))
-            .await
-            .unwrap_err()
-            .0,
-        403
-    );
+    assert_eq!(tool(s, other, args).await.unwrap_err().0, 403);
 
     col(s, "skills")
         .insert_one(doc! {"userId":me,"token":"skill"})
@@ -369,32 +353,26 @@ async fn agent_tools(s: &AppState, me: &str, other: &str, upload: &str, version:
         .unwrap();
     let args = json!({"token":"skill","chatId":"c","messageId":"msg","reply":"[file](sandbox:/mnt/data/reference.txt)",
         "files":{"reference.txt":{"code":"data:text/plain;base64,YWJj"},"secret.txt":{"code":"never"}}});
-    for _ in 0..2 {
-        assert!(
-            deliverables(State(s.clone()), headers(me), Json(args.clone()))
-                .await
-                .unwrap()
-                .0
-                .is_empty()
-        );
-    }
     assert_eq!(
-        deliverables(State(s.clone()), headers(other), Json(args))
+        deliverables(s, &ObjectId::new().to_hex(), args.clone())
             .await
             .unwrap_err()
             .0,
-        403
+        401
     );
+    for _ in 0..2 {
+        assert_eq!(deliverables(s, me, args.clone()).await.unwrap(), json!([]));
+    }
+    assert_eq!(deliverables(s, other, args).await.unwrap_err().0, 403);
     let files = call(
         "FindLibraryPages",
         json!({"origin":"生成","title":"reference.txt"}),
     )
     .await
-    .unwrap()
-    .0;
+    .unwrap();
     assert_eq!(files["pages"].as_array().unwrap().len(), 1);
     assert_eq!(
-        read(string(&files["pages"][0], "id")).await.unwrap().0["body"],
+        read(string(&files["pages"][0], "id")).await.unwrap()["body"],
         "abc"
     );
     assert_eq!(

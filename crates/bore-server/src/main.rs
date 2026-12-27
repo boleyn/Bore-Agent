@@ -1,5 +1,5 @@
 //! The public HTTP listener owns session verification and device connections.
-//! The renderer listens on loopback. The plugin adapter connects back to Rust.
+//! The renderer listens on loopback. Chat and tools run in this process.
 mod auth;
 mod catalog;
 mod cloud;
@@ -48,7 +48,6 @@ pub struct AppState {
     pub root: Arc<PathBuf>,
     pub secret: Arc<str>,
     pub http: reqwest::Client,
-    internal: Arc<str>,
     proxy: reqwest::Client,
     cloud: cloud::Cloud,
 }
@@ -104,25 +103,6 @@ fn param<'a>(value: &'a Value, key: &str) -> Result<&'a str, Error> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| Error::bad(format!("缺少 {key}")))
 }
-fn check_internal(headers: &HeaderMap, s: &AppState) -> Result<(), Error> {
-    let token = headers
-        .get("x-bore-internal")
-        .map(|h| h.as_bytes())
-        .unwrap_or_default();
-    if bool::from(s.internal.as_bytes().ct_eq(token)) {
-        Ok(())
-    } else {
-        Err(Error::unauthorized())
-    }
-}
-async fn internal_user(s: &AppState, h: &HeaderMap) -> Result<Document, Error> {
-    check_internal(h, s)?;
-    let uid = h
-        .get("x-bore-user")
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(Error::unauthorized)?;
-    auth::by_id(s, uid).await
-}
 async fn ready(State(s): State<AppState>) -> Result<Json<Value>, Error> {
     s.db.run_command(doc! {"ping":1}).await?;
     if supervisor::managed().is_some() || env::var_os("BORE_MANAGED").is_some() {
@@ -132,7 +112,7 @@ async fn ready(State(s): State<AppState>) -> Result<Json<Value>, Error> {
             .timeout(Duration::from_secs(4))
             .send()
             .await?;
-        if !r.status().is_success() || gateway::worker::ready().await.is_err() {
+        if !r.status().is_success() {
             return Err(Error::new(StatusCode::SERVICE_UNAVAILABLE, "starting"));
         }
     }
@@ -206,11 +186,6 @@ async fn run() -> anyhow::Result<()> {
     operations::ensure_indexes(&db).await?;
     let secret = env::var("JWT_SECRET")?;
     anyhow::ensure!(!secret.trim().is_empty(), "JWT_SECRET required");
-    let internal = match supervisor::managed() {
-        Some(manager) => manager.internal.clone(),
-        None => env::var("BORE_INTERNAL_TOKEN")?,
-    };
-    anyhow::ensure!(internal.len() >= 32, "BORE_INTERNAL_TOKEN required");
     projects::prepare_directories(&db).await?;
     let client = || {
         reqwest::Client::builder()
@@ -220,7 +195,6 @@ async fn run() -> anyhow::Result<()> {
     let state = AppState {
         db,
         secret: secret.into(),
-        internal: internal.into(),
         root: Arc::new(env::current_dir()?),
         http: client().build()?,
         proxy: client().no_proxy().no_gzip().build()?,
@@ -229,48 +203,8 @@ async fn run() -> anyhow::Result<()> {
     let bind = supervisor::address();
     let public = tokio::net::TcpListener::bind(&bind).await?;
     let private = tokio::net::TcpListener::bind("127.0.0.1:8093").await?;
-    let bridge = Router::new()
-        .route("/worker", get(gateway::worker::connect))
+    let renderer = Router::new()
         .route("/view/{name}", post(views::page))
-        .route(
-            "/device",
-            post(devices::rpc)
-                .get(devices::connect)
-                .layer(DefaultBodyLimit::max(128 << 10)),
-        )
-        .route("/site", post(share::tool))
-        .route("/library", post(library::tool))
-        .route(
-            "/library/deliverables",
-            post(library::deliverables).layer(DefaultBodyLimit::max(64 << 20)),
-        )
-        .route("/schedule", post(operations::schedules::draft))
-        .route("/conversation", post(history::bridge))
-        .route("/tasks", post(tasks::bridge))
-        .route(
-            "/memory",
-            post(memory::handle).layer(DefaultBodyLimit::max(128 << 10)),
-        )
-        .route("/project", post(projects::bridge))
-        .route(
-            "/recall",
-            post(recall::search).layer(DefaultBodyLimit::max(4096)),
-        )
-        .route(
-            "/catalog",
-            post(catalog::search).layer(DefaultBodyLimit::max(8 << 20)),
-        )
-        .route("/model/web-search", post(models::web_search))
-        .route("/model/web-fetch", post(models::web_fetch))
-        .route(
-            "/mcp",
-            post(plugins::mcp_tool).layer(DefaultBodyLimit::max(2 << 20)),
-        )
-        .route("/model/chat/completions", post(gateway::model))
-        .route("/planning", post(planning::prepare))
-        .route("/interaction", post(gateway::interaction))
-        .route("/runtime", post(skills::runtime_config))
-        .route("/sandbox/{action}", post(cloud::bridge))
         .layer(DefaultBodyLimit::max(144 << 20))
         .with_state(state.clone());
     jobs::start(&state);
@@ -278,7 +212,7 @@ async fn run() -> anyhow::Result<()> {
     eprintln!("bore-server listening on {bind}");
     supervisor::run(async move {
         tokio::try_join!(async { axum::serve(public, app).await }, async {
-            axum::serve(private, bridge).await
+            axum::serve(private, renderer).await
         })?;
         Ok(())
     })

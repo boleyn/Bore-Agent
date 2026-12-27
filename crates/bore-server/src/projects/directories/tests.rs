@@ -162,7 +162,6 @@ async fn project_directories_mongo_round_trip() {
         root: std::env::current_dir().unwrap().into(),
         secret: secret.into(),
         http: http.clone(),
-        internal: token().into(),
         proxy: http,
         cloud: Cloud::new().unwrap(),
     };

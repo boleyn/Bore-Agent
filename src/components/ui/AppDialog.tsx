@@ -206,7 +206,7 @@ export function AppDialog({
       />
 
       {title ? (
-        <Box pt={6} pb={3} px={6} pr={emblem ? 6 : 16} flexShrink={0} textAlign={emblem ? "center" : "left"}>
+        <Box pt={6} pb={3} px={6} pr={emblem ? 6 : 16} overflowWrap="anywhere" flexShrink={0} textAlign={emblem ? "center" : "left"}>
           {emblem}
           <Text id={titleId} as="h2" fontSize="21px" letterSpacing="-0.025em" fontWeight="650" color="ink.primary" lineHeight="1.35">
             {title}

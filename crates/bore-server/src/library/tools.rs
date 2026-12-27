@@ -1,24 +1,20 @@
 //! Agent-only library operations. Scope and idempotency keys come from the
-//! authenticated bridge, never from model-controlled tool arguments.
+//! authenticated gateway, never from model-controlled tool arguments.
 mod find;
 mod read;
 use super::*;
 
-pub(crate) async fn tool(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let owner = id(&crate::internal_user(&s, &h).await?)?;
+pub(crate) async fn tool(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let owner = id(&auth::by_id(s, uid).await?)?;
     let token = param(&body, "token")?;
-    crate::projects::access(&s, &owner, token).await?;
+    crate::projects::access(s, &owner, token).await?;
     let ctx = Context {
-        s: &s,
+        s,
         owner: &owner,
-        pages: col(&s, PAGES),
+        pages: col(s, PAGES),
     };
     let input = &body["input"];
-    let out = match param(&body, "name")? {
+    match param(&body, "name")? {
         op @ ("CreateLibrarySpace" | "CreateLibraryPage") => {
             let chat = param(&body, "chatId")?;
             let call = param(&body, "toolUseId")?;
@@ -30,15 +26,14 @@ pub(crate) async fn tool(
             };
             let key = digest(json!([prefix, owner, token, chat, call]));
             ctx.create(input, object(&key[..24])?, space, token, chat)
-                .await?
+                .await
         }
-        "FindLibraryPages" => ctx.find(input).await?,
-        "ReadLibraryPage" => ctx.read(input).await?,
-        "EditLibraryPage" => ctx.edit(input).await?,
-        "RenameLibraryPage" => ctx.rename(input).await?,
-        _ => return Err(invalid()),
-    };
-    Ok(Json(out))
+        "FindLibraryPages" => ctx.find(input).await,
+        "ReadLibraryPage" => ctx.read(input).await,
+        "EditLibraryPage" => ctx.edit(input).await,
+        "RenameLibraryPage" => ctx.rename(input).await,
+        _ => Err(invalid()),
+    }
 }
 
 struct Context<'a> {

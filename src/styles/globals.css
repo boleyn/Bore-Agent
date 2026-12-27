@@ -360,16 +360,6 @@ body .chakra-modal__content {
   border-radius: 24px;
   box-shadow: var(--dialog-shadow);
 }
-.chakra-modal__content .chakra-modal__close-btn {
-  top: 16px;
-  right: 16px;
-  border-radius: 50%;
-  color: #525255;
-  background: #f0f0f1;
-  width: 32px;
-  height: 32px;
-}
-.chakra-modal__content .chakra-modal__close-btn:hover { background: #e5e5e7; }
 :is(.app-dialog, .chakra-modal__content) .chakra-form__label {
   font-size: 14px;
   font-weight: 550;

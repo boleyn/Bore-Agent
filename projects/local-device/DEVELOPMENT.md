@@ -141,12 +141,14 @@ HTTPS 入口传递 `X-Forwarded-Proto: https`。当前设备路由驻留单 App 
 
 ## 验证
 
-在仓库根目录运行以下测试。WebSocket 集成测试使用临时目录和回环地址，模拟设备票据与授权记录，通过 Cargo 启动仅在 Rust 测试构建中启用的 WebSocket 服务，再连接 Go 客户端与 Rust 智能体，检查浏览器取消、分片传输、目录与技能、变更导出、附加设备命令及进程回收。未设置 `BORE_HOST_TEST_BINARY` 时，只运行不依赖 Rust 可执行文件的用例。
+在仓库根目录运行以下命令。Cargo 测试检查 Rust 设备路由、授权和会话生命周期。`desktop_bridge` 用临时目录启动 Go 连接器和 Rust 宿主，检查分片读写、技能目录、并发请求及取消后的子进程清理。Go 测试使用 `BORE_HOST_TEST_BINARY` 指定的本机宿主，覆盖文件读写、命令和本地 MCP 插件。未设置该变量时会跳过需要宿主的用例。`TestRustGateway` 另需独立测试服务、临时账号和项目，详见[用例启动条件](internal/connector/rust_gateway_test.go)。
 
 ```sh
+cargo test --locked -p bore-server devices::
+cargo test --locked -p bore-server gateway::chat
 cargo build --locked -p bore-host
 export BORE_HOST_TEST_BINARY="$PWD/target/debug/bore-host"
-bun test src/server/localDevice src/agent/sandbox/environments/desktopAgent.test.ts
+cargo test --locked -p bore-server desktop_bridge -- --ignored
 cd projects/local-device
 go test ./...
 go test -race ./internal/connector ./internal/executor
@@ -177,7 +179,7 @@ curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18367/
 - 更换目录后，下一轮背景信息携带服务端有效授权的系统和默认目录。该行只描述默认位置，命令显式路径和脚本内部 cd 仍可能访问其他位置；不要通过增加常驻 prompt 掩盖状态同步错误。
 - `grant_rejected` 不能解释为禁止脚本或创建进程。优先保留原始工具回执；新诊断客户端在对应平台状态目录写 `grant-diagnostics.jsonl`，需要同时更新 App 才能完整保留错误分类。Windows 诊断已随 0.1.55 发布，App 白名单尚未部署，macOS/Linux 尚未为此重新打包，旧包不保证有此文件。
 - 启动后台服务时核查主命令是否已经结束：连接器会清理所管理的子进程。`Start-Process` 返回成功不代表服务能持续运行，不要绕过 Job/进程组或租约实现常驻。
-- Windows 测试注意实际 PowerShell 路径、Modules、冷启动时限及 `spawn pnpm ENOENT`；具体回归方式见[开发手册的修改与验收](HANDBOOK.md#修改与验收)。
+- Windows 测试注意实际 PowerShell 路径、Modules、冷启动时限；具体回归方式见[开发手册的修改与验收](HANDBOOK.md#修改与验收)。
 
 各端共用的详细行为、失败分类、发布生效范围与验收矩阵集中维护在[开发手册](HANDBOOK.md#跨端行为与实现约定)，不要把本地提交或测试通过写成已部署、已发布或已实机验收。
 

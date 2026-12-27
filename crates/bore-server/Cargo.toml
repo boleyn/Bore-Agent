@@ -45,6 +45,7 @@ chrono-tz = "0.10"
 hickory-resolver = "0.26"
 hyper = "1"
 hyper-util = {version="0.1", features=["tokio"]}
+jsonschema = { version = "0.67.0", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

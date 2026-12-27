@@ -12,7 +12,7 @@ const MyModal = ({ isOpen, onClose, title, children, ...props }: any) => {
     <Modal isOpen={isOpen} onClose={onClose} {...props}>
       <ModalOverlay />
       <ModalContent>
-        {title ? <ModalHeader>{title}</ModalHeader> : null}
+        {title ? <ModalHeader pr={16}>{title}</ModalHeader> : null}
         <ModalCloseButton />
         <ModalBody>{children}</ModalBody>
       </ModalContent>

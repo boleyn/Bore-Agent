@@ -1,7 +1,6 @@
 //! Project-scoped recall. Search the same live records that the workspace
 //! edits and removes, without maintaining another transcript in the sandbox.
-use crate::{AppState, Error, auth, check_internal, id, projects};
-use axum::{Json, extract::State, http::HeaderMap};
+use crate::{AppState, Error, auth, id, projects};
 use futures_util::TryStreamExt;
 use mongodb::bson::{Document, doc};
 use serde::Deserialize;
@@ -10,7 +9,7 @@ use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Search {
+struct Search {
     project_token: String,
     chat_id: String,
     query: String,
@@ -90,26 +89,18 @@ impl Search {
     }
 }
 
-pub async fn search(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Search>,
-) -> Result<Json<Value>, Error> {
-    check_internal(&headers, &state)?;
-    let uid = headers
-        .get("x-bore-user")
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(Error::unauthorized)?;
-    let user = auth::by_id(&state, uid).await?;
+pub async fn search(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let user = auth::by_id(s, uid).await?;
+    let body: Search =
+        serde_json::from_value(body).map_err(|_| Error::bad("无效的会话检索参数"))?;
     let pipeline = body.pipeline()?;
-    projects::access(&state, &id(&user)?, &body.project_token).await?;
-    let mut cursor = state
-        .db
-        .collection::<Document>("conversations")
-        .aggregate(pipeline)
-        .max_time(Duration::from_secs(3))
-        .allow_disk_use(false)
-        .await?;
+    projects::access(s, &id(&user)?, &body.project_token).await?;
+    let mut cursor =
+        s.db.collection::<Document>("conversations")
+            .aggregate(pipeline)
+            .max_time(Duration::from_secs(3))
+            .allow_disk_use(false)
+            .await?;
     let mut results = Vec::new();
     while let Some(item) = cursor.try_next().await? {
         let hits = item.get_array("result").map_err(Error::internal)?;
@@ -131,7 +122,7 @@ pub async fn search(
             "matches":hits
         }));
     }
-    Ok(Json(json!({"results":results})))
+    Ok(json!({"results":results}))
 }
 
 #[cfg(test)]
@@ -174,8 +165,7 @@ mod tests {
             root: std::env::current_dir().unwrap().into(),
             secret: "unused".into(),
             http: http.clone(),
-            internal: Uuid::new_v4().to_string().into(),
-            proxy: http.clone(),
+            proxy: http,
             cloud: crate::cloud::Cloud::new().unwrap(),
         };
         let uid = ObjectId::new();
@@ -225,36 +215,30 @@ mod tests {
             doc!{"token":"mine","chatId":"older","role":"assistant","time":2,"content":"已收到会议编号"},
             doc!{"token":"skill","chatId":"old","role":"user","content":"技能会话内容"},
         ]).await.unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/recall", listener.local_addr().unwrap());
-        let key = state.internal.clone();
-        let router = axum::Router::new()
-            .route("/recall", axum::routing::post(search))
-            .with_state(state);
-        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let call = |user: ObjectId, token: &str, query: &str| {
-            http.post(&url)
-                .header("x-bore-user", user.to_hex())
-                .json(&json!({"projectToken":token,"chatId":"current","query":query}))
-        };
-        assert_eq!(call(uid, "mine", "a").send().await.unwrap().status(), 401);
-        let request = |user: ObjectId, token: &str, query: &str| {
-            call(user, token, query).header("x-bore-internal", &*key)
+        let request = async |user: ObjectId, token: &str, query: &str| {
+            search(
+                &state,
+                &user.to_hex(),
+                json!({"projectToken":token,"chatId":"current","query":query}),
+            )
+            .await
         };
         assert_eq!(
-            request(other, "mine", "a").send().await.unwrap().status(),
-            403
+            request(ObjectId::new(), "mine", "a").await.unwrap_err().0,
+            401
         );
+        assert_eq!(request(other, "mine", "a").await.unwrap_err().0, 403);
+        let invalid = search(
+            &state,
+            &uid.to_hex(),
+            json!({"projectToken":"mine","chatId":"current","query":"a","userId":other.to_hex()}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.0, 400);
+        assert_eq!(invalid.1, "无效的会话检索参数");
         let fetch = async |token: &str, query: &str| {
-            let data = request(uid, token, query)
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .json::<Value>()
-                .await
-                .unwrap();
+            let data = request(uid, token, query).await.unwrap();
             data["results"].as_array().unwrap().clone()
         };
         assert!(fetch("mine", secret).await.is_empty());
@@ -288,7 +272,6 @@ mod tests {
         .unwrap();
         items.delete_many(doc! {"chatId":"older"}).await.unwrap();
         assert!(fetch("mine", "sample").await.is_empty());
-        server.abort();
         db.drop().await.unwrap();
     }
 }

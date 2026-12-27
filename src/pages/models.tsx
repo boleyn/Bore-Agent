@@ -255,18 +255,19 @@ export default function ModelsPage() {
           bg="var(--ws-surface-strong)"
           backdropFilter="blur(14px)"
         >
-          <ModalHeader pr={10}>
+          <ModalHeader pr={16}>
             <Flex align="center" gap={3}>
               <Box
                 as="img"
                 src={resolveModelIconSrc(usageModel?.icon)}
+                flexShrink={0}
                 w="30px"
                 h="30px"
                 borderRadius="10px"
                 border="1px solid var(--ws-accent-border)"
                 bg="var(--ws-accent-soft)"
               />
-              <Box>
+              <Box minW={0}>
                 <Text fontSize="lg" fontWeight="800" color="myGray.800" lineHeight="1.2">
                   {usageModel?.label || "模型"}
                 </Text>

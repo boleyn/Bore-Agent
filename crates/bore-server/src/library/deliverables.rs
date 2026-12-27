@@ -54,12 +54,8 @@ fn bytes(code: &str) -> Result<Vec<u8>, Error> {
     Ok(code.as_bytes().to_vec())
 }
 
-pub(crate) async fn deliverables(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Vec<String>>, Error> {
-    let owner = id(&crate::internal_user(&s, &h).await?)?;
+pub(crate) async fn deliverables(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let owner = id(&auth::by_id(s, uid).await?)?;
     let token = param(&body, "token")?;
     let chat = param(&body, "chatId")?;
     let message = param(&body, "messageId")?;
@@ -67,9 +63,9 @@ pub(crate) async fn deliverables(
     let linked = linked(string(&body, "reply"), files);
     let mut failed = Vec::new();
     if linked.is_empty() {
-        return Ok(Json(failed));
+        return Ok(json!(failed));
     }
-    if col(&s, "skills")
+    if col(s, "skills")
         .find_one(doc! {"token":token,"userId":&owner})
         .projection(doc! {"_id":1})
         .await?
@@ -78,7 +74,7 @@ pub(crate) async fn deliverables(
         return Err(Error::forbidden());
     }
     let store = storage::store(false)?;
-    let pages = col(&s, PAGES);
+    let pages = col(s, PAGES);
     for file in linked {
         let Some(name) = file.rsplit('/').next().filter(|s| !s.is_empty()) else {
             continue;
@@ -100,7 +96,7 @@ pub(crate) async fn deliverables(
             failed.push(name.to_owned())
         }
     }
-    Ok(Json(failed))
+    Ok(json!(failed))
 }
 
 #[cfg(test)]

@@ -33,7 +33,6 @@ async fn share_mongo_round_trip() {
         db: db.clone(),
         root: temp.path().to_path_buf().into(),
         secret: Uuid::new_v4().to_string().into(),
-        internal: Uuid::new_v4().to_string().into(),
         http: http.clone(),
         proxy: http.clone(),
         cloud: crate::cloud::Cloud::new().unwrap(),
@@ -59,7 +58,7 @@ async fn share_mongo_round_trip() {
         "dependencies":{},"filesPath":format!("projects/{token}/files")}).await.unwrap();
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", socket.local_addr().unwrap());
-    let app = routes().route("/site", post(tool)).with_state(s.clone());
+    let app = routes().with_state(s.clone());
     let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
     let request =
         |who: ObjectId, method: Method, path: &str| {
@@ -180,27 +179,29 @@ async fn share_mongo_round_trip() {
         call(other, Method::GET, &site, Value::Null, 200).await,
         "hello"
     );
-    let tool = |name: &str| {
-        http.post(format!("{base}/site"))
-            .header("x-bore-internal", s.internal.as_ref())
-            .header("x-bore-user", &owner)
-            .json(&json!({"name":name,"projectToken":token,"input":{"userId":other.to_hex()}}))
+    let run_tool = async |who: ObjectId, name: &str| {
+        tool(
+            &s,
+            &who.to_hex(),
+            json!({"name":name,"projectToken":token,"input":{"userId":other.to_hex()}}),
+        )
+        .await
     };
-    let published: Value = tool("publish_site")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    assert_eq!(
+        run_tool(ObjectId::new(), "get_site_status")
+            .await
+            .unwrap_err()
+            .0,
+        401
+    );
+    assert_eq!(run_tool(other, "unpublish_site").await.unwrap_err().0, 404);
+    let published = run_tool(me, "publish_site").await.unwrap();
     assert_eq!(published["shareId"], key, "{published}");
     assert_eq!(published["ok"], true);
-    tool("unpublish_site")
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
+    assert_eq!(
+        run_tool(me, "unpublish_site").await.unwrap()["unpublished"],
+        true
+    );
     call(me, Method::GET, &site, Value::Null, 404).await;
     let edit = call(
         me,

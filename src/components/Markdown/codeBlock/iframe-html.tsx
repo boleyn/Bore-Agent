@@ -333,7 +333,7 @@ const IframeHtmlCodeBlock = ({
                 <Box fontSize="lg" color="myGray.900">
                   {'浅色全屏'}
                 </Box>
-                <ModalCloseButton zIndex={1} position={'relative'} top={0} right={0} />
+                <ModalCloseButton aria-label="关闭全屏预览" position="static" />
               </ModalHeader>
 
               <ModalBody p={0} flex="1">

@@ -1,7 +1,7 @@
 use super::*;
 use axum::body::Bytes;
 mod agent;
-pub(crate) use agent::bridge;
+pub(crate) use agent::AgentHost;
 mod workspace;
 pub(crate) use workspace::Workspace;
 
@@ -11,7 +11,6 @@ pub struct Cloud {
     token: Arc<str>,
     pub(crate) terminals: Arc<terminal::Registry>,
     mirrors: Arc<workspace::Locks>,
-    agents: Arc<agent::Sessions>,
 }
 impl Cloud {
     pub fn new() -> anyhow::Result<Self> {
@@ -26,7 +25,6 @@ impl Cloud {
             token: token.into(),
             terminals: Default::default(),
             mirrors: Default::default(),
-            agents: Default::default(),
         })
     }
 }

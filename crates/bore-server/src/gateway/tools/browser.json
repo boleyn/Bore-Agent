@@ -1,0 +1,396 @@
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "oneOf": [
+        {"$ref": "#/definitions/singleAction"},
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "batch"},
+            "actions": {"minItems": 1, "maxItems": 20, "type": "array", "items": {"$ref": "#/definitions/singleAction"}},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "actions"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "mode": {"type": "string", "enum": ["dedicated", "sharedTab"]}
+  },
+  "required": ["operation"],
+  "additionalProperties": false,
+  "definitions": {
+    "navigationUrl": {"type": "string", "maxLength": 2048},
+    "attachSnapshot": {"description": "Set true to attach the updated accessibility snapshot in the action response", "type": "boolean"},
+    "tabId": {
+      "description": "Target tab id from page.tabs / tabs list. Omit to use the tab owning `ref`, else the active tab. Non-active tabs run in the background.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "elementRef": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "description": "Element ref from a snapshot (e.g. e12); refs are unique across tabs"
+    },
+    "singleAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "navigate"},
+            "url": {"$ref": "#/definitions/navigationUrl"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "url"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "go_back"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "go_forward"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "reload"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "snapshot"},
+            "ref": {"description": "Optional ref to snapshot only that subtree", "allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "selector": {
+              "description": "Optional CSS selector (e.g. \".el-drawer\", \".el-select-dropdown\") to snapshot only that container",
+              "type": "string",
+              "maxLength": 512
+            },
+            "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+            "maxChars": {"type": "integer", "minimum": 500, "maximum": 40000},
+            "interactive": {"description": "Only include interactive elements", "type": "boolean"},
+            "formOnly": {"description": "Only include form controls, buttons and dialogs", "type": "boolean"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "click"},
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "selector": {
+              "description": "Fallback CSS selector when an icon/control has no accessibility ref (e.g. \".el-dialog__close\")",
+              "type": "string",
+              "maxLength": 512
+            },
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "doubleClick": {"type": "boolean"},
+            "modifiers": {
+              "maxItems": 4,
+              "type": "array",
+              "items": {"type": "string", "enum": ["Alt", "Control", "Ctrl", "Meta", "Command", "Cmd", "Shift", "ControlOrMeta"]}
+            },
+            "force": {"description": "Bypass occlusion checks if covered by an overlay", "type": "boolean"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "hover"},
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "selector": {"type": "string", "maxLength": 512},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "type"},
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "text": {"type": "string", "maxLength": 8192},
+            "submit": {"description": "Press Enter after typing", "type": "boolean"},
+            "slowly": {"description": "Type character by character to trigger search/autocomplete", "type": "boolean"},
+            "clear": {"description": "Clear existing text before typing", "type": "boolean"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "text"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "fill"},
+            "ref": {"$ref": "#/definitions/elementRef"},
+            "text": {"type": "string", "maxLength": 16384},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "ref", "text"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "select_option"},
+            "ref": {"$ref": "#/definitions/elementRef"},
+            "values": {
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {"type": "string", "maxLength": 512},
+              "description": "Option text/value(s); pass multiple levels in order for cascader dropdowns"
+            },
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "ref", "values"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "check"},
+            "ref": {"$ref": "#/definitions/elementRef"},
+            "checked": {"type": "boolean"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "ref", "checked"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "press"},
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Key or combo like Enter, Tab, Escape, Control+A"
+            },
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "key"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "scroll"},
+            "ref": {
+              "description": "Scroll inside this container or scroll it into view",
+              "allOf": [{"$ref": "#/definitions/elementRef"}]
+            },
+            "deltaX": {"type": "integer", "minimum": -8192, "maximum": 8192},
+            "deltaY": {"type": "integer", "minimum": -8192, "maximum": 8192},
+            "to": {"type": "string", "enum": ["top", "bottom"]},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "drag"},
+            "startRef": {"$ref": "#/definitions/elementRef"},
+            "endRef": {"$ref": "#/definitions/elementRef"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "startRef", "endRef"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "upload_file"},
+            "ref": {"$ref": "#/definitions/elementRef"},
+            "paths": {"minItems": 1, "maxItems": 20, "type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024}},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "ref", "paths"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "fill_form"},
+            "fields": {
+              "minItems": 1,
+              "maxItems": 30,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ref": {"$ref": "#/definitions/elementRef"},
+                  "value": {
+                    "anyOf": [
+                      {"type": "string", "maxLength": 16384},
+                      {"type": "boolean"},
+                      {"minItems": 1, "maxItems": 10, "type": "array", "items": {"type": "string", "maxLength": 512}}
+                    ]
+                  }
+                },
+                "required": ["ref", "value"],
+                "additionalProperties": false
+              }
+            },
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "fields"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "wait_for"},
+            "text": {"type": "string", "maxLength": 512},
+            "textGone": {"type": "string", "maxLength": 512},
+            "event": {
+              "description": "toast/status/loading wait for a transient UI event to appear; idle waits until loading masks are gone and network is quiet",
+              "type": "string",
+              "enum": ["toast", "status", "loading", "idle"]
+            },
+            "seconds": {"type": "number", "minimum": 0.1, "maximum": 30},
+            "timeout": {"type": "number", "minimum": 1, "maximum": 30},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "network"},
+            "urlPattern": {"description": "Case-insensitive substring filter on URL", "type": "string", "maxLength": 512},
+            "method": {"type": "string", "maxLength": 16},
+            "statusMin": {"type": "integer", "minimum": 100, "maximum": 599},
+            "failedOnly": {"description": "Only return 4xx/5xx or failed requests", "type": "boolean"},
+            "clear": {"description": "Clear captured network buffer", "type": "boolean"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "trace"},
+            "op": {"type": "string", "enum": ["summary", "export_har", "clear"]},
+            "path": {"description": "Optional local file path for export_har", "type": "string", "maxLength": 1024},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "extract"},
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "format": {
+              "description": "tables returns JSON [{columns, rows}] with merged cells expanded and frozen/split header-body tables joined",
+              "type": "string",
+              "enum": ["markdown", "text", "links", "tables"]
+            },
+            "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+            "maxChars": {"type": "integer", "minimum": 500, "maximum": 40000},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "evaluate"},
+            "script": {"type": "string", "minLength": 1, "maxLength": 32768},
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "script"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "screenshot"},
+            "ref": {"allOf": [{"$ref": "#/definitions/elementRef"}]},
+            "fullPage": {"type": "boolean"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "tabs"},
+            "op": {"type": "string", "enum": ["list", "new", "select", "close"]},
+            "index": {"description": "Deprecated: prefer tabId", "type": "integer", "minimum": 0, "maximum": 50},
+            "url": {"allOf": [{"$ref": "#/definitions/navigationUrl"}]},
+            "activate": {"description": "For op=new: false opens the tab in the background", "type": "boolean"},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "const": "dialog"},
+            "accept": {"type": "boolean"},
+            "promptText": {"type": "string", "maxLength": 2048},
+            "snapshot": {"$ref": "#/definitions/attachSnapshot"},
+            "tabId": {"$ref": "#/definitions/tabId"}
+          },
+          "required": ["action", "accept"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

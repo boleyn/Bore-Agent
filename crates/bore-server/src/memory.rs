@@ -172,19 +172,15 @@ async fn run(dir: &Path, body: &Value, cloud: bool) -> Result<Value, Error> {
     Ok(json!({"memoryBlock":sections.join("\n\n")}))
 }
 
-pub(crate) async fn handle(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let uid = id(&internal_user(&s, &h).await?)?;
+pub(crate) async fn handle(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let uid = id(&crate::auth::by_id(s, uid).await?)?;
     let token = param(&body, "projectToken")?;
     let dir = directory(&s.root, token)?;
     let cloud = body["cloud"]
         .as_bool()
         .ok_or_else(|| Error::bad("缺少记忆范围"))?;
     if cloud {
-        projects::access(&s, &uid, token).await?;
+        projects::access(s, &uid, token).await?;
     } else if s
         .db
         .collection::<Document>("projects")
@@ -195,7 +191,7 @@ pub(crate) async fn handle(
     {
         return Err(Error::forbidden());
     }
-    Ok(Json(run(&dir, &body, cloud).await?))
+    run(&dir, &body, cloud).await
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ mod model;
 pub mod planning;
 mod turn;
 
+pub use context::groups as conversation_groups;
 pub use model::{Events as ModelEvents, model_stream, openai};
 pub use turn::{parent_only_tool, run};
 

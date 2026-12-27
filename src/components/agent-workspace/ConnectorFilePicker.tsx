@@ -77,7 +77,7 @@ export default function ConnectorFilePicker({ provider, back, onAttach }: { prov
   }
   return <Modal isOpen onClose={() => { if (!attaching) back(); }} isCentered scrollBehavior="inside">
     <ModalOverlay/><ModalContent mx={3} borderRadius="16px">
-      <ModalHeader pr={12} overflowWrap="anywhere">{folder.name}</ModalHeader><ModalCloseButton aria-label="关闭" isDisabled={Boolean(attaching)}/>
+      <ModalHeader pr={16}>{folder.name}</ModalHeader><ModalCloseButton aria-label="关闭" isDisabled={Boolean(attaching)}/>
       <ModalBody>
         {path.length === 1 && <Input type="search" aria-label={"搜索 " + provider + " 文件"} placeholder={"搜索 " + provider + " 文件"} mb={3}
           value={input} isDisabled={Boolean(attaching)} onChange={event => setInput(event.target.value)}/>}

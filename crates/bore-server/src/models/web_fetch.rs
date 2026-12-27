@@ -1,6 +1,6 @@
 //! Fetch public documents for the WebFetch tool. Each redirect is a new
 //! untrusted destination and receives its own pinned, proxy-free client.
-use super::{AppState, HeaderMap, Json, State, Url, Value, json, network, text};
+use super::{Url, Value, json, network, text};
 use crate::Error;
 use htmd::{
     HtmlToMarkdown,
@@ -16,19 +16,14 @@ const TOO_LARGE: &str =
     "Response exceeds 8 MiB retrieval limit. Use a narrower endpoint or range request.";
 static FETCHES: Semaphore = Semaphore::const_new(8);
 
-pub async fn web_fetch(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    crate::check_internal(&headers, &state)?;
+pub async fn web_fetch(input: Value) -> Result<Value, Error> {
     let result = timeout(Duration::from_secs(20), fetch(text(&input, "url")))
         .await
         .unwrap_or_else(|_| Err("WebFetch timed out".into()));
-    Ok(Json(match result {
+    Ok(match result {
         Ok(content) => json!({"content":content}),
         Err(message) => json!({"content":message,"isError":true}),
-    }))
+    })
 }
 
 fn target(url: Url) -> Result<Url, &'static str> {

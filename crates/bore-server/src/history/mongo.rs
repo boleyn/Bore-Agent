@@ -72,7 +72,6 @@ async fn history_mongo_round_trip() {
         root: std::env::current_dir().unwrap().into(),
         secret: secret.into(),
         http: http.clone(),
-        internal: Uuid::new_v4().to_string().into(),
         proxy: http.clone(),
         cloud: crate::cloud::Cloud::new().unwrap(),
     };

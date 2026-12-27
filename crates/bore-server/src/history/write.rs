@@ -127,16 +127,12 @@ pub(crate) async fn submitted(
     }
     Ok(())
 }
-pub(crate) async fn bridge(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let user = crate::internal_user(&state, &headers).await?;
+pub(crate) async fn bridge(state: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let user = crate::auth::by_id(state, uid).await?;
     let token = param(&body, "token")?;
-    projects::access(&state, &id(&user)?, token).await?;
+    projects::access(state, &id(&user)?, token).await?;
     let c = Chat {
-        state: &state,
+        state,
         user: &user,
         token,
         chat: param(&body, "chatId")?,
@@ -161,7 +157,7 @@ pub(crate) async fn bridge(
         }
         _ => return Err(Error::missing()),
     };
-    Ok(Json(result))
+    Ok(result)
 }
 
 pub(crate) async fn scheduled(

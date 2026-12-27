@@ -6,7 +6,7 @@
 
 ## 云电脑如何使用上下文
 
-[Rust 会话服务](../crates/bore-server/src/history/write.rs)按当前账号、项目和会话读写消息与检查点。重试时用消息编号定位原记录，保留原有顺序。扩展进程整理本轮上下文，云电脑将历史交给 Hermes `AIAgent`。每轮只在提示词中列出可用技能及摘要。模型可以通过 `skills_list` 查看目录，用 `skill_view` 读取具体说明和参考文件。选中的技能会在提示词里点名。
+[Rust 会话服务](../crates/bore-server/src/history/write.rs)按当前账号、项目和会话读写消息与检查点。重试时用消息编号定位原记录，保留原有顺序。[Rust 会话网关](../crates/bore-server/src/gateway/chat.rs)把本轮问题、引用、图片和已保存的历史整理为模型消息，云电脑将消息交给 Hermes `AIAgent`。每轮只在提示词中列出可用技能及摘要。模型可以通过 `skills_list` 查看目录，用 `skill_view` 读取具体说明和参考文件。选中的技能会在提示词里点名。
 
 启用记忆时，Hermes 在每轮开始时读取个人偏好和当前项目的事实。需要查找其他对话的原话时，`session_search` 通过 [Rust 检索接口](../crates/bore-server/src/recall.rs)检索同一项目下其他会话的可见文本。它无需为每条消息建立向量索引。使用范围、删除与迁移见[技能与记忆](hermes-migration.md#技能与记忆)。
 
@@ -33,7 +33,7 @@ pie showData
 
 ## 每轮加载什么
 
-1. **历史**　检查项目、环境、模型与会话内容是否匹配。匹配时重用检查点中的完整消息，校验失败时从可用历史重新构造。用户附件也参与匹配。见[会话重放](../src/agent/context/transcript.ts)。
+1. **历史**　检查项目、环境、模型与会话内容是否匹配。匹配时重用检查点中的完整消息，校验失败时从可用历史重新构造。用户附件也参与匹配。见[历史指纹](../crates/bore-server/src/history/transcript.rs)和[会话重放](../crates/bore-server/src/gateway/chat/messages.rs)。
 2. **工具**　先过滤权限，再按名称、描述、分组、参数与技能检索。常用工具可以直接调用，其他工具按需发现。检索与执行都要通过权限校验。
 3. **技能**　连接本机目录时，显式选择的技能正文共享 12,000 字符预算。云电脑按需用 `skill_view` 读取。当前项目中的同名技能优先于内置技能。
 4. **外部服务**　按来源检索或调用已知 MCP 工具时才建立对应连接。本轮结束后释放连接。
@@ -67,8 +67,9 @@ flowchart LR
 
 ```sh
 cargo test --locked -p bore-agent
-cargo build --locked -p bore-host
-bun test src/agent/context src/agent/tools src/agent/app
+cargo test --locked -p bore-host
+cargo test --locked -p bore-server gateway::chat
+cargo test --locked -p bore-server history::transcript
 ```
 
 验证时确认大输出可以从归档读取，缺少对应调用的工具结果会被拒绝，切换模型或更改附件后不会错误复用旧历史。后台任务有独立上下文，进程中断后需要核对任务终态。桌面目录授权和网络中断必须用实际客户端另行验证。

@@ -1,40 +1,16 @@
-//! A loopback WebSocket owns one leased desktop subprocess. The caller sends
-//! complete JSON frames. Reassembly, sequence numbers and close stay here so a
-//! disconnect can cancel even a long-running, silent command.
+//! One leased stdio process per workspace. The caller submits native JSON
+//! values. The actor keeps sequence numbers, renewal and cancellation in
+//! one place and never retries a write with an unknown outcome.
 use super::*;
-use axum::{
-    extract::ws::{Message, WebSocket, WebSocketUpgrade},
-    response::IntoResponse,
-};
 use socket::Peer;
-use tokio::time::timeout;
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+use tokio_util::sync::CancellationToken;
 
 const CHUNK: usize = 64 << 10;
 const MAX: usize = 32 << 20;
-
-pub(super) fn upgrade<F: Future<Output = Result<Value>> + Send>(
-    ws: WebSocketUpgrade,
-    authorize: impl Fn(Value) -> F + Send + Sync + 'static,
-) -> impl IntoResponse {
-    ws.max_frame_size(MAX)
-        .max_message_size(MAX)
-        .on_upgrade(move |mut client| async move {
-            if let Err(e) = serve(&mut client, authorize).await {
-                let _ = reply(&mut client, json!({"error":e.1})).await;
-            }
-            let _ = client.send(Message::Close(None)).await;
-        })
-}
-
-async fn reply(client: &mut WebSocket, data: Value) -> Result<()> {
-    timeout(
-        Duration::from_secs(10),
-        client.send(Message::Text(data.to_string().into())),
-    )
-    .await
-    .map_err(|_| closed())?
-    .map_err(|_| closed())
-}
 fn closed() -> Error {
     Error::bad("agent_session_closed")
 }
@@ -45,47 +21,103 @@ fn oversized() -> Error {
     Error::bad("agent_frame_too_large")
 }
 
-async fn serve<F: Future<Output = Result<Value>>>(
-    client: &mut WebSocket,
-    authorize: impl Fn(Value) -> F,
-) -> Result<()> {
-    let Some(Ok(Message::Text(raw))) = timeout(Duration::from_secs(10), client.recv())
-        .await
-        .map_err(|_| closed())?
-    else {
-        return Err(closed());
-    };
-    if raw.len() > 16384 {
-        return Err(invalid());
+struct Frame {
+    message: Value,
+    reply: oneshot::Sender<Result<Value>>,
+}
+
+pub(crate) struct Session {
+    tx: mpsc::Sender<Frame>,
+    stop: CancellationToken,
+    pub(crate) workdir: String,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop.cancel();
     }
-    let req: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
-    let grant = authorize(req.clone()).await?;
-    let peer = socket::peer(
-        field(&grant, "memberId", 128)?,
-        field(&grant, "deviceId", 128)?,
-    )?;
-    if !peer.agent {
-        return Err(Error::bad("agent_unavailable"));
+}
+
+impl Session {
+    pub(super) async fn open<F: Future<Output = Result<Value>> + Send>(
+        req: Value,
+        authorize: impl Fn(Value) -> F + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let grant = authorize(req.clone()).await?;
+        let peer = socket::peer(
+            field(&grant, "memberId", 128)?,
+            field(&grant, "deviceId", 128)?,
+        )?;
+        if !peer.agent {
+            return Err(Error::bad("agent_unavailable"));
+        }
+        grants::renew(&peer, &grant).await?;
+        let workdir = field(&grant, "workdir", 4096)?.to_owned();
+        let (tx, mut rx) = mpsc::channel::<Frame>(8);
+        let (ready, opened) = oneshot::channel();
+        let stop = CancellationToken::new();
+        let session = Self {
+            tx,
+            stop: stop.clone(),
+            workdir,
+        };
+        tokio::spawn(async move {
+            let mut agent = Agent {
+                peer: &peer,
+                identity: json!({"operationId":id(),"grantId":grant["grantId"],"grantVersion":grant["version"]}),
+                seq: 0,
+            };
+            let renew = async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    if authorize(req.clone()).await.is_ok_and(|live| live == grant)
+                        && grants::renew(&peer, &grant).await.is_ok()
+                    {
+                        continue;
+                    }
+                    break;
+                }
+            };
+            tokio::select! {
+                _=peer.stop.cancelled()=>{},
+                _=stop.cancelled()=>{},
+                _=renew=>{},
+                _=async {
+                    let opened=agent.send("open",None).await.map(|_|());
+                    let failed=opened.is_err();
+                    if ready.send(opened).is_err() || failed {return;}
+                    while let Some(Frame{message,mut reply})=rx.recv().await {
+                        if reply.is_closed(){continue}
+                        let result=tokio::select! {
+                            result=agent.exchange(message)=>result,
+                            _=reply.closed()=>return,
+                        };
+                        let failed=result.is_err();
+                        if reply.send(result).is_err() || failed {return;}
+                    }
+                }=>{},
+            }
+            stop.cancel();
+            let _ = timeout(Duration::from_secs(5), agent.send("close", None)).await;
+            drop(rx);
+        });
+        opened.await.map_err(|_| closed())??;
+        Ok(session)
     }
-    grants::renew(&peer, &grant).await?;
-    let mut agent = Agent {
-        peer: &peer,
-        identity: json!({"operationId":id(),"grantId":grant["grantId"],"grantVersion":grant["version"]}),
-        seq: 0,
-    };
-    let result = tokio::select! {
-        result=agent.run(client)=>result,
-        _=peer.stop.cancelled()=>Err(closed()),
-        failed=async {loop {
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            if authorize(req.clone()).await?!=grant {return Err(runtime::denied())}
-            grants::renew(&peer,&grant).await?;
-        }}=>failed,
-    };
-    // The native connector accepts close during an in-flight write and
-    // cancels the whole process group. Never replay a failed write.
-    let _ = agent.send("close", None).await;
-    result
+
+    pub(crate) async fn exchange(&self, message: Value) -> Result<Value> {
+        let (reply, result) = oneshot::channel();
+        tokio::select! {
+            _=self.stop.cancelled()=>return Err(closed()),
+            status=self.tx.send(Frame{message,reply})=>status.map_err(|_|closed())?,
+        }
+        result.await.map_err(|_| closed())?
+    }
+
+    pub(crate) async fn close(&self) {
+        self.stop.cancel();
+        self.tx.closed().await;
+    }
 }
 
 struct Agent<'a> {
@@ -126,9 +158,8 @@ impl Agent<'_> {
             .await
     }
 
-    async fn exchange(&mut self, frame: &[u8]) -> Result<Value> {
+    async fn exchange(&mut self, request: Value) -> Result<Value> {
         // A line on the desktop stdio channel must be exactly one object.
-        let request: Value = serde_json::from_slice(frame).map_err(|_| malformed())?;
         if !request.is_object() {
             return Err(malformed());
         }
@@ -152,21 +183,6 @@ impl Agent<'_> {
             return Err(malformed());
         }
         Ok(reply)
-    }
-
-    async fn run(&mut self, client: &mut WebSocket) -> Result<()> {
-        self.send("open", None).await?;
-        reply(client, json!({"ready":true})).await?;
-        while let Some(Ok(Message::Text(raw))) = client.recv().await {
-            let answer = tokio::select! {
-                result=self.exchange(raw.as_bytes())=>result?,
-                // Stdio allows exactly one outstanding frame. A close here
-                // cancels the write rather than waiting for the child process.
-                _=client.recv()=>return Ok(()),
-            };
-            reply(client, json!({"data":answer})).await?;
-        }
-        Ok(())
     }
 }
 

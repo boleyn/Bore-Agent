@@ -202,7 +202,14 @@ async fn send(profile: &Value, custom: bool, mut body: Value) -> Result<reqwest:
     } else {
         "application/json"
     };
-    let request = client.post(url).header("Accept", accept);
+    let timeout = setting("API_TIMEOUT_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(600_000);
+    let request = client
+        .post(url)
+        .header("Accept", accept)
+        .timeout(Duration::from_millis(timeout));
     let request = match provider {
         Some(provider) => provider.request(request, &key, &body),
         None => request
@@ -255,8 +262,8 @@ async fn selected(
     Ok((profile, false))
 }
 
-/// The integration worker receives only the parameters needed by its agent
-/// loop. Never pass through arbitrary profile fields, URLs or credentials.
+/// The turn only needs model policy and public identifiers. Keep provider
+/// URLs and credentials in the server-side transport.
 pub async fn profile(state: &AppState, user: &Document, body: &Value) -> Result<Value, Error> {
     let id = text(body, "model");
     let channel = text(body, "channel");

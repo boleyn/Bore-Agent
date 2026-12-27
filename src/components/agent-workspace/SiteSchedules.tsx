@@ -69,7 +69,7 @@ export default function SiteSchedules({ siteId, siteName }: { siteId: string; si
       <Button size="sm" borderRadius="full" isDisabled={!tasks || draft !== undefined} onClick={()=>edit("")}>创建任务</Button></Flex>
     <Text mt={1} mb={4} fontSize="sm" color="gray.600">按设定的任务时间自动更新你的站点</Text>
     {draft !== undefined && context && <Modal isOpen isCentered initialFocusRef={promptRef} scrollBehavior="inside" onClose={()=>{if (!saving) setDraft(undefined);}}>
-      <ModalOverlay/><ModalContent mx={3} borderRadius="16px"><ModalHeader pr={12}>为 {siteName} 安排任务</ModalHeader>
+      <ModalOverlay/><ModalContent mx={3} borderRadius="16px"><ModalHeader pr={16}>为 {siteName} 安排任务</ModalHeader>
       <ModalCloseButton aria-label="关闭对话框" isDisabled={saving}/><ModalBody><form key={draft} onSubmit={async event=>{
       event.preventDefault();
       if (saving) return;

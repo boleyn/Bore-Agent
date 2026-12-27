@@ -1,8 +1,6 @@
 //! Optional external tools use fixed, administrator-configured destinations.
-//! Neither a provider URL nor provider credentials cross into the worker.
-use super::{
-    AppState, Error, HeaderMap, Json, State, Url, Value, failed, json, network, read_json, setting,
-};
+//! Neither a provider URL nor provider credentials reach a connected host.
+use super::{Error, Json, Url, Value, failed, json, network, read_json, setting};
 use std::time::Duration;
 
 async fn request(
@@ -50,12 +48,7 @@ pub(crate) async fn embeddings(input: Vec<String>) -> Result<Value, Error> {
     Ok(response)
 }
 
-pub async fn web_search(
-    State(state): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    crate::check_internal(&h, &state)?;
+pub async fn web_search(body: Value) -> Result<Value, Error> {
     let query = body["query"]
         .as_str()
         .map(str::trim)
@@ -69,12 +62,13 @@ pub async fn web_search(
         Duration::from_secs(30),
     )
     .await
+    .map(|v| v.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, routing::post};
+    use axum::{Router, http::HeaderMap, routing::post};
     #[tokio::test]
     async fn optional_tool_providers_receive_only_their_own_credentials() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

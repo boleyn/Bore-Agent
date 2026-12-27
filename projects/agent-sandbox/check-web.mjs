@@ -14,6 +14,16 @@ const history = "History-" + randomUUID();
 const conversationId = randomUUID();
 const manual = "Manual-" + randomUUID();
 const pluginMarker = randomUUID();
+// These turns route by their own user text so the existing numbered checks
+// remain independent of goal resumption and nested model calls.
+const fixtureQuestions = {
+  // A resumed message also contains the prior objective in the turn context.
+  resume: "Resume the objective " + randomUUID(),
+  goal: "Verify the objective " + randomUUID(),
+  delegate: "Delegate a foreground inspection " + randomUUID(),
+  background: "Delegate a background inspection and wait " + randomUUID(),
+  inspect: "Inspect result.txt read-only " + randomUUID(),
+};
 const pluginConfig = {
   mcpServers: {
     fixture: {
@@ -92,11 +102,11 @@ const provider = createServer(async (req, res) => {
       return;
     }
     const delta = {};
-    const tool = (name, args) => {
+    const tool = (name, args, id = "call" + step) => {
       delta.tool_calls = [
         {
           index: 0,
-          id: "call" + step,
+          id,
           type: "function",
           function: { name, arguments: JSON.stringify(args) },
         },
@@ -105,9 +115,75 @@ const provider = createServer(async (req, res) => {
     const names = new Set(body.tools.map((t) => t.function.name));
     const prompt = body.messages[0].content;
     assert(!prompt.includes(pluginMarker), "local plugin environment entered the system prompt");
-    for (const name of ["skills_list", "skill_view", "session_search"]) assert(names.has(name), "missing tool " + name);
+    const question = JSON.stringify(body.messages.findLast((row) => row.role === "user")?.content ?? "");
+    const scenario = Object.keys(fixtureQuestions).find((key) => question.includes(fixtureQuestions[key]));
+    if (scenario !== "inspect") {
+      for (const name of ["skills_list", "skill_view", "session_search"]) assert(names.has(name), "missing tool " + name);
+    }
     assert(!names.has("Memory") && !names.has("Skill"));
-    switch (++step) {
+    switch (scenario ?? ++step) {
+      case "goal":
+      case "resume":
+        assert(names.has("update_goal"), "goal mode must expose update_goal");
+        if (last.role === "tool") {
+          assert.equal(last.tool_call_id, "update-" + scenario);
+          delta.content = scenario === "goal" ? "Goal blocked" : "Goal verified";
+        } else {
+          tool("update_goal", scenario === "goal"
+            ? { status: "blocked", evidence: "Waiting for confirmation" }
+            : { status: "complete", evidence: "Confirmation received" }, "update-" + scenario);
+        }
+        break;
+      case "delegate":
+        assert(!names.has("update_goal"));
+        if (last.role === "tool") {
+          assert(last.content.includes("Observed " + marker), "missing child result");
+          delta.content = "Foreground delegation verified";
+        } else {
+          tool("call_dynamic_tool", {
+            tool_name: "Agent",
+            arguments: { subagent_type: "explore", prompt: fixtureQuestions.inspect, background: false },
+          }, "delegate-read");
+        }
+        break;
+      case "background": {
+        if (last.role === "user") {
+          tool("call_dynamic_tool", {
+            tool_name: "Agent",
+            arguments: { subagent_type: "explore", prompt: fixtureQuestions.inspect, background: true },
+          }, "launch-background");
+          break;
+        }
+        const task = JSON.parse(last.content);
+        if (last.tool_call_id === "launch-background") {
+          assert.equal(task.status, "running");
+          assert.equal(typeof task.id, "string");
+          assert(task.id.length > 0);
+          tool("call_dynamic_tool", {
+            tool_name: "AgentTask",
+            arguments: { action: "wait", id: task.id },
+          }, "wait-background");
+          break;
+        }
+        assert.equal(last.tool_call_id, "wait-background");
+        assert.equal(task.status, "completed");
+        assert.equal(task.result, "Observed " + marker);
+        assert.equal(task.usage.calls, 2);
+        delta.content = "Background delegation verified";
+        break;
+      }
+      case "inspect":
+        assert(names.has("Read"));
+        for (const name of ["Bash", "Write", "memory", "session_search", "DeviceBash", "LocalBrowser"]) {
+          assert(!names.has(name), "read-only child received " + name);
+        }
+        if (last.role === "tool") {
+          assert(last.content.includes(marker), "child did not read the parent's file");
+          delta.content = "Observed " + marker;
+        } else {
+          tool("Read", { file_path: root + "/result.txt" }, "inspect-file");
+        }
+        break;
       case 1:
         assert(body.tools.some((t) => t.function.name === "Bash"));
         assert(prompt.includes(root));
@@ -312,7 +388,7 @@ try {
   const again = await api("auth/login", null, login);
   assert.equal(again.user.id, a.user.id);
   if (a.host.status === "ready") assert.equal(again.host.sandboxId, a.host.sandboxId);
-  for (const [port, path, expected] of [[8093, "/tasks", 401], [8093, "/mcp", 401]]) {
+  for (const [port, path, expected] of [[8093, "/tasks", 404], [8093, "/mcp", 404], [8093, "/worker", 404], [8093, "/model/chat/completions", 404]]) {
     const res = await fetch("http://127.0.0.1:" + port + path, {
       method: "POST", body: "{}", headers: { "content-type": "application/json", "x-bore-user": a.user.id },
     });
@@ -685,6 +761,56 @@ try {
     assert.equal(updates[0].requestId, "call24");
     assert.equal(step, 27);
     console.log("PASS plan progress SSE and per-account stdio MCP discovery, invocation and environment isolation");
+  }
+  {
+    const run = async (name, chatId, mode) => {
+      const stream = await api("v2/chat/completions", a.token, {
+        ...msg, conversationId: chatId, permissionMode: mode,
+        messages: [{ role: "user", content: fixtureQuestions[name] }],
+      }, headers);
+      const events = [...stream.matchAll(/^event: (\w+)\r?\ndata: (.+)$/gm)]
+        .map(([, type, raw]) => ({ type, data: JSON.parse(raw) }));
+      assert.equal(events.at(-1)?.type, "done", stream.slice(-600));
+      return events;
+    };
+    const chatId = randomUUID();
+    for (const [name, status, evidence] of [
+      ["goal", "blocked", "Waiting for confirmation"],
+      ["resume", "complete", "Confirmation received"],
+    ]) {
+      const events = await run(name, chatId, "goal");
+      const state = events.find(({ data }) => data.phase === "goal_status" && data.status === status)?.data;
+      assert.equal(state?.objective, fixtureQuestions.goal);
+      assert.equal(state.evidence, evidence);
+      const reply = events.find(({ type }) => type === "message")?.data.message.message;
+      assert.deepEqual(reply?.goal, { objective: fixtureQuestions.goal, status, evidence });
+    }
+    console.log("PASS goal status, persisted objective and resumption after a blocker");
+
+    const events = await run("delegate", randomUUID(), "default");
+    const child = events.find(({ data }) => data.subtype === "agent_tool_result" && data.name === "Read")?.data;
+    assert.equal(child?.parent_agent_tool_use_id, "delegate-read");
+    assert.equal(child.is_error, false);
+    const reply = events.find(({ type }) => type === "message")?.data.message.message;
+    assert(JSON.stringify(reply?.content).includes("Foreground delegation verified"));
+    assert.equal(reply.runUsage.calls, 4);
+    assert.equal(step, 27);
+    console.log("PASS foreground read-only Agent, scoped tool events and nested usage");
+
+    const background = await run("background", randomUUID(), "default");
+    const results = background.filter(({ data }) => data.subtype === "tool_result").map(({ data }) => data);
+    assert.deepEqual(results.map(({ name }) => name), ["Agent", "AgentTask"]);
+    const [started, finished] = results.map(({ content }) => JSON.parse(content));
+    assert.equal(finished.id, started.id);
+    assert.equal(finished.status, "completed");
+    assert.equal(finished.result, "Observed " + marker);
+    assert(!background.some(({ data }) => data.subtype === "agent_tool_result"), "detached child leaked events");
+    const answer = background.find(({ type }) => type === "message")?.data.message.message;
+    assert(JSON.stringify(answer?.content).includes("Background delegation verified"));
+    assert.equal(answer.directUsage.calls, 3);
+    assert.equal(answer.runUsage.calls, 5);
+    assert.equal(step, 27);
+    console.log("PASS background Agent, AgentTask wait, persisted result and separate usage");
   }
   assert.deepEqual(failures, []);
   console.log("PASS preference sharing and project/account isolation");

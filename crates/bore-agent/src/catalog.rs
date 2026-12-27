@@ -187,7 +187,7 @@ impl Catalog {
         json!({"content":"Plugin source unavailable.","isError":true})
     }
 
-    /// None means the integration worker must resolve an enabled remote source
+    /// None means the gateway must resolve an enabled remote source
     /// or use the optional embedding service. Invalid requests fail locally.
     pub fn local(&self, args: &Value) -> Option<Value> {
         let search = self.search(args, false);

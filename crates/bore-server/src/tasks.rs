@@ -1,15 +1,11 @@
-//! Background delegations run in the tool worker. Mongo owns admission,
+//! Background delegations run in the Rust gateway. Mongo owns admission,
 //! cancellation and terminal results. A lost lease never restarts a task.
 mod legacy;
 #[cfg(test)]
 mod tests;
 
-use crate::{AppState, Error, id, internal_user, param, projects};
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-};
+use crate::{AppState, Error, auth, id, param, projects};
+use axum::http::StatusCode;
 use futures_util::TryStreamExt;
 use mongodb::{
     Collection, Database, IndexModel,
@@ -282,27 +278,20 @@ fn view(mut row: Document) -> Value {
     out
 }
 
-pub(crate) async fn bridge(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    let owner = id(&internal_user(&s, &h).await?)?;
+pub(crate) async fn bridge(s: &AppState, uid: &str, body: Value) -> Result<Value, Error> {
+    let owner = id(&auth::by_id(s, uid).await?)?;
     let token = param(&body, "token")?;
     let chat = param(&body, "chatId")?;
-    projects::access(&s, &owner, token).await?;
-    let store = Store::new(&s, &owner, token, chat);
+    projects::access(s, &owner, token).await?;
+    let store = Store::new(s, &owner, token, chat);
     let task_id = || key(param(&body, "id")?);
-    let out = match param(&body, "action")? {
-        "list" => store.list().await?,
-        "start" => store.start(param(&body, "prompt")?).await?,
-        action @ ("get" | "cancel") => store.lookup(task_id()?, action == "cancel").await?,
+    match param(&body, "action")? {
+        "list" => store.list().await,
+        "start" => store.start(param(&body, "prompt")?).await,
+        action @ ("get" | "cancel") => store.lookup(task_id()?, action == "cancel").await,
         action @ ("heartbeat" | "finish") => {
-            store
-                .worker(task_id()?, &body, action == "heartbeat")
-                .await?
+            store.worker(task_id()?, &body, action == "heartbeat").await
         }
-        _ => return Err(Error::bad("invalid_task_action")),
-    };
-    Ok(Json(out))
+        _ => Err(Error::bad("invalid_task_action")),
+    }
 }

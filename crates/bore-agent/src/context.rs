@@ -35,7 +35,7 @@ pub(super) fn cost(text: &str) -> usize {
 
 // A request must never contain an orphaned tool result, a duplicate call ID
 // or an assistant call with one of its corresponding results missing.
-fn groups(messages: &[Value]) -> Result<Vec<Range<usize>>, String> {
+pub fn groups(messages: &[Value]) -> Result<Vec<Range<usize>>, String> {
     let mut out = Vec::new();
     let mut end = 0;
     while end < messages.len() {

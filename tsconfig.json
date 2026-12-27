@@ -27,12 +27,6 @@
       "@/*": [
         "./src/*"
       ],
-      "@agent/*": [
-        "./src/agent/*"
-      ],
-      "@server/*": [
-        "./src/server/*"
-      ],
       "@features/*": [
         "./src/features/*"
       ],

@@ -1,13 +1,13 @@
 # 客户端连接器与后端开发接手指南
 
-更新日期：2026-11-10。本文用于开发接手，不代表某个部署环境已完成上线验收。当前行为以代码及下述跨端约定为准；按日期、版本保留的发行记录只说明当时的验证范围。
+本文介绍客户端配对、运行与验收。按日期和版本保留的发行记录只说明当时的验证范围。
 
 ## 先读这些
 
-- [架构与协议设计](../../.agents/design/core/ai/local-device-connector.md)：设计背景、授权边界及历史决策；其中未勾选事项需以代码和验收记录核实。
+- [宿主协议](../../docs/agent-architecture.md#宿主协议)说明请求分发、授权和任务取消。
 - [本地联调](DEVELOPMENT.md)：启动入口与开发模式。
 - [安装包分发](packaging/DOWNLOADS.md)：下载页、上传接口及版本管理。
-- [仓库代码规范](../../.agents/code/syntax.md)：开始修改前阅读。
+- [部署与排错](../../docs/deployment.md)列出服务端配置和验证步骤。
 
 ## 用户应看到的流程
 
@@ -39,11 +39,11 @@
 | 设备连接 | `crates/bore-server/src/devices/socket.rs` | WebSocket、在线路由、待处理请求和取消 |
 | 协议 | `internal/protocol` | 帧结构与消息约束 |
 | 设备 API | `crates/bore-server/src/devices.rs`、`devices/` | 服务发现、配对、设备管理、票据和会话授权 |
-| 扩展进程 | `src/server/localDevice` | 检查授权，通过内部接口提交浏览器操作与智能体请求 |
+| 服务端设备执行 | [Rust 设备操作](../../crates/bore-server/src/devices/runtime.rs)、[桌面会话](../../crates/bore-server/src/devices/desktop.rs) | 校验授权、分发浏览器操作与命令、维护宿主会话 |
 | 浏览器宿主 | [Rust Native Messaging](../../crates/bore-host/src/native.rs)、[连接器监听端](internal/browser/native/) | 注册扩展、校验消息帧，通过当前账号的专用通道传给连接器 |
 | 本机智能体 | `crates/bore-host` | 在用户批准的目录内处理对话、文件和命令 |
 
-客户端主动向 `bore-server` 的 `/local-device/connect` 建立 WS/WSS 连接。WebSocket 和一次性票据由 Rust 服务持有。扩展通过带内部凭据的回环接口提交请求。桌面端在本机批准的授权范围内处理请求，配对桥只负责绑定。
+客户端主动向 `bore-server` 的 `/local-device/connect` 建立 WS/WSS 连接。WebSocket 和一次性票据由 Rust 服务持有。[Rust 会话网关](../../crates/bore-server/src/gateway/workspace.rs)直接调用设备模块提交请求。桌面端在本机批准的授权范围内处理请求，配对桥只负责绑定。
 
 ## 配置放在哪里
 
@@ -109,7 +109,7 @@ macOS 支持 `--signing-identity` 指定 Developer ID Application 企业证书�
 
 ```sh
 x86_64-w64-mingw32-windres -O coff -i connector.rc \
-  -o /path/to/ai-chat/projects/local-device/cmd/connector/connector_windows_amd64.syso
+  -o /path/to/Bore-Agent/projects/local-device/cmd/connector/connector_windows_amd64.syso
 ```
 
 Go 构建会将匹配目标系统和架构的 `.syso` 链入 EXE。正式接入时将资源生成纳入 `go build` 前的打包步骤，确保最终 EXE 生成后再计算 manifest 摘要或签名。
@@ -129,7 +129,7 @@ xcrun stapler validate '<安装包.dmg>'
 spctl --assess --type open --context context:primary-signature --verbose=2 '<安装包.dmg>'
 ```
 
-必须取得 Accepted 后再装订并发布；Invalid 时读取公证日志修复，不绕过 Gatekeeper。装订会改变 DMG 摘要，必须重算 manifest 中 SHA-256。上传后核对下载列表版本，并重新下载比较摘要。平台下载通道不自动验证公证。发布者完成验证后，在 `packages/service/core/localDevice/release/verification.ts` 登记最终摘要、平台架构、版本与 Apple 提交编号。公开 API 仅在完整匹配凭据时返回 notarization；下载页按产品要求不展示签名与公证提示。未登记或换包后不能仅凭版本号继承认证。
+取得 Accepted 后再装订并发布。遇到 Invalid 时，先读取公证日志并修复。装订会改变 DMG 摘要，请重新计算 manifest 中的 SHA-256。发布后核对下载列表版本，重新下载并比对摘要。将最终摘要、平台架构、版本与 Apple 提交编号一同归档。换包后需要重新验证。
 
 主 App 的公证票据可在获批后单独装订；若重做 DMG，须重新签名、提交该最终 DMG 并验证，不能继续发布旧摘要。
 
@@ -137,9 +137,9 @@ spctl --assess --type open --context context:primary-signature --verbose=2 '<安
 
 ## 后端与网关部署契约
 
-当前默认部署只有 App 服务。反向代理需要将 `/local-device/connect` 转发至 App，并支持 WebSocket Upgrade 与长连接。发现和认证接口需要拿到实际 Node HTTP Server，挂载升级监听器。
+反向代理需要将 `/local-device/connect` 转发至 `bore-server` 对外端口，并支持 WebSocket Upgrade 与长连接。Rust 在同一个 Axum 服务中提供[设备发现与认证](../../crates/bore-server/src/devices.rs)和[WebSocket 路由](../../crates/bore-server/src/devices/socket.rs)。
 
-旧独立网关的环境变量、票据兑换 API 和服务入口均已删除，不再提供外部网关兼容模式。内置路由驻留单个 App 进程，尚未实现多副本间连接路由；扩容前必须补齐路由方案，不能直接声明支持集群。
+设备连接表驻留单个 `bore-server` 进程。部署时使用单副本，多个进程之间尚未共享连接路由。
 
 用户可切换 HTTP/HTTPS 的本机、内网、公网 IP 或域名，运行时不限制主机范围；HTTPS 仍验证证书。HTTP 对应 WS，HTTPS 对应 WSS，不应要求用户额外填写网关地址。
 
@@ -156,13 +156,13 @@ curl -X POST -H 'Content-Type: application/json' -d '{}' https://your-platform.e
 | 现象 | 先检查 | 相关代码 |
 | --- | --- | --- |
 | 网页访问不到本机连接器 | 进程、13005 监听、发现接口、托盘错误，再查浏览器本地网络权限 | desktop / pairbridge / connector |
-| `platform_connector_unavailable` | 发现接口是否可访问、是否 available:false，确认 App 版本及路由 | discovery.ts / connector/platform.go |
+| `platform_connector_unavailable` | 发现接口是否可访问、是否 available:false，确认 App 版本及路由 | devices.rs / connector/platform.go |
 | 进程在但 13005 不监听 | 启动失败后桥随上下文关闭；检查网关发现、Shell、状态目录、托盘提示 | desktop/dialog.go / connector/start.go |
 | 回环接口返回 403 | Origin 是否和包内平台一致，Host 是否精确匹配 | pairbridge/server.go |
 | 配对成功但不能执行 | 会话授权、到期/撤销、当前设备选择、客户端在线状态 | grant / operation |
-| 解绑重装后首轮 `device_revoked`，重选设备后恢复 | 浏览器是否残留旧 deviceId/grantId，新绑定是否回调到当前聊天选择 | LocalDevice/DeviceManager.tsx / store.ts / LocalDeviceSelector.tsx |
-| 取消换目录后误报“没能完成授权” | 是否重验并保留原授权，是否把取消新申请误当作撤销原授权 | LocalDevice/request.ts / LocalDeviceSelector.tsx |
-| 菜单已显示新目录，Agent 仍引用历史目录 | 本轮动态上下文和工具实际 workdir，区分默认目录与命令显式指定目录 | chat/localDevice.ts / agent/adapter/userContext.ts / executor |
+| 解绑重装后首轮 `device_revoked`，重选设备后恢复 | 浏览器是否残留旧 deviceId/grantId，新绑定是否回调到当前聊天选择 | DeviceManagementModal.tsx / devices/grants.rs |
+| 取消换目录后误报“没能完成授权” | 是否重验并保留原授权，是否把取消新申请误当作撤销原授权 | ConnectorFilePicker.tsx / devices/grants.rs |
+| 菜单已显示新目录，Agent 仍引用历史目录 | 本轮动态上下文和工具实际 workdir，区分默认目录与命令显式指定目录 | gateway/workspace.rs / devices/desktop.rs / executor |
 | 文件操作成功、脚本失败，返回 `grant_rejected` | 先确认原始工具回执及失败阶段，查本机授权诊断；不能据此推断命令黑名单 | connector/local.go / session.go / grant/manager.go |
 | 启动服务后立即退出 | 主命令是否已结束、进程是否被 Job/进程组清理，不能只看 Start-Process 返回成功 | executor/process_windows.go / process_unix.go |
 | Windows 多个托盘 | 是否还有旧版，当前用户会话是否已有新实例 | cmd/connector/instance_windows.go |
@@ -195,10 +195,9 @@ Windows 可用 `Get-NetTCPConnection -LocalPort 13005` 检查监听；带正确 
 
 ### 每轮模型上下文与实际目录
 
-- `projects/app/src/service/core/chat/localDevice.ts` 从服务端校验后的设备系统和会话授权目录生成一行事实：`本轮本机执行环境：Windows；默认工作目录：D:\work`。macOS/Linux 使用对应系统名和实际路径。
-- 该行经 `localDeviceRuntime.environmentPrompt`、`agent/adapter/userContext.ts` 进入本轮用户消息的背景信息，仅在当前应用实际选择本机时注入；不改全局 system prompt、不追加行为指令、不覆盖云端沙盒目录或已有工具描述。
-- 下一轮重新读取有效授权，更换目录后无需重打客户端即可更新这行上下文。工具执行仍会重验授权；命令显式传入 workdir、使用绝对路径或自行 cd 时，实际位置可能与默认目录不同。结果 actualWorkdir 反映该次调用的起始目录，不跟踪脚本内部 cd 后的位置，不能把提示行或该字段当作执行约束。
-- 历史消息不追加本轮环境。浏览器工作台工具回执恢复会跳过原用户消息，以避免重复执行；不能宣称每次恢复都重新注入了这行事实。
+- [Rust 工作区](../../crates/bore-server/src/gateway/workspace.rs)根据项目记录选择云电脑或桌面连接器。桌面会话打开时，服务端校验账号、设备、授权和目录，随后通过该设备的连接启动 `bore-host`。
+- 工具执行前仍需校验授权。默认工作目录来自已批准的授权记录。命令显式设置 workdir、使用绝对路径或自行 cd 时，实际位置可能与默认目录不同。`actualWorkdir` 记录调用开始时的目录，脚本内部的目录切换不会更新它。
+- 更换目录后，在下一轮任务核对授权、宿主工作目录和文件回读结果。历史消息中的目录只反映当时的运行环境。
 
 ### 命令执行和后台服务
 
@@ -244,7 +243,7 @@ helper 启动时先挂起并加入 Windows Job，再恢复运行；管理窗口�
 托盘只保留产品/版本/状态、授权管理、暂停、运行时的终止任务和退出。账号/会话撤销、添加授权及连接设置统一在管理窗口内操作。Windows 托盘库更新已隐藏菜单项可能重新插入旧项，所以废弃入口应从创建和事件处理两处删除，不能仅 Hide 后继续更新。两端管理页保持用户流程一致，布局使用各端原生控件；长路径、滚动、窗口缩放与高 DPI 分别验收。
 
 - 改 Shell、取消或超时：检查 Windows Job 进程树、挂起启动、子进程清理、中文输出及退出码；不要改执行策略或自动提权。
-- 改协议或 API：同时核对 Go 协议、全局 OpenAPI schema、后端处理和前端调用。NextJS API 入参使用 `parseApiInput`。
+- 修改协议或 API 时，同时核对 Go 消息结构、Rust 设备路由与前端请求字段。
 - 改桌面流程：Windows/macOS 分别真实操作，不能把跨平台编译当作运行证据。
 - 改状态存储：保留身份兼容性，确认崩溃恢复和重复任务不会重放。
 
@@ -262,14 +261,12 @@ go test ./...
 node --test projects/local-device/packaging/build.test.mjs
 ```
 
-Node 后端变更使用 `pnpm test <实际测试文件路径>` 做局部回归，最终按仓库要求运行 `pnpm test`。不要把纯 Go 回归称为整个 monorepo 全量通过。
+服务端修改可先运行 `cargo test --locked -p bore-server devices::`，再在仓库根目录运行 `cargo test --locked --workspace`。前端可用 `bun test src` 验证。需要和 Rust 宿主联合测试时，按[开发指南](DEVELOPMENT.md#验证)设置 `BORE_HOST_TEST_BINARY`。
 
 Windows 测试环境的已遇问题：
 
-- 包装脚本若报 `spawn pnpm ENOENT`，可在对应 workspace 运行现有 Vitest，不修改业务代码规避。例如在 `packages/service` 执行 `node ../../node_modules/vitest/vitest.mjs run -c vitest.config.ts test/core/localDevice/gateway.test.ts test/core/localDevice/execute.test.ts --coverage.enabled=false --maxWorkers=1 --fileParallelism=false`；应用侧在 `projects/app` 使用其可解析的 Vitest 路径。记录实际运行的范围及退出码。
 - 本机工具自带的 pwsh 曾因缺失 Modules 导致测试异常；检查实际解析到的 Shell 路径和 PSModulePath，仅调整测试进程环境，不能改变用户系统策略。Go 不在 PATH 时使用实际安装路径或构建器 `--go`，不要假定所有机器与开发机路径相同。
 - PowerShell 冷启动可能超过 1 秒。组合/重连测试使用足够的启动时限，专门的超时测试单独验证取消；本轮仅将 Windows 组合测试时限调为 10 秒，没有放宽生产执行超时。
-- Vitest 本轮相关套件退出码为 0，结束时仍出现过 ECONNRESET 输出。应同时检查测试汇总与退出码；若退出码非 0 或影响断言，必须排查，不能一律当作可忽略日志。
 
 真实验收至少覆盖：干净用户状态启动不询问平台、重复启动、网页配对、原生拒绝/同意、会话授权、执行与中文输出、取消进程树、撤销、断网重连、客户端退出后无残留任务，以及下载产物摘要核对。
 

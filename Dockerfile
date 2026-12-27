@@ -45,8 +45,6 @@ ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
 COPY public ./public
 COPY src ./src
-COPY crates/bore-agent/src/disclosure.json ./crates/bore-agent/src/disclosure.json
-COPY scripts ./scripts
 COPY package.json tsconfig.json next.config.js postcss.config.js tailwind.config.js ./
 RUN --mount=type=cache,target=/app/.next/cache,sharing=locked bun run build
 
@@ -58,7 +56,6 @@ ENV AGENT_SANDBOX_S3_PREFIX=agent_sandbox_workspaces
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/dist ./dist
 COPY --from=server-builder /usr/local/bin/bore-server /usr/local/bin/
 COPY data/project-templates ./data/project-templates
 COPY config ./config

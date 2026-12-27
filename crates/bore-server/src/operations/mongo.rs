@@ -54,7 +54,6 @@ async fn scoped_operations_mongo_round_trip() {
     let state = AppState {
         db: db.clone(),
         secret: secret.clone().into(),
-        internal: Uuid::new_v4().to_string().into(),
         http: http.clone(),
         proxy: http.clone(),
         root: dir.path().to_path_buf().into(),

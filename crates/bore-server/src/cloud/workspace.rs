@@ -77,12 +77,10 @@ pub(super) async fn exchange(
     token: &str,
     directory: &str,
     mut message: Value,
-) -> Result<Response, Error> {
+) -> Result<Value, Error> {
     let op = message["frame"]["op"].as_str().unwrap_or_default();
     if message["op"] != "rpc" || !matches!(op, "seed" | "dump") {
-        return Ok(gateway::stream(
-            send(s, "agent", serde_json::to_vec(&message)?.into()).await?,
-        ));
+        return dispatch(s, message).await;
     }
     let seed = op == "seed";
     let mirror = Mirror::new(s, uid, directory)?;
@@ -93,13 +91,10 @@ pub(super) async fn exchange(
         let project = frame["files"].take();
         frame["files"] = mirror.seed(project).await?.0;
     }
-    let raw = serde_json::to_vec(&message)?;
-    drop(message);
-    let response = send(s, "agent", raw.into()).await?;
-    if seed || !response.status().is_success() {
-        return Ok(gateway::stream(response));
+    let dump = dispatch(s, message).await?;
+    if seed {
+        return Ok(dump);
     }
-    let dump = response.json::<Value>().await?;
     if dump["ok"] != true || dump["protocolVersion"] != 1 {
         return Err(disconnected());
     }
@@ -112,8 +107,21 @@ pub(super) async fn exchange(
     mirror.persist(&snapshot).await?;
     let mut result = json!({"ok":true, "protocolVersion":1});
     result["files"] = Value::Object(snapshot::export(&snapshot, &Manifest::new()).1);
-    Ok(Json(result).into_response())
+    Ok(result)
 }
+
+async fn dispatch(s: &AppState, message: Value) -> Result<Value, Error> {
+    let raw = serde_json::to_vec(&message)?;
+    drop(message);
+    let response = send(s, "agent", raw.into()).await?;
+    let ok = response.status().is_success();
+    let reply: Value = response.json().await.map_err(|_| disconnected())?;
+    if !ok || !reply.is_object() || reply["ok"] == false {
+        return Err(disconnected());
+    }
+    Ok(reply)
+}
+
 pub(super) fn directories<'a>(
     project: &'a Document,
     token: &str,

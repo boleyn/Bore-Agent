@@ -79,6 +79,20 @@ export const theme = extendTheme({
           bg: "rgba(0, 0, 0, 0.18)",
           backdropFilter: "blur(6px)",
         },
+        header: {
+          // Chakra's zero flex basis can collapse Chinese titles to a single character.
+          flex: "0 1 auto",
+          minW: 0,
+          overflowWrap: "anywhere",
+        },
+        closeButton: {
+          top: 4,
+          insetEnd: 4,
+          borderRadius: "full",
+          color: "#525255",
+          bg: "#f0f0f1",
+          _hover: { bg: "#e5e5e7" },
+        },
         dialog: {
           borderRadius: "24px",
           border: "1px solid rgba(0, 0, 0, 0.06)",

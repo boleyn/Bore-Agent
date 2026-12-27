@@ -1,8 +1,9 @@
+import CustomizeDialog from "./CustomizeDialog";
 import CloudPluginGuide from "./CloudPluginGuide";
 import WorkspaceSidebar from "./WorkspaceSidebar";
 import { useDrawer } from "./useWorkspaceDrawers";
 import NextImage from "next/image";
-import { Button, Menu, MenuButton, MenuItem, MenuList, Modal, ModalContent, ModalHeader, ModalOverlay } from "@chakra-ui/react";
+import { Button, Menu, MenuButton, MenuItem, MenuList } from "@chakra-ui/react";
 import { useRouter } from "next/router";
 import { getPluginSourceLabel, PLUGIN_ARCHIVE_EXTENSION } from "@/types/plugin";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +22,6 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
 import { PluginIcon } from "@components/customize/PluginIcon";
 import { ChatGptPluginsNavIcon, ChatGptSkillsNavIcon } from "@components/customize/CustomizeIcons";
@@ -564,166 +564,155 @@ export default function CustomizeView({
 
 
   const addPluginDialog = addModalKind ? (
-        <Modal isOpen onClose={closeAddPlugin} closeOnEsc={!creatingPlugin}
-          closeOnOverlayClick={!creatingPlugin} isCentered scrollBehavior="inside">
-          <ModalOverlay />
-          <ModalContent mx={3} p={5} borderRadius="20px" w="calc(100% - 24px)"
-            maxW={addModalKind === "upload" ? "520px" : "590px"}
-            maxH="calc(100dvh - 32px)" overflowY="auto">
-            <div className="flex items-start gap-3">
-              <ModalHeader as="h2" p={0} m={0} flex="1" minW={0} fontSize="lg" lineHeight="short">
-                {addModalKind === "upload" ? "上传插件压缩包" : "添加自定义 MCP 服务器"}
-              </ModalHeader>
-              <button
-                type="button"
-                aria-label="关闭"
-                disabled={creatingPlugin}
-                onClick={closeAddPlugin}
-                className="shrink-0 rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateCustomPlugin} className="mt-4 space-y-4">
-              {addModalKind === "upload" ? (
-                <>
-                  <div
-                    className="flex min-h-44 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-6 text-center"
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      if (event.dataTransfer.files.length > 1) {
-                        setPluginPackage(undefined);
-                        setUploadError("每次请选择一个插件压缩包。");
-                        return;
-                      }
-                      choosePluginPackage(event.dataTransfer.files[0]);
-                    }}
-                  >
-                    <Upload aria-hidden="true" className="h-5 w-5 text-neutral-600" />
-                    <div className="flex flex-wrap justify-center gap-1 text-sm">
-                      <span>{pluginPackage ? pluginPackage.name : "将插件压缩包拖放到此处，或"}</span>
-                      <button type="button" disabled={creatingPlugin}
-                        onClick={() => pluginPackageInput.current?.click()}
-                        className="font-medium text-neutral-900 underline underline-offset-2">
-                        {pluginPackage ? "更换文件" : "选择文件"}
-                      </button>
-                    </div>
-                    <p className="text-xs text-neutral-500">.zip、.tgz 或 .tar.gz，最大 700 KB</p>
-                    <input ref={pluginPackageInput} type="file" accept=".zip,.tgz,.tar.gz" hidden
-                      onChange={(event) => {
-                        choosePluginPackage(event.target.files?.[0]);
-                        event.target.value = "";
-                      }} />
-                  </div>
-
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-3">
-                    <label className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-neutral-200 focus-within:ring-2 focus-within:ring-neutral-400">
-                      <input type="file" accept="image/png,.png" className="sr-only" aria-label="选择插件图标"
-                        disabled={creatingPlugin}
-                        onChange={(event) => {
-                          const file = event.target.files?.[0];
-                          event.target.value = "";
-                          if (!file) return;
-                          if (file.type !== "image/png" || file.size > 10_240) {
-                            setUploadError("请选择 10 KB 以内的 PNG 图标。");
-                            return;
-                          }
-                          const reader = new FileReader();
-                          reader.onload = () => {
-                            setPluginIcon(String(reader.result));
-                            setUploadError("");
-                          };
-                          reader.onerror = () => setUploadError("无法读取图标。");
-                          reader.readAsDataURL(file);
-                        }} />
-                      {pluginIcon ? <NextImage unoptimized width={48} height={48} src={pluginIcon} alt="" className="h-full w-full object-cover" /> : <Plus size={16} aria-hidden />}
-                    </label>
-                    <div>
-                      <p className="text-sm font-medium">图标（可选）</p>
-                      <p className="text-xs text-neutral-500">PNG，最多 10 KB</p>
-                    </div>
-                    {pluginIcon && <button type="button" onClick={() => setPluginIcon(undefined)} className="ml-auto text-xs text-neutral-600 hover:underline">移除图标</button>}
-                  </div>
-                  <div>
-                    <label htmlFor="plugin-form-name" className="mb-1 block text-xs font-medium text-neutral-700">名称</label>
-                    <input id="plugin-form-name" type="text" required value={newPluginName}
-                      onChange={(event) => setNewPluginName(event.target.value)}
-                      className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
-                  </div>
-                  <div>
-                    <label htmlFor="plugin-form-description" className="mb-1 block text-xs font-medium text-neutral-700">描述（可选）</label>
-                    <input id="plugin-form-description" type="text" value={newPluginDesc}
-                      onChange={(event) => setNewPluginDesc(event.target.value)}
-                      className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
-                  </div>
-                  <div>
-                    <label htmlFor="plugin-form-server" className="mb-1 block text-xs font-medium text-neutral-700">
-                      服务器 URL
-                    </label>
-                    <input
-                      id="plugin-form-server"
-                      type="url"
-                      required
-                      value={newPluginEndpoint}
-                      onChange={(e) => setNewPluginEndpoint(e.target.value)}
-                      placeholder="https://mcp.example.com/mcp"
-                      className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="plugin-form-auth" className="mb-1 block text-xs font-medium text-neutral-700">
-                      身份验证
-                    </label>
-                    <select id="plugin-form-auth" value={pluginAuthType}
-                      onChange={(event) => setPluginAuthType(event.target.value === "bearer" ? "bearer" : "none")}
-                      className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-400">
-                      <option value="none">无需身份验证</option>
-                      <option value="bearer">Bearer Token</option>
-                    </select>
-                  </div>
-                  {pluginAuthType === "bearer" && (
-                    <div>
-                      <label htmlFor="plugin-form-token" className="mb-1 block text-xs font-medium text-neutral-700">Bearer Token</label>
-                      <input id="plugin-form-token" type="password" required autoComplete="off"
-                        value={newPluginAuth} onChange={(event) => setNewPluginAuth(event.target.value)}
-                        className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
-                    </div>
-                  )}
-                </>
-              )}
-              {uploadError && <p role="alert" className="text-xs text-red-600">{uploadError}</p>}
-              <div className="flex flex-wrap justify-end gap-2 border-t border-neutral-100 pt-3">
-                {addModalKind === "upload" && (
-                  <button type="button" disabled={creatingPlugin} onClick={() => {
-                    setPluginPackage(undefined);
-                    setUploadError("");
-                    setAddModalKind("mcp");
-                  }} className="mr-auto rounded-full border border-neutral-200 px-3 py-1.5 text-sm text-neutral-800 hover:bg-neutral-100">
-                    添加自定义 MCP 服务器
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={closeAddPlugin}
-                  className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={creatingPlugin || (addModalKind === "upload" && !pluginPackage)}
-                  className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-                >
-                  {creatingPlugin ? "添加中…" : "添加插件"}
+    <CustomizeDialog
+      key={addModalKind}
+      title={addModalKind === "upload" ? "上传插件压缩包" : "添加自定义 MCP 服务器"}
+      maxW={addModalKind === "upload" ? "520px" : "590px"}
+      busy={creatingPlugin}
+      onClose={closeAddPlugin}
+    >
+      <form onSubmit={handleCreateCustomPlugin} className="space-y-4">
+        {addModalKind === "upload" ? (
+          <>
+            <div
+              className="flex min-h-44 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-6 text-center"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (event.dataTransfer.files.length > 1) {
+                  setPluginPackage(undefined);
+                  setUploadError("每次请选择一个插件压缩包。");
+                  return;
+                }
+                choosePluginPackage(event.dataTransfer.files[0]);
+              }}
+            >
+              <Upload aria-hidden="true" className="h-5 w-5 text-neutral-600" />
+              <div className="flex flex-wrap justify-center gap-1 text-sm">
+                <span>{pluginPackage ? pluginPackage.name : "将插件压缩包拖放到此处，或"}</span>
+                <button type="button" disabled={creatingPlugin}
+                  onClick={() => pluginPackageInput.current?.click()}
+                  className="font-medium text-neutral-900 underline underline-offset-2">
+                  {pluginPackage ? "更换文件" : "选择文件"}
                 </button>
               </div>
-            </form>
-          </ModalContent>
-        </Modal>
+              <p className="text-xs text-neutral-500">.zip、.tgz 或 .tar.gz，最大 700 KB</p>
+              <input ref={pluginPackageInput} type="file" accept=".zip,.tgz,.tar.gz" hidden
+                onChange={(event) => {
+                  choosePluginPackage(event.target.files?.[0]);
+                  event.target.value = "";
+                }} />
+            </div>
+
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-3">
+              <label className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-neutral-200 focus-within:ring-2 focus-within:ring-neutral-400">
+                <input type="file" accept="image/png,.png" className="sr-only" aria-label="选择插件图标"
+                  disabled={creatingPlugin}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    if (file.type !== "image/png" || file.size > 10_240) {
+                      setUploadError("请选择 10 KB 以内的 PNG 图标。");
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      setPluginIcon(String(reader.result));
+                      setUploadError("");
+                    };
+                    reader.onerror = () => setUploadError("无法读取图标。");
+                    reader.readAsDataURL(file);
+                  }} />
+                {pluginIcon ? <NextImage unoptimized width={48} height={48} src={pluginIcon} alt="" className="h-full w-full object-cover" /> : <Plus size={16} aria-hidden />}
+              </label>
+              <div>
+                <p className="text-sm font-medium">图标（可选）</p>
+                <p className="text-xs text-neutral-500">PNG，最多 10 KB</p>
+              </div>
+              {pluginIcon && <button type="button" onClick={() => setPluginIcon(undefined)} className="ml-auto text-xs text-neutral-600 hover:underline">移除图标</button>}
+            </div>
+            <div>
+              <label htmlFor="plugin-form-name" className="mb-1 block text-xs font-medium text-neutral-700">名称</label>
+              <input id="plugin-form-name" type="text" required value={newPluginName}
+                onChange={(event) => setNewPluginName(event.target.value)}
+                className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
+            </div>
+            <div>
+              <label htmlFor="plugin-form-description" className="mb-1 block text-xs font-medium text-neutral-700">描述（可选）</label>
+              <input id="plugin-form-description" type="text" value={newPluginDesc}
+                onChange={(event) => setNewPluginDesc(event.target.value)}
+                className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
+            </div>
+            <div>
+              <label htmlFor="plugin-form-server" className="mb-1 block text-xs font-medium text-neutral-700">
+                服务器 URL
+              </label>
+              <input
+                id="plugin-form-server"
+                type="url"
+                required
+                value={newPluginEndpoint}
+                onChange={(e) => setNewPluginEndpoint(e.target.value)}
+                placeholder="https://mcp.example.com/mcp"
+                className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
+              />
+            </div>
+            <div>
+              <label htmlFor="plugin-form-auth" className="mb-1 block text-xs font-medium text-neutral-700">
+                身份验证
+              </label>
+              <select id="plugin-form-auth" value={pluginAuthType}
+                onChange={(event) => setPluginAuthType(event.target.value === "bearer" ? "bearer" : "none")}
+                className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-400">
+                <option value="none">无需身份验证</option>
+                <option value="bearer">Bearer Token</option>
+              </select>
+            </div>
+            {pluginAuthType === "bearer" && (
+              <div>
+                <label htmlFor="plugin-form-token" className="mb-1 block text-xs font-medium text-neutral-700">Bearer Token</label>
+                <input id="plugin-form-token" type="password" required autoComplete="off"
+                  value={newPluginAuth} onChange={(event) => setNewPluginAuth(event.target.value)}
+                  className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
+              </div>
+            )}
+          </>
+        )}
+        {uploadError && <p role="alert" className="text-xs text-red-600">{uploadError}</p>}
+        <div className="flex flex-wrap justify-end gap-2 border-t border-neutral-100 pt-3">
+          {addModalKind === "upload" && (
+            <button type="button" disabled={creatingPlugin} onClick={() => {
+              setPluginPackage(undefined);
+              setUploadError("");
+              setAddModalKind("mcp");
+            }} className="mr-auto w-full rounded-full border border-neutral-200 px-3 py-1.5 text-sm text-neutral-800 hover:bg-neutral-100 sm:w-auto">
+              添加自定义 MCP 服务器
+            </button>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={closeAddPlugin}
+              disabled={creatingPlugin}
+              className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={creatingPlugin || (addModalKind === "upload" && !pluginPackage)}
+              className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+            >
+              {creatingPlugin ? "添加中…" : "添加插件"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </CustomizeDialog>
   ) : null;
 
   if (pluginDialog) return addPluginDialog;
@@ -787,7 +776,7 @@ export default function CustomizeView({
     <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-white text-[#0d0d0d]">
       {sidebar}
       <main className="relative min-w-0 flex-1 overflow-y-auto bg-white">
-        <div className="mx-auto max-w-4xl px-8 py-8">
+        <div className="mx-auto max-w-4xl p-4 sm:p-8">
           {mode === "plugins" ? (
             <>
               {/* 插件 Header */}
@@ -811,6 +800,7 @@ export default function CustomizeView({
                     type="button"
                     onClick={() => setSettingsOpen(true)}
                     title="插件设置"
+                    aria-label="插件设置"
                     className="flex h-9 w-9 items-center justify-center rounded-full text-neutral-600 outline-none transition hover:bg-neutral-100"
                   >
                     <Settings className="h-[18px] w-[18px]" />
@@ -1005,7 +995,7 @@ export default function CustomizeView({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                   <CustomizeSearch
                     inputRef={searchInputRef}
                     label="搜索技能"
@@ -1030,7 +1020,7 @@ export default function CustomizeView({
                 </div>
               </div>
 
-              <div className="mt-5 flex items-center gap-2">
+              <div className="mt-5 flex flex-wrap items-center gap-2">
                 {(
                   [
                     { key: "enabled", label: "已启用" },
@@ -1107,479 +1097,323 @@ export default function CustomizeView({
 
       {/* 插件详情与配置弹窗 */}
       {selectedPlugin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3.5">
-                <PluginIcon plugin={selectedPlugin} size="lg" />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-semibold text-neutral-900">
-                      {selectedPlugin.name}
-                    </h3>
-                    <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">
-                      {getPluginSourceLabel(selectedPlugin)} · {KIND_LABELS[selectedPlugin.kind]}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-neutral-500">
-                    {selectedPlugin.author || "未知来源"} · v{selectedPlugin.version || "1.0.0"}
-                  </p>
+        <CustomizeDialog
+          title={selectedPlugin.name}
+          icon={<PluginIcon plugin={selectedPlugin} size="lg" />}
+          subtitle={
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">
+                {getPluginSourceLabel(selectedPlugin)} · {KIND_LABELS[selectedPlugin.kind]}
+              </span>
+              <span>{selectedPlugin.author || "未知来源"} · v{selectedPlugin.version || "1.0.0"}</span>
+            </div>
+          }
+          onClose={() => setSelectedPlugin(null)}
+          busy={savingConfig}
+          closeOnOverlayClick={!selectedPlugin.isCustom}
+        >
+          <p className="text-sm leading-relaxed text-neutral-600">
+            {selectedPlugin.longDescription || selectedPlugin.description}
+          </p>
+
+          {selectedPlugin.capabilities && selectedPlugin.capabilities.length > 0 && (
+            <div className="mt-4 rounded-xl bg-neutral-50 p-3.5">
+              <div className="mb-2 text-xs font-medium text-neutral-500">
+                {selectedPlugin.connectorProvider || getPluginSourceLabel(selectedPlugin) === "内置工具" ? "支持的能力" : "目录中的能力说明"}
+              </div>
+              <ul className="space-y-1.5">
+                {selectedPlugin.capabilities.map((cap) => (
+                  <li key={cap} className="flex items-center gap-2 text-xs text-neutral-700">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span>{cap}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {getPluginSourceLabel(selectedPlugin) === "预置目录" && (
+            <p className="mt-3 text-xs text-neutral-600">此条目来自预置目录，当前暂无聊天接入。</p>
+          )}
+          {selectedPlugin.isCustom && selectedPlugin.kind === "mcp" && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button size="xs" variant="outline" isDisabled={!selectedPlugin.enabled || !selectedPlugin.installed || Boolean(checkingPluginId)}
+                isLoading={checkingPluginId === selectedPlugin.id} loadingText="正在测试"
+                onClick={() => void checkMcpConnection(selectedPlugin)}>
+                测试连接
+              </Button>
+              {pluginCheck?.id === selectedPlugin.id && (
+                <p role="status" className={pluginCheck.error ? "text-xs text-red-700" : "text-xs text-emerald-700"}>
+                  {pluginCheck.text}
+                </p>
+              )}
+            </div>
+          )}
+
+          {selectedPlugin.connectorProvider && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 px-3.5 py-2.5">
+              <div className="text-xs">
+                <div className="font-medium text-neutral-800">OAuth 账号授权</div>
+                <div className="text-neutral-500">
+                  {connectorStatus?.connected
+                    ? "已授权连接云盘文件"
+                    : connectorStatus?.configured === false
+                    ? "服务端暂未配置 OAuth 密钥"
+                    : "点击连接账号以读取云端文件"}
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedPlugin(null)}
-                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+                disabled={connecting || connectorStatus?.configured !== true}
+                onClick={() => void handleConnectOAuth(selectedPlugin.connectorProvider!)}
+                className="rounded-full bg-neutral-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
               >
-                <X className="h-4 w-4" />
+                {connecting ? "正在打开授权…" : connectorStatus?.connected ? "重新授权" : "连接账号"}
               </button>
             </div>
+          )}
 
-            <p className="mt-4 text-sm leading-relaxed text-neutral-600">
-              {selectedPlugin.longDescription || selectedPlugin.description}
-            </p>
+          {connectionNotice && <p role="status" className="mt-2 text-xs text-neutral-600">{connectionNotice}</p>}
 
-            {selectedPlugin.capabilities && selectedPlugin.capabilities.length > 0 && (
-              <div className="mt-4 rounded-xl bg-neutral-50 p-3.5">
-                <div className="mb-2 text-xs font-medium text-neutral-500">
-                  {selectedPlugin.connectorProvider || getPluginSourceLabel(selectedPlugin) === "内置工具" ? "支持的能力" : "目录中的能力说明"}
-                </div>
-                <ul className="space-y-1.5">
-                  {selectedPlugin.capabilities.map((cap) => (
-                    <li key={cap} className="flex items-center gap-2 text-xs text-neutral-700">
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      <span>{cap}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {getPluginSourceLabel(selectedPlugin) === "预置目录" && (
-              <p className="mt-3 text-xs text-neutral-600">此条目来自预置目录，当前暂无聊天接入。</p>
-            )}
-            {selectedPlugin.isCustom && selectedPlugin.kind === "mcp" && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button size="xs" variant="outline" isDisabled={!selectedPlugin.enabled || !selectedPlugin.installed || Boolean(checkingPluginId)}
-                  isLoading={checkingPluginId === selectedPlugin.id} loadingText="正在测试"
-                  onClick={() => void checkMcpConnection(selectedPlugin)}>
-                  测试连接
-                </Button>
-                {pluginCheck?.id === selectedPlugin.id && (
-                  <p role="status" className={pluginCheck.error ? "text-xs text-red-700" : "text-xs text-emerald-700"}>
-                    {pluginCheck.text}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {selectedPlugin.connectorProvider && (
-              <div className="mt-4 flex items-center justify-between rounded-xl border border-neutral-200 px-3.5 py-2.5">
-                <div className="text-xs">
-                  <div className="font-medium text-neutral-800">OAuth 账号授权</div>
-                  <div className="text-neutral-500">
-                    {connectorStatus?.connected
-                      ? "已授权连接云盘文件"
-                      : connectorStatus?.configured === false
-                      ? "服务端暂未配置 OAuth 密钥"
-                      : "点击连接账号以读取云端文件"}
-                  </div>
-                </div>
+          {selectedPlugin.isCustom && <form onSubmit={handleSavePluginConfig} className="mt-4 space-y-3.5">
+            {selectedPlugin.installed && (
+              <div className="flex items-center justify-between rounded-xl border border-neutral-200 px-3.5 py-2.5">
+                <span className="text-sm font-medium text-neutral-800">启用状态</span>
                 <button
                   type="button"
-                  disabled={connecting || connectorStatus?.configured !== true}
-                  onClick={() => void handleConnectOAuth(selectedPlugin.connectorProvider!)}
-                  className="rounded-full bg-neutral-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
+                  role="switch"
+                  aria-label="启用插件"
+                  aria-checked={selectedPlugin.enabled}
+                  onClick={() =>
+                    void handlePluginEnableToggle(selectedPlugin, !selectedPlugin.enabled)
+                  }
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
+                    selectedPlugin.enabled ? "bg-neutral-900" : "bg-neutral-300"
+                  }`}
                 >
-                  {connecting ? "正在打开授权…" : connectorStatus?.connected ? "重新授权" : "连接账号"}
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                      selectedPlugin.enabled ? "translate-x-4" : "translate-x-0.5"
+                    }`}
+                  />
                 </button>
               </div>
             )}
 
-            {connectionNotice && <p role="status" className="mt-2 text-xs text-neutral-600">{connectionNotice}</p>}
-
-            {selectedPlugin.isCustom && <form onSubmit={handleSavePluginConfig} className="mt-4 space-y-3.5">
-              {selectedPlugin.installed && (
-                <div className="flex items-center justify-between rounded-xl border border-neutral-200 px-3.5 py-2.5">
-                  <span className="text-sm font-medium text-neutral-800">启用状态</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label="启用插件"
-                    aria-checked={selectedPlugin.enabled}
-                    onClick={() =>
-                      void handlePluginEnableToggle(selectedPlugin, !selectedPlugin.enabled)
-                    }
-                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
-                      selectedPlugin.enabled ? "bg-neutral-900" : "bg-neutral-300"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
-                        selectedPlugin.enabled ? "translate-x-4" : "translate-x-0.5"
-                      }`}
-                    />
-                  </button>
-                </div>
-              )}
-
-              {(selectedPlugin.configSchema || []).map((field) => (
-                <div key={field.key}>
-                  <label className="mb-1 block text-xs font-medium text-neutral-700">
-                    {field.label}
-                  </label>
-                  {field.type === "boolean" ? (
-                    <label className="flex items-center gap-2 text-sm text-neutral-700">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(configDraft[field.key])}
-                        onChange={(e) =>
-                          setConfigDraft((prev) => ({ ...prev, [field.key]: e.target.checked }))
-                        }
-                        className="rounded border-neutral-300"
-                      />
-                      <span>开启</span>
-                    </label>
-                  ) : (
+            {(selectedPlugin.configSchema || []).map((field) => (
+              <div key={field.key}>
+                <label className="mb-1 block text-xs font-medium text-neutral-700">
+                  {field.label}
+                </label>
+                {field.type === "boolean" ? (
+                  <label className="flex items-center gap-2 text-sm text-neutral-700">
                     <input
-                      type={field.type === "password" ? "password" : "text"}
-                      value={String(configDraft[field.key] ?? "")}
+                      type="checkbox"
+                      checked={Boolean(configDraft[field.key])}
                       onChange={(e) =>
-                        setConfigDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
+                        setConfigDraft((prev) => ({ ...prev, [field.key]: e.target.checked }))
                       }
-                      placeholder={field.type === "password" ? "填写新凭据，留空保留原值" : field.placeholder}
-                      className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
+                      className="rounded border-neutral-300"
                     />
-                  )}
-                </div>
-              ))}
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                {selectedPlugin.isCustom && (selectedPlugin.installed ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handlePluginInstallToggle(selectedPlugin, false)}
-                      className="rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
-                    >
-                      卸载
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingConfig}
-                      className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-                    >
-                      {savingConfig ? "保存中..." : "保存配置"}
-                    </button>
-                  </>
+                    <span>开启</span>
+                  </label>
                 ) : (
+                  <input
+                    type={field.type === "password" ? "password" : "text"}
+                    value={String(configDraft[field.key] ?? "")}
+                    onChange={(e) =>
+                      setConfigDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                    placeholder={field.type === "password" ? "填写新凭据，留空保留原值" : field.placeholder}
+                    className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
+                  />
+                )}
+              </div>
+            ))}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              {selectedPlugin.isCustom && (selectedPlugin.installed ? (
+                <>
                   <button
                     type="button"
-                    onClick={() => void handlePluginInstallToggle(selectedPlugin, true)}
-                    className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
+                    onClick={() => void handlePluginInstallToggle(selectedPlugin, false)}
+                    className="rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
                   >
-                    安装插件
+                    卸载
                   </button>
-                ))}
-              </div>
-            </form>}
-          </div>
-        </div>
+                  <button
+                    type="submit"
+                    disabled={savingConfig}
+                    className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    {savingConfig ? "保存中..." : "保存配置"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handlePluginInstallToggle(selectedPlugin, true)}
+                  className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
+                >
+                  安装插件
+                </button>
+              ))}
+            </div>
+          </form>}
+        </CustomizeDialog>
       )}
 
       {/* 插件设置弹窗（对齐 ChatGPT /settings/plugins-settings） */}
       {settingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-lg font-semibold text-neutral-900">插件设置</h3>
-                <p className="mt-0.5 text-xs text-neutral-500">
-                  管理插件、关联账户和权限
-                </p>
+        <CustomizeDialog
+          title="插件设置"
+          subtitle="管理插件、关联账户和权限"
+          maxW="672px"
+          onClose={() => setSettingsOpen(false)}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50/70 px-4 py-3">
+            <div>
+              <div className="text-sm font-medium text-neutral-900">默认权限</div>
+              <div className="text-xs text-neutral-500">
+                选择插件默认在什么情况下征求你的同意
               </div>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
+            <select
+              value={defaultPermission}
+              onChange={(e) => setDefaultPermission(e.target.value as any)}
+              className="rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 outline-none"
+            >
+              <option value="low_risk">允许使用低风险工具</option>
+              <option value="always_ask">每次询问</option>
+              <option value="always_allow">始终允许</option>
+            </select>
+          </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50/70 px-4 py-3">
-              <div>
-                <div className="text-sm font-medium text-neutral-900">默认权限</div>
-                <div className="text-xs text-neutral-500">
-                  选择插件默认在什么情况下征求你的同意
-                </div>
-              </div>
-              <select
-                value={defaultPermission}
-                onChange={(e) => setDefaultPermission(e.target.value as any)}
-                className="rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 outline-none"
-              >
-                <option value="low_risk">允许使用低风险工具</option>
-                <option value="always_ask">每次询问</option>
-                <option value="always_allow">始终允许</option>
-              </select>
-            </div>
+          <div className="relative mt-4">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              value={settingsSearch}
+              onChange={(e) => setSettingsSearch(e.target.value)}
+              placeholder="搜索已安装的插件"
+              className="h-9 w-full rounded-xl border border-neutral-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-neutral-400"
+            />
+          </div>
 
-            <div className="relative mt-4">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-              <input
-                type="text"
-                value={settingsSearch}
-                onChange={(e) => setSettingsSearch(e.target.value)}
-                placeholder="搜索已安装的插件"
-                className="h-9 w-full rounded-xl border border-neutral-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-neutral-400"
-              />
-            </div>
-
-            <div className="mt-4 flex-1 space-y-1 overflow-y-auto pr-1">
-              {installedPlugins
-                .filter((p) => {
-                  const q = settingsSearch.trim().toLowerCase();
-                  return (
-                    !q ||
-                    p.name.toLowerCase().includes(q) ||
-                    p.description.toLowerCase().includes(q)
-                  );
-                })
-                .map((plugin) => (
-                  <div
-                    key={plugin.id}
-                    className="flex items-center justify-between rounded-xl px-2 py-2.5 hover:bg-neutral-50"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <PluginIcon plugin={plugin} size="md" />
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-neutral-900">
-                          {plugin.name}
-                        </div>
-                        <div className="truncate text-xs text-neutral-500">
-                          {plugin.description}
-                        </div>
+          <div className="mt-4 space-y-1">
+            {installedPlugins
+              .filter((p) => {
+                const q = settingsSearch.trim().toLowerCase();
+                return (
+                  !q ||
+                  p.name.toLowerCase().includes(q) ||
+                  p.description.toLowerCase().includes(q)
+                );
+              })
+              .map((plugin) => (
+                <div
+                  key={plugin.id}
+                  className="flex flex-col gap-2 rounded-xl px-2 py-2.5 hover:bg-neutral-50 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <PluginIcon plugin={plugin} size="md" />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-neutral-900">
+                        {plugin.name}
+                      </div>
+                      <div className="truncate text-xs text-neutral-500">
+                        {plugin.description}
                       </div>
                     </div>
-                    <div className="ml-3 flex shrink-0 items-center gap-2">
-                      <select
-                        value={pluginPermissions[plugin.id] || defaultPermission}
-                        onChange={(e) =>
-                          setPluginPermissions((prev) => ({
-                            ...prev,
-                            [plugin.id]: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 outline-none"
-                      >
-                        <option value="low_risk">允许使用低风险工具</option>
-                        <option value="always_ask">每次询问</option>
-                        <option value="always_allow">始终允许</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSettingsOpen(false);
-                          openPluginModal(plugin);
-                        }}
-                        className="rounded-lg border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
-                      >
-                        配置
-                      </button>
-                    </div>
                   </div>
-                ))}
-            </div>
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                    <select
+                      value={pluginPermissions[plugin.id] || defaultPermission}
+                      onChange={(e) =>
+                        setPluginPermissions((prev) => ({
+                          ...prev,
+                          [plugin.id]: e.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 outline-none"
+                    >
+                      <option value="low_risk">允许使用低风险工具</option>
+                      <option value="always_ask">每次询问</option>
+                      <option value="always_allow">始终允许</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        openPluginModal(plugin);
+                      }}
+                      className="rounded-lg border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                    >
+                      配置
+                    </button>
+                  </div>
+                </div>
+              ))}
           </div>
-        </div>
+        </CustomizeDialog>
       )}
 
       {addPluginDialog}
 
       {/* 技能详情与编辑弹窗 */}
       {detailSkill && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800">
-                  <Sparkles className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-semibold text-neutral-900">
-                    {detailSkill.name}
-                  </h3>
-                  <p className="text-xs text-neutral-500">
-                    {detailSkill.category === "custom" ? "自定义技能" : "内置技能"} ·{" "}
-                    {detailSkill.token}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailSkill(null)}
-                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
+        <CustomizeDialog
+          title={detailSkill.name}
+          icon={
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-800">
+              <Sparkles className="h-5 w-5" />
             </div>
-
-            {skillEditMode ? (
-              <form
-                onSubmit={handleSaveSkillEdit}
-                className="mt-4 flex min-h-0 flex-1 flex-col gap-3"
-              >
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-neutral-700">名称</label>
-                  <input
-                    type="text"
-                    required
-                    value={draftSkillName}
-                    onChange={(e) => setDraftSkillName(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-neutral-700">描述</label>
-                  <input
-                    type="text"
-                    value={draftSkillDesc}
-                    onChange={(e) => setDraftSkillDesc(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
-                  />
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <label className="mb-1 block text-xs font-medium text-neutral-700">
-                    SKILL.md 指令内容
-                  </label>
-                  <textarea
-                    value={draftSkillContent}
-                    onChange={(e) => setDraftSkillContent(e.target.value)}
-                    rows={10}
-                    className="min-h-[200px] w-full flex-1 rounded-lg border border-neutral-200 p-3 font-mono text-xs outline-none focus:border-neutral-400"
-                  />
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setSkillEditMode(false)}
-                    className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingSkill}
-                    className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-                  >
-                    {savingSkill ? "保存中..." : "保存更改"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <>
-                <p className="mt-3 text-sm text-neutral-600">{detailSkill.description}</p>
-                <div className="mt-4 flex-1 overflow-y-auto rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-                  <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-neutral-500">
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>SKILL.md</span>
-                  </div>
-                  <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-neutral-800">
-                    {detailSkill.content}
-                  </pre>
-                </div>
-                <div className="mt-4 flex items-center justify-between">
-                  <div>
-                    {detailSkill.category === "custom" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteCustomSkill(detailSkill.token)}
-                        className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        <span>删除</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {detailSkill.category === "custom" && (
-                      <button
-                        type="button"
-                        onClick={() => setSkillEditMode(true)}
-                        className="flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-100"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        <span>编辑</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleSkillEnabled(detailSkill)}
-                      className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
-                    >
-                      {detailSkill.enabled ? "停用技能" : "启用技能"}
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 新建技能弹窗 */}
-      {createSkillOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-neutral-900">新建自定义技能</h3>
-              <button
-                type="button"
-                onClick={() => setCreateSkillOpen(false)}
-                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateSkill} className="mt-4 space-y-4">
+          }
+          subtitle={<>{detailSkill.category === "custom" ? "自定义技能" : "内置技能"} · {detailSkill.token}</>}
+          maxW="672px"
+          onClose={() => setDetailSkill(null)}
+          busy={savingSkill}
+          closeOnOverlayClick={!skillEditMode}
+        >
+          {skillEditMode ? (
+            <form
+              onSubmit={handleSaveSkillEdit}
+              className="flex flex-col gap-3"
+            >
               <div>
-                <label className="mb-1 block text-xs font-medium text-neutral-700">技能名称</label>
+                <label className="mb-1 block text-xs font-medium text-neutral-700">名称</label>
                 <input
                   type="text"
                   required
                   value={draftSkillName}
                   onChange={(e) => setDraftSkillName(e.target.value)}
-                  placeholder="例如：周报生成器"
                   className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-neutral-700">简短描述</label>
+                <label className="mb-1 block text-xs font-medium text-neutral-700">描述</label>
                 <input
                   type="text"
                   value={draftSkillDesc}
                   onChange={(e) => setDraftSkillDesc(e.target.value)}
-                  placeholder="描述该技能的使用场景与能力"
                   className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
                 />
               </div>
-              <div>
+              <div className="flex min-h-0 flex-1 flex-col">
                 <label className="mb-1 block text-xs font-medium text-neutral-700">
-                  技能指令 (Markdown)
+                  SKILL.md 指令内容
                 </label>
                 <textarea
                   value={draftSkillContent}
                   onChange={(e) => setDraftSkillContent(e.target.value)}
-                  rows={6}
-                  placeholder="输入系统指令、步骤规范或输出模板..."
-                  className="w-full rounded-lg border border-neutral-200 p-3 font-mono text-xs outline-none focus:border-neutral-400"
+                  rows={10}
+                  className="min-h-[200px] w-full flex-1 rounded-lg border border-neutral-200 p-3 font-mono text-xs outline-none focus:border-neutral-400"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setCreateSkillOpen(false)}
+                  onClick={() => setSkillEditMode(false)}
                   className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
                 >
                   取消
@@ -1589,75 +1423,170 @@ export default function CustomizeView({
                   disabled={savingSkill}
                   className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
                 >
-                  {savingSkill ? "创建中..." : "创建技能"}
+                  {savingSkill ? "保存中..." : "保存更改"}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+          ) : (
+            <>
+              <p className="text-sm text-neutral-600">{detailSkill.description}</p>
+              <div className="mt-4 max-h-[46dvh] overflow-y-auto rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>SKILL.md</span>
+                </div>
+                <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-neutral-800">
+                  {detailSkill.content}
+                </pre>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  {detailSkill.category === "custom" && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCustomSkill(detailSkill.token)}
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>删除</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {detailSkill.category === "custom" && (
+                    <button
+                      type="button"
+                      onClick={() => setSkillEditMode(true)}
+                      className="flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-100"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>编辑</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleSkillEnabled(detailSkill)}
+                    className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
+                  >
+                    {detailSkill.enabled ? "停用技能" : "启用技能"}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </CustomizeDialog>
+      )}
+
+      {/* 新建技能弹窗 */}
+      {createSkillOpen && (
+        <CustomizeDialog title="新建自定义技能" onClose={() => setCreateSkillOpen(false)}
+          busy={savingSkill} closeOnOverlayClick={false}>
+          <form onSubmit={handleCreateSkill} className="space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-neutral-700">技能名称</label>
+              <input
+                type="text"
+                required
+                value={draftSkillName}
+                onChange={(e) => setDraftSkillName(e.target.value)}
+                placeholder="例如：周报生成器"
+                className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-neutral-700">简短描述</label>
+              <input
+                type="text"
+                value={draftSkillDesc}
+                onChange={(e) => setDraftSkillDesc(e.target.value)}
+                placeholder="描述该技能的使用场景与能力"
+                className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-neutral-700">
+                技能指令 (Markdown)
+              </label>
+              <textarea
+                value={draftSkillContent}
+                onChange={(e) => setDraftSkillContent(e.target.value)}
+                rows={6}
+                placeholder="输入系统指令、步骤规范或输出模板..."
+                className="w-full rounded-lg border border-neutral-200 p-3 font-mono text-xs outline-none focus:border-neutral-400"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreateSkillOpen(false)}
+                disabled={savingSkill}
+                className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={savingSkill}
+                className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+              >
+                {savingSkill ? "创建中..." : "创建技能"}
+              </button>
+            </div>
+          </form>
+        </CustomizeDialog>
       )}
       {/* 从电脑上传技能弹窗 */}
       {uploadSkillOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-neutral-900">从电脑上传技能</h3>
+        <CustomizeDialog title="从电脑上传技能" maxW="448px" onClose={() => setUploadSkillOpen(false)}
+          busy={savingSkill} closeOnOverlayClick={false}>
+          <form onSubmit={handleUploadSkill} className="space-y-4">
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-6 text-center transition hover:border-neutral-400 hover:bg-neutral-100/70">
+              <Upload className="mb-2 h-5 w-5 text-neutral-500" />
+              <span className="text-xs font-medium text-neutral-700">
+                {uploadSkillFileName || "选择包含 SKILL.md 的 .zip 压缩包或 .md 文件"}
+              </span>
+              <input
+                type="file"
+                accept=".zip,.md"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    setUploadSkillFileName(f.name);
+                    setUploadSkillError("");
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === "string") {
+                        setUploadSkillBase64(reader.result);
+                      }
+                    };
+                    reader.readAsDataURL(f);
+                  }
+                }}
+              />
+            </label>
+            {uploadSkillError && (
+              <p className="text-xs text-red-600">{uploadSkillError}</p>
+            )}
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setUploadSkillOpen(false)}
-                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+                disabled={savingSkill}
+                className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
               >
-                <X className="h-4 w-4" />
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={savingSkill}
+                className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+              >
+                {savingSkill ? "导入中..." : "导入技能"}
               </button>
             </div>
-            <form onSubmit={handleUploadSkill} className="mt-4 space-y-4">
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-6 text-center transition hover:border-neutral-400 hover:bg-neutral-100/70">
-                <Upload className="mb-2 h-5 w-5 text-neutral-500" />
-                <span className="text-xs font-medium text-neutral-700">
-                  {uploadSkillFileName || "选择包含 SKILL.md 的 .zip 压缩包或 .md 文件"}
-                </span>
-                <input
-                  type="file"
-                  accept=".zip,.md"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      setUploadSkillFileName(f.name);
-                      setUploadSkillError("");
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        if (typeof reader.result === "string") {
-                          setUploadSkillBase64(reader.result);
-                        }
-                      };
-                      reader.readAsDataURL(f);
-                    }
-                  }}
-                />
-              </label>
-              {uploadSkillError && (
-                <p className="text-xs text-red-600">{uploadSkillError}</p>
-              )}
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setUploadSkillOpen(false)}
-                  className="rounded-lg px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSkill}
-                  className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-                >
-                  {savingSkill ? "导入中..." : "导入技能"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </CustomizeDialog>
       )}
     </div>
   );

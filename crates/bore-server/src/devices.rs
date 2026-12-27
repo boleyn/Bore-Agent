@@ -228,4 +228,5 @@ async fn manage(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -
     }
     Ok(Json(json!({"success":true})))
 }
-pub(crate) use runtime::{connect, rpc};
+pub(crate) use desktop::Session as Desktop;
+pub(crate) use runtime::{browser, desktop_session};

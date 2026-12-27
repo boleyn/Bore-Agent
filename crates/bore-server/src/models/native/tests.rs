@@ -361,7 +361,6 @@ async fn model_channels_mongo_round_trip() {
         db: db.clone(),
         root: root.path().to_path_buf().into(),
         secret: "test-secret".into(),
-        internal: "test-internal".into(),
         http: reqwest::Client::new(),
         proxy: reqwest::Client::new(),
         cloud: crate::cloud::Cloud::new().unwrap(),
