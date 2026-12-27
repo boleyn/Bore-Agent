@@ -393,6 +393,7 @@ export async function runAgentSession(
     const maxContext = config.maxContext ?? getContextWindowForModel(model);
 
     const loopResult = await runAgentLoop({
+      hostMcp: plugins.active.includes("mcp"),
       hermes: cloud ? {
         chatId: input.chatId,
         memoryEnabled,

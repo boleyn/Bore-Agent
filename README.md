@@ -112,12 +112,15 @@ curl -fsS http://127.0.0.1:18367/health/ready
 
 ## 运行架构
 
-[**bore-server**](crates/bore-server/src/main.rs) 用 Rust 和 Axum 处理所有对外 API，包括聊天流、工具审批、终端和设备连接。账号、会话、网盘、站点与定时任务由 Rust 服务读写 MongoDB 和对象存储。Next.js 渲染界面，TypeScript 扩展主动连接 Rust 来运行插件。
+[**bore-server**](crates/bore-server/src/main.rs) 用 Rust 和 Axum 处理所有对外 API，包括聊天流、工具审批、终端和设备连接。账号、会话、网盘、站点与定时任务由 Rust 服务读写 MongoDB 和对象存储。Next.js 渲染界面，TypeScript 扩展负责会话接入和平台工具注册。
+
+**本地插件跟着项目的执行位置走。** 打开「插件 → 云电脑插件」，可复制一个时钟示例。在云电脑安装服务后，Rust 宿主直接用该账号的 Python、Node.js 或原生程序启动 [MCP stdio 插件](docs/agent-architecture.md#在云电脑或连接器运行插件)。本机项目可由连接器单独启用。无需为用户插件重新构建 Web 镜像。
 
 | 想了解的行为 | 对应代码 |
 | --- | --- |
 | 等待审批时关闭网页，任务如何取消 | [请求分发](crates/bore-server/src/gateway/worker.rs) · [停止与审批](crates/bore-server/src/gateway/runs.rs) |
 | 重新打开终端后，为什么还能接着工作 | [终端服务](crates/bore-server/src/terminal.rs) · [云电脑租约](crates/bore-server/src/cloud/workspace.rs) |
+| 谁发现并启动本地插件 | [Rust 工具目录](crates/bore-agent/src/catalog.rs) · [宿主插件进程](crates/bore-host/src/turn/mcp.rs) |
 | 工具如何读取已授权的资料 | [MCP 客户端](crates/bore-server/src/plugins/mcp.rs) · [网盘连接](crates/bore-server/src/connectors/) · [会话检索](crates/bore-server/src/recall.rs) |
 
 ![Rust 服务将项目任务送往云电脑上的 Hermes 或本机 Rust 智能体，外部客户端也可接入独立 Hermes 服务](docs/images/runtime.svg)

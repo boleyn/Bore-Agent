@@ -3,9 +3,12 @@
 pub use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::mpsc;
+pub mod catalog;
 mod checkpoint;
 mod context;
+pub mod mcp;
 mod model;
+pub mod planning;
 mod turn;
 
 pub use model::{Events as ModelEvents, model_stream, openai};

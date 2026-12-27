@@ -37,30 +37,17 @@ async fn request(
     Ok(Json(read_json(response, 16 << 20).await?))
 }
 
-pub async fn embeddings(
-    State(state): State<AppState>,
-    h: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, Error> {
-    crate::check_internal(&h, &state)?;
-    let input = body["input"]
-        .as_array()
-        .filter(|v| {
-            !v.is_empty()
-                && v.len() <= 64
-                && v.iter()
-                    .all(|s| s.as_str().is_some_and(|s| s.chars().count() <= 2000))
-        })
-        .ok_or_else(|| Error::bad("无效的向量请求"))?;
+pub(crate) async fn embeddings(input: Vec<String>) -> Result<Value, Error> {
     let endpoint = setting("BORE_TOOL_EMBEDDINGS_URL").ok_or_else(Error::missing)?;
     let model = setting("BORE_TOOL_EMBEDDINGS_MODEL").ok_or_else(Error::missing)?;
-    request(
+    let Json(response) = request(
         &endpoint,
         setting("BORE_TOOL_EMBEDDINGS_API_KEY"),
         json!({"model":model,"input":input}),
         Duration::from_secs(3),
     )
-    .await
+    .await?;
+    Ok(response)
 }
 
 pub async fn web_search(

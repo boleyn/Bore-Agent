@@ -1,7 +1,7 @@
 /** Only the Rust service knows the external endpoint and provider key. */
 export function requestToolService(
-  service: "embeddings" | "web-search" | "web-fetch",
-  body: { input: string[] } | { query: string } | { url: string },
+  service: "web-search" | "web-fetch",
+  body: { query: string } | { url: string },
   signal?: AbortSignal,
 ) {
   const token = process.env.BORE_INTERNAL_TOKEN;

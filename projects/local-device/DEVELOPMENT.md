@@ -51,6 +51,17 @@ go run ./cmd/connector --platform http://127.0.0.1:18367 --state-dir "$PWD/../..
 
 将地址换成实际运行的平台。独立状态目录可以避免与正式客户端共用身份。只接受绝对路径的 `BORE_HOST_BINARY`。缺少可执行程序时，设备仍可配对，启动智能体会收到 `agent_unavailable`。使用旧版连接器时请更新客户端，网关代理也需要保留升级请求中的 `X-Bore-Agent` 和 `X-FastGPT-Clock`。
 
+## 本机 MCP 插件
+
+在本机安装受信任的 stdio 服务后，按[宿主插件说明](../../docs/agent-architecture.md#在云电脑或连接器运行插件)准备配置。连接器默认关闭这项能力。要启用它，先从托盘退出，再在本机指定项目目录以外的绝对配置路径。macOS 本地调试示例可使用下面的命令。
+
+```sh
+BORE_HOST_MCP_CONFIG="$HOME/.config/bore/mcp.json" \
+  "/Applications/伯仁连接器.app/Contents/MacOS/伯仁连接器"
+```
+
+每轮主对话重新读取本机配置。只有获取目录执行授权并在平台启用 MCP 后，Rust 宿主才会发布服务名。计划获批前和子智能体都不能启动服务。插件在当前用户主目录运行，项目路径通过 `BORE_PROJECT_ROOT` 传入。关闭客户端或取消本轮任务时，服务会随宿主回收。测试 `TestRustHostMCP` 需要本机已安装 Node.js 和已构建的 `BORE_HOST_TEST_BINARY`。
+
 ## 可选的本机模型
 
 默认由平台中继模型请求，桌面进程不会收到平台的模型密钥。要直接访问电脑上的 OpenAI 兼容接口，可以在启动连接器的终端设置以下环境变量。

@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import threading
-import time
 import uuid
 from pathlib import Path
 
@@ -37,7 +36,7 @@ class Channel:
         with self.lock:
             self.output.write(json.dumps(frame, ensure_ascii=False, separators=(",", ":")) + "\n")
             self.output.flush()
-            if frame["type"] in ("event", "done", "error"):
+            if frame["type"] not in ("model", "more", "tool"):
                 return
             line = self.source.readline()
             if not line:
@@ -57,8 +56,6 @@ class ModelStream(httpx.SyncByteStream):
             if "error" in batch:
                 raise RuntimeError("provider unavailable")
             for chunk in batch["chunks"]:
-                if stats := chunk.get("usage"):
-                    self.turn.record_usage(stats)
                 yield ("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode()
             if batch["done"]:
                 yield b"data: [DONE]\n\n"
@@ -83,7 +80,6 @@ class ModelTransport(httpx.BaseTransport):
             first["content"] = self.turn.approved_prompt
         if not body.get("stream"):
             raise RuntimeError("expected streaming request")
-        self.turn.calls += 1
         return httpx.Response(200, headers={"content-type": "text/event-stream"},
                               stream=ModelStream(self.turn, body))
 
@@ -108,109 +104,23 @@ class CloudAgent(AIAgent):
         super()._execute_tool_calls(assistant_message, messages, effective_task_id, api_call_count)
 
 
-def public_tool(name, args):
-    if name == "call_dynamic_tool" and isinstance(args.get("arguments"), dict):
-        return args.get("tool_name", name), args["arguments"]
-    return name, args
-
-
-def checkpoint(messages):
-    """Transport OpenAI history only. Hermes' private trace metadata stays local."""
-    result = []
-    for message in messages:
-        if message.get("role") not in ("user", "assistant", "tool"):
-            continue
-        row = {key: message[key] for key in ("role", "content", "tool_call_id", "reasoning_content")
-               if key in message}
-        if message.get("tool_calls"):
-            row["tool_calls"] = [{k: call[k] for k in ("id", "type", "function")}
-                                 for call in message["tool_calls"]]
-        result.append(row)
-    return result
-
-
 class Turn:
+    """Translate Hermes callbacks. The Rust host owns the turn state and UI protocol."""
     def __init__(self, start, knowledge, channel):
         self.start, self.knowledge, self.channel = start, knowledge, channel
         self.mode = start.get("permissionMode", "default")
-        self.blocks, self.errors = [], set()
-        self.pending = False
         self.approved_prompt = None
-        self.usage = None
-        self.calls = self.child_calls = self.total = self.failed = self.tool_count = 0
-        self.started = time.monotonic()
-        self.text_seen = False
-
-    def event(self, event, **data):
-        self.channel.send({"type": "event", "event": event, "data": data})
-
-    def record_usage(self, stats):
-        p, c = stats.get("prompt_tokens") or 0, stats.get("completion_tokens") or 0
-        self.total += stats.get("total_tokens") or p + c
-        self.usage = {"input_tokens": p, "output_tokens": c,
-                      "cached_input_tokens": (stats.get("prompt_tokens_details") or {}).get("cached_tokens", 0)}
-        self.event("status", phase="context_usage", inputTokens=p,
-                   maxContext=self.start.get("maxContext", 0))
-
-    def stream(self, text):
-        if not text or self.start.get("isSubagent"):
-            return
-        if not self.text_seen:
-            text = text.lstrip("\n")
-        if text:
-            self.text_seen = True
-            self.event("stream_event", subtype="text_delta", text=text)
-
-    def reasoning(self, text):
-        if isinstance(text, str) and text and not self.start.get("isSubagent"):
-            self.event("stream_event", subtype="thinking_delta", text=text)
-
-    def tool_event(self, phase, call_id, name, args, **extra):
-        label, display = public_tool(name, args)
-        parent = self.start.get("parentToolUseId")
-        if parent:
-            phase = "agent_" + phase
-            extra["parent_agent_tool_use_id"] = parent
-        self.event("stream_event", subtype=phase, id=call_id, name=label, input=display, **extra)
-
-    def tool_start(self, call_id, name, args):
-        label, display = public_tool(name, args)
-        self.tool_count += 1
-        self.blocks.append({"type": "tool_use", "name": label, "id": call_id, "input": display})
-        self.tool_event("tool_use_start", call_id, name, args)
-
-    def tool_end(self, call_id, name, args, content):
-        error = call_id in self.errors
-        self.failed += int(error)
-        # Do not echo the whole preference store into a persistent tool card.
-        if name == "memory":
-            content = "记忆更新失败" if error else "记忆已更新"
-        self.tool_event("tool_result", call_id, name, args, content=content, is_error=error)
 
     def dispatch(self, name, args, call_id):
         if name in {"skills_list", "skill_view", "memory"}:
-            text = self.knowledge.call(name, args, self.mode)
-            parsed = json.loads(text)
-            if parsed.get("error") or parsed.get("success") is False:
-                self.errors.add(call_id)
-            return text
+            return self.knowledge.call(name, args, self.mode)
         answer = self.channel.send({"type": "tool", "id": call_id, "name": name,
                                     "input": args, "mode": self.mode})
-        if answer.get("isError"):
-            self.errors.add(call_id)
-        if answer.get("pendingInteraction"):
-            self.pending = True
-        child = answer.get("runUsage") or {}
-        self.child_calls += child.get("calls", 0)
-        self.total += child.get("totalTokens", 0)
-        label, _ = public_tool(name, args)
-        if (label == "ExitPlanMode" and answer.get("approved") and self.mode == "plan"
-                and not self.start.get("isSubagent") and not answer.get("isError")):
-            self.mode = "default"
-            self.bind(self.start["executionTools"])
-            self.approved_prompt = self.agent._build_system_prompt(
-                self.prompt(self.start.get("executionPrompt", "")))
-            self.event("status", phase="mode_changed", mode=self.mode)
+        # Only the host can release the execution prompt and expanded schemas.
+        if execute := answer.get("execute"):
+            self.mode = self.start["permissionMode"] = "default"
+            self.bind(execute["tools"])
+            self.approved_prompt = self.agent._build_system_prompt(self.prompt(execute["prompt"]))
         return answer["content"]
 
     def bind(self, tools):
@@ -244,8 +154,13 @@ class Turn:
             enabled_toolsets=[], max_iterations=start.get("maxIterations", 32),
             quiet_mode=True, skip_context_files=True, skip_memory=True,
             skip_background_review=True, save_trajectories=False, platform="api_server",
-            cwd=os.getcwd(), stream_delta_callback=self.stream, reasoning_callback=self.reasoning,
-            tool_start_callback=self.tool_start, tool_complete_callback=self.tool_end,
+            cwd=os.getcwd(),
+            stream_delta_callback=lambda text: self.channel.send({"type": "text", "text": text}),
+            reasoning_callback=lambda text: self.channel.send({"type": "reasoning", "text": text}),
+            tool_start_callback=lambda call_id, name, args: self.channel.send(
+                {"type": "tool_start", "id": call_id, "name": name, "input": args}),
+            tool_complete_callback=lambda call_id, name, args, content: self.channel.send(
+                {"type": "tool_end", "id": call_id, "name": name, "input": args, "content": content}),
         )
         self.agent.turn = self
         self.bind(start.get("tools") or [])
@@ -258,22 +173,9 @@ class Turn:
             self.agent.close()
         if result.get("failed") or result.get("interrupted"):
             raise RuntimeError("Hermes did not finish the turn")
-        text = result.get("final_response") or ""
-        if text:
-            if not self.text_seen:
-                self.stream(text)
-            self.blocks.append({"type": "text", "text": text})
-        self.event("status", phase="session_summary", runtime="hermes",
-                   durationMs=int((time.monotonic()-self.started)*1000),
-                   iterations=self.calls, toolCallsCount=self.tool_count,
-                   failedToolsCount=self.failed, inputTokens=result.get("input_tokens", 0),
-                   outputTokens=result.get("output_tokens", 0))
-        return {
-            "assistantText": text, "assistantBlocks": self.blocks, "messages": checkpoint(result["messages"]),
-            "usage": self.usage, "runUsage": {"calls": self.calls+self.child_calls, "totalTokens": self.total},
-            "permissionMode": self.mode, "pendingInteraction": self.pending,
-            "stopReason": None if result.get("completed") else "iteration_limit",
-        }
+        return {key: result.get(key) for key in (
+            "final_response", "messages", "completed", "input_tokens", "output_tokens"
+        )}
 
 
 def main():

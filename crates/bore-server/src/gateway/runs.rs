@@ -115,7 +115,10 @@ pub(crate) async fn interaction(
         chat: param(&body, "chatId")?.into(),
     };
     let id = Uuid::parse_str(param(&body, "runId")?).map_err(|_| Error::bad("无效会话"))?;
-    wait(&scope, id, body["interaction"].take()).await.map(Json)
+    let info = body["interaction"].take();
+    let kind = param(&info, "kind")?.to_owned();
+    let decision = wait(&scope, id, info).await?;
+    Ok(Json(crate::planning::with_result(&kind, decision)))
 }
 
 fn pending(scope: &Scope) -> Vec<Value> {

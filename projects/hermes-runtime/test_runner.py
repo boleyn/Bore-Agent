@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from test_knowledge import prepared
+
 RUNNER = Path(__file__).resolve().with_name("runner.py")
 BASH = {"type": "function", "function": {
     "name": "Bash", "description": "Execute a command through Bore.",
@@ -52,18 +54,19 @@ class RunnerTests(unittest.TestCase):
         }
         env = {key: os.environ[key] for key in ("PATH", "PYTHONPATH", "LANG") if key in os.environ}
         env.update(HOME=str(self.root), HERMES_HOME=str(self.root / ".hermes"), PYTHONDONTWRITEBYTECODE="1")
-        process = subprocess.run(
-            [sys.executable, "-B", str(RUNNER)], env=env, cwd=self.root,
-            input="".join(json.dumps(row) + "\n" for row in [start, *frames]),
-            text=True, capture_output=True, timeout=45,
-        )
+        with prepared(start, home=self.root / ".hermes") as scoped:
+            process = subprocess.run(
+                [sys.executable, "-B", str(RUNNER)], env=env, cwd=self.root,
+                input="".join(json.dumps(row) + "\n" for row in [scoped, *frames]),
+                text=True, capture_output=True, timeout=45,
+            )
         self.assertEqual(process.returncode, 0, process.stderr[-1500:])
         rows = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertTrue(rows, process.stderr[-1500:])
         self.assertEqual(rows[-1]["type"], "done", str([r["type"] for r in rows]) + process.stderr[-1500:])
         self.models = [r["body"] for r in rows if r["type"] == "model"]
         self.tools = [r for r in rows if r["type"] == "tool"]
-        self.events = [r["data"] for r in rows if r["type"] == "event"]
+        self.events = [r for r in rows if r["type"] == "tool_end"]
         self.assertEqual([r["type"] for r in rows].count("more"), len(self.models))
         self.prompt = self.models[0]["messages"][0]["content"]
         self.assertNotIn("Ambient skill", self.prompt)
@@ -96,10 +99,11 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("Review the agenda.", outputs["call_ref"])
         self.assertIn("Synthetic workspace", outputs["call_shell"])
         self.assertTrue(json.loads(outputs["call_write"])["success"])
-        self.assertEqual(result["assistantText"], "Notebook checked.")
-        self.assertEqual(result["runUsage"], {"calls": 6, "totalTokens": 660})
-        self.assertEqual(result["usage"]["input_tokens"], 100)
-        self.assertEqual([e["name"] for e in self.events if e.get("subtype") == "tool_result"],
+        self.assertEqual(result["final_response"], "Notebook checked.")
+        self.assertEqual(len(self.models), 6)
+        self.assertNotIn("assistantBlocks", result)
+        self.assertNotIn("runUsage", result)
+        self.assertEqual([e["name"] for e in self.events],
                          ["skills_list", "skill_view", "skill_view", "memory", "Bash"])
         self.run_turn(response(), chatId="another-chat", skillsEnabled=False, skills=[SKILL])
         self.assertIn("Team meetings on Monday.", self.prompt)
@@ -115,8 +119,7 @@ class RunnerTests(unittest.TestCase):
         ], permissionMode="plan", skills=[SKILL])
         self.assertEqual(self.names, {"skill_view", "skills_list"})
         self.assertEqual(self.tools, [])
-        self.assertEqual(result["permissionMode"], "plan")
-        self.assertEqual(result["assistantText"], "Plan ready.")
+        self.assertEqual(result["final_response"], "Plan ready.")
         outputs = {m["tool_call_id"]: m["content"] for m in self.models[-1]["messages"] if m["role"] == "tool"}
         for call_id in ("call_write", "call_native"):
             self.assertRegex(outputs[call_id], "disabled|does not exist in this session")
@@ -132,7 +135,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.names, {"skill_view", "skills_list"})
         self.assertEqual(self.tools, [])
         self.assertNotIn("<available_skills>", self.prompt)
-        self.assertEqual(result["assistantText"], "No access.")
+        self.assertEqual(result["final_response"], "No access.")
         self.assertFalse(list(self.root.rglob("MEMORY.md")))
 
     def test_approved_plan_replaces_prompt_and_tool_schemas(self):
@@ -142,15 +145,14 @@ class RunnerTests(unittest.TestCase):
         }}
         result = self.run_turn([
             *response("call_exit", "ExitPlanMode", {}),
-            {"approved": True, "content": "Approved", "isError": False},
+            {"content": "Approved", "execute": {"tools": [BASH], "prompt": "Execute the accepted plan."}},
             *response("call_shell", "Bash", {"command": "pwd"}),
             {"content": "Workspace", "isError": False},
             *response(text="Finished."),
-        ], permissionMode="plan", tools=[exit_plan], executionTools=[BASH],
-            systemPrompt="Prepare a plan only.", executionPrompt="Execute the accepted plan.")
+        ], permissionMode="plan", tools=[exit_plan], systemPrompt="Prepare a plan only.")
         self.assertEqual(self.names, {"ExitPlanMode", "skills_list", "skill_view"})
         self.assertIn("Prepare a plan only.", self.prompt)
-        self.assertEqual(result["permissionMode"], "default")
+        self.assertEqual(result["final_response"], "Finished.")
         self.assertEqual([t["mode"] for t in self.tools], ["plan", "default"])
         for body in self.models[1:]:
             self.assertEqual({tool["function"]["name"] for tool in body["tools"]},

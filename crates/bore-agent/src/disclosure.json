@@ -1,0 +1,28 @@
+{
+  "core": ["Read", "Bash", "DeviceBash", "LocalBrowser", "Skill", "session_search", "update_goal"],
+  "search": {
+    "name": "search_tools",
+    "description": "Discover tools by task, exact name, or capability/toolset. Empty query lists capability groups and plugin sources. Supply a source ID in toolset to discover its tools; use an empty query to browse. Returns full schemas for up to 5 matching tools; invoke them with call_dynamic_tool. Search again if results are unrelated.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string" },
+        "toolset": { "type": "string" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 5 }
+      },
+      "required": ["query"]
+    }
+  },
+  "invoke": {
+    "name": "call_dynamic_tool",
+    "description": "Execute a tool discovered with search_tools using its exact name and schema. Permissions are checked again on the underlying tool. Never invent tool names or arguments.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "tool_name": { "type": "string" },
+        "arguments": { "type": "object", "additionalProperties": true }
+      },
+      "required": ["tool_name", "arguments"]
+    }
+  }
+}

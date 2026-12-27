@@ -20,7 +20,8 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
-pub use tool_services::{embeddings, web_search};
+pub(crate) use tool_services::embeddings;
+pub use tool_services::web_search;
 use url::Url;
 pub use web_fetch::web_fetch;
 

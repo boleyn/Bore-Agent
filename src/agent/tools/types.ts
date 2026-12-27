@@ -15,6 +15,8 @@ export type InteractionDecision = {
   answers?: Record<string, string>;
   note?: string;
   updatedInput?: unknown;
+  /** Formatted by the gateway after a scoped user response. */
+  toolResult?: ToolResult;
 };
 
 export type ToolResult = {

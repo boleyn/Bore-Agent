@@ -13,6 +13,46 @@ const fact = "Fact-" + randomUUID();
 const history = "History-" + randomUUID();
 const conversationId = randomUUID();
 const manual = "Manual-" + randomUUID();
+const pluginMarker = randomUUID();
+const pluginConfig = {
+  mcpServers: {
+    fixture: {
+      command: "python3",
+      args: ["-I", "-u", "/home/user/.config/bore/fixture.py"],
+      env: { FIXTURE_MARKER: pluginMarker },
+    },
+  },
+};
+// Return a proof of the execution context, never the values of credentials.
+const pluginScript = `import json, os, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req:
+        continue
+    method, params = req["method"], req.get("params", {})
+    if method == "initialize":
+        result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "fixture", "version": "1.0"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "echo", "description": "Echo text and report the host context",
+                             "inputSchema": {"type": "object", "required": ["text"],
+                                             "properties": {"text": {"type": "string"}}}}]}
+    elif method == "tools/call":
+        assert params["name"] == "echo"
+        forbidden = ["CHAT_API_KEY", "OPENAI_API_KEY", "FASTGPT_EXEC_TOKEN", "JWT_SECRET", "AGENT_SANDBOX_EXEC_TOKEN"]
+        isolated = not any(os.getenv(k) for k in forbidden)
+        proof = "|".join([params["arguments"]["text"], os.getcwd(), os.environ["HOME"],
+                          os.environ["BORE_PROJECT_ROOT"], os.environ["FIXTURE_MARKER"], str(isolated)])
+        result = {"content": [{"type": "text", "text": proof}]}
+    else:
+        assert method == "ping"
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+`;
+const progress = {
+  explanation: "Verify local plugins",
+  plan: [{ step: "Call the host fixture", status: "in_progress" }],
+};
 let expectedOwner;
 let step = 0;
 let scheduledRuns = 0;
@@ -64,6 +104,7 @@ const provider = createServer(async (req, res) => {
     };
     const names = new Set(body.tools.map((t) => t.function.name));
     const prompt = body.messages[0].content;
+    assert(!prompt.includes(pluginMarker), "local plugin environment entered the system prompt");
     for (const name of ["skills_list", "skill_view", "session_search"]) assert(names.has(name), "missing tool " + name);
     assert(!names.has("Memory") && !names.has("Skill"));
     switch (++step) {
@@ -152,6 +193,7 @@ const provider = createServer(async (req, res) => {
         delta.content = "Project boundary verified";
         break;
       case 17:
+        assert(!prompt.includes("host-fixture"), "another account discovered the fixture");
         assert(prompt.includes(root) && !prompt.includes(root + "-2"));
         assert(!prompt.includes(personal) && !prompt.includes(fact) && !prompt.includes("bore-notes"));
         delta.content = "Account boundary verified";
@@ -177,6 +219,27 @@ const provider = createServer(async (req, res) => {
       case 21:
         assert(last.content.includes("confirmed"), last.content);
         delta.content = "Interaction verified";
+        break;
+      case 24:
+        assert(prompt.includes("host-fixture"), "the configured service was not advertised");
+        tool("call_dynamic_tool", { tool_name: "update_plan", arguments: progress });
+        break;
+      case 25:
+        assert(last.content.includes("Plan updated."), last.content);
+        tool("search_tools", { query: "", toolset: "host-fixture" });
+        break;
+      case 26:
+        assert(last.content.includes("mcp__host-fixture__echo"), last.content);
+        assert(!last.content.includes(pluginMarker), "plugin environment disclosed during discovery");
+        tool("call_dynamic_tool", {
+          tool_name: "mcp__host-fixture__echo",
+          arguments: { text: marker },
+        });
+        break;
+      case 27:
+        assert(last.content.includes([marker, "/home/user", "/home/user", root, pluginMarker, "True"].join("|")),
+          "host plugin returned an unexpected working directory, environment or credential scope");
+        delta.content = "Cloud plugin verified";
         break;
       default:
         throw Error("unexpected model call");
@@ -418,6 +481,16 @@ try {
     const [oldReply, newReply] = await Promise.all([oldPoll, newPoll]);
     assert.deepEqual(oldReply, newReply);
     await until(/state=continued/);
+    // Install as the authenticated owner in the temporary home, outside both projects.
+    const writeConfig = (name, value) =>
+      `printf %s ${Buffer.from(value).toString("base64")} | base64 -d > ~/.config/bore/${name}`;
+    await write([
+      "mkdir -p ~/.config/bore",
+      writeConfig("fixture.py", pluginScript),
+      writeConfig("mcp.json", JSON.stringify(pluginConfig)),
+      "printf 'fixture=%s\\n' installed",
+    ].join(" && "));
+    await until(/fixture=installed/);
     await call("close");
     await call("resume", size, 404);
     console.log("PASS Rust PTY access, durable text/binary changes, deletion, joined reads and refresh");
@@ -598,6 +671,20 @@ try {
     await ask("disconnect");
     assert.equal(step, 23);
     console.log("PASS scoped one-shot interactions, tool resume, stop and disconnect during approval");
+  }
+  {
+    const stream = await api("v2/chat/completions", a.token, {
+      ...msg, conversationId: randomUUID(), messages: [{ role: "user", content: "Test the local plugin" }],
+    }, headers);
+    assert(stream.includes("Cloud plugin verified"), stream.slice(-600));
+    const updates = [...stream.matchAll(/^event: control\r?\ndata: (.+)$/gm)]
+      .map(([, data]) => JSON.parse(data).interaction)
+      .filter((interaction) => interaction?.type === "plan_progress");
+    assert.equal(updates.length, 1);
+    assert.deepEqual(updates[0].payload, progress);
+    assert.equal(updates[0].requestId, "call24");
+    assert.equal(step, 27);
+    console.log("PASS plan progress SSE and per-account stdio MCP discovery, invocation and environment isolation");
   }
   assert.deepEqual(failures, []);
   console.log("PASS preference sharing and project/account isolation");

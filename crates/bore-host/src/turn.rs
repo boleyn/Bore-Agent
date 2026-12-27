@@ -1,6 +1,10 @@
 #[cfg(unix)]
 pub(crate) mod hermes;
+#[cfg(unix)]
+mod knowledge;
+mod mcp;
 use crate::{tools::native, workspace::Workspace};
+use bore_agent::catalog::Catalog;
 use bore_agent::{Host, ModelStream, ToolCall, async_trait};
 use serde_json::{Value, json};
 use std::{
@@ -17,7 +21,71 @@ struct Bridge {
     allowed: HashSet<String>,
     tx: Output,
     direct: Option<(String, String)>,
+    active: Option<Catalog>,
+    approved: Option<Catalog>,
+    plugins: mcp::Plugins,
 }
+impl Bridge {
+    fn new(
+        ws: Workspace,
+        allowed: HashSet<String>,
+        tx: Output,
+        direct: Option<(String, String)>,
+    ) -> Self {
+        Self {
+            ws,
+            allowed,
+            tx,
+            direct,
+            active: None,
+            approved: None,
+            plugins: Default::default(),
+        }
+    }
+
+    // The gateway supplies the permitted built-ins and remote source IDs.
+    // Local program definitions come exclusively from the execution host.
+    fn prepare(&mut self, input: &mut Value) -> Result<(), String> {
+        let plan = input["permissionMode"] == "plan";
+        let parent = input["isSubagent"] != true;
+        let fields = input.as_object_mut().ok_or("invalid_turn")?;
+        let requested = fields.remove("hostMcp") == Some(Value::Bool(true));
+        let execution = fields.remove("executionCatalog");
+        let Some(mut active) = fields.remove("catalog") else {
+            return Ok(()); // standalone CLI and pre-catalog clients
+        };
+        let enabled = requested && self.ws.allow_exec && parent;
+        let mut install = |catalog: &mut Value, prompt_key: &str, tools_key: &str, local: bool| {
+            if local && enabled {
+                let mut prompt = fields
+                    .get(prompt_key)
+                    .or_else(|| fields.get("systemPrompt"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                self.plugins = mcp::Plugins::load(&self.ws, catalog, &mut prompt);
+                fields.insert(prompt_key.into(), Value::String(prompt));
+            }
+            let catalog = Catalog::from_value(catalog).ok_or("invalid_tool_catalog")?;
+            fields.insert(tools_key.into(), catalog.schemas());
+            Ok::<_, String>(catalog)
+        };
+        self.active = Some(install(&mut active, "systemPrompt", "tools", !plan)?);
+        if plan
+            && parent
+            && let Some(mut execution) = execution
+        {
+            self.approved = Some(install(
+                &mut execution,
+                "executionPrompt",
+                "executionTools",
+                true,
+            )?);
+        }
+        Ok(())
+    }
+}
+
 async fn ask(tx: &Output, frame: Value) -> Result<Value, String> {
     let (reply, rx) = oneshot::channel();
     tx.send((frame, Some(reply)))
@@ -92,6 +160,42 @@ impl Host for Bridge {
         } else {
             (name, &input)
         };
+        let catalog = if mode == "plan" {
+            self.active.as_ref()
+        } else {
+            self.approved.as_ref().or(self.active.as_ref())
+        };
+        if let Some(catalog) = catalog {
+            if !args.is_object() || !catalog.allows(tool) {
+                return Ok(
+                    json!({"content":"Invalid or disabled tool. Search for available tools.","isError":true}),
+                );
+            }
+            if tool == "search_tools" {
+                if mode != "plan"
+                    && let Some(source) = catalog.source_id(args)
+                    && let Some(plugin) = self.plugins.get(source)
+                {
+                    return Ok(plugin.search(catalog, source, args).await);
+                }
+                if let Some(answer) = catalog.local(args) {
+                    return Ok(answer);
+                }
+            }
+            if mode != "plan"
+                && let Some((source, name)) =
+                    tool.strip_prefix("mcp__").and_then(|s| s.split_once("__"))
+                && let Some(plugin) = self.plugins.get(source)
+            {
+                return Ok(plugin.call(name, args).await);
+            }
+            if let Some((result, control)) = bore_agent::planning::progress(tool, id, args) {
+                if let Some(data) = control {
+                    self.emit("control", data).await?;
+                }
+                return Ok(result);
+            }
+        }
         if native(tool) {
             if !self.allowed.contains(tool) {
                 return Ok(json!({"content":"Tool disabled on this host","isError":true}));
@@ -151,12 +255,11 @@ impl Turn {
             input["model"] = json!(model);
         }
         let task = tokio::spawn(async move {
-            let host = Bridge {
-                ws,
-                allowed,
-                tx: tx.clone(),
-                direct,
-            };
+            let mut host = Bridge::new(ws, allowed, tx.clone(), direct);
+            if let Err(error) = host.prepare(&mut input) {
+                let _ = tx.send((json!({"type":"error","error":error}), None)).await;
+                return;
+            }
             // A cloud workspace always runs the official engine. Its failure
             // is final: switching engines here could replay a tool invocation.
             let outcome = if host.ws.home.is_some() {

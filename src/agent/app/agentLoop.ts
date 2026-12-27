@@ -1,7 +1,7 @@
 import { delegationRole, roleInstructions } from "../delegation/roles";
 import { contextLimits } from "../context/budget";
 import type { HostFrame } from "../sandbox/types";
-import { createToolDisclosure } from "../tools/disclosure";
+import { createToolDisclosure, toolCatalog } from "../tools/disclosure";
 import { encodeProjectFile } from "../sandbox/paths";
 import { randomUUID } from "node:crypto";
 import type { AgentModelClient } from "./modelClient";
@@ -38,6 +38,7 @@ type AgentLoopInput = {
     legacyMemory?: { memory: string[]; user: string[] };
   };
   onUsage?: (tokens: number) => void;
+  hostMcp?: boolean;
   goal?: import("./goal").SessionGoal;
   executionPrompt?: string;
   backgroundTasks?: import("../tools/types").ToolContext["backgroundTasks"];
@@ -162,6 +163,11 @@ export async function runAgentLoop(
     systemPrompt: input.systemPrompt,
     messages: input.messages,
     permissionMode: input.permissionMode,
+    // The native host reconstructs public schemas from this authorized snapshot.
+    // Older desktop connectors continue to consume the flat tools arrays.
+    catalog: toolCatalog(input.registry, input),
+    executionCatalog: canApprove ? toolCatalog(input.registry, execution) : undefined,
+    hostMcp: Boolean(input.hostMcp && !input.isSubagent),
     tools: schemas(),
     hostTools: input.registry
       .available(canApprove ? execution : input)
@@ -312,6 +318,17 @@ export async function runAgentLoop(
           eventTypes.has(String(data.subtype))
         )
           input.emit("stream_event", data);
+        if (event.event === "control" && !input.isSubagent) {
+          // Never accept approval or mode changes from a workspace process.
+          const interaction = data.interaction;
+          if (object(interaction) && interaction.type === "plan_progress"
+              && typeof interaction.requestId === "string" && object(interaction.payload)
+              && Array.isArray(interaction.payload.plan)) {
+            input.emit("control", { interaction: {
+              type: "plan_progress", requestId: interaction.requestId, payload: interaction.payload,
+            } });
+          }
+        }
         if (event.event === "status") {
           if (data.phase === "host_files") await filesChanged(data.paths);
           else if (

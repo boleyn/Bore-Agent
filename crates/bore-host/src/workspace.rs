@@ -360,6 +360,7 @@ impl Workspace {
         let mut proc = Command::new("powershell.exe");
         for k in [
             "AISTUDIO_CONNECTOR_TOKEN",
+            "BORE_HOST_MCP_CONFIG",
             "BORE_MODEL_BASE_URL",
             "BORE_MODEL_NAME",
             "BORE_MODEL_KEY",

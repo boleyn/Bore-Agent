@@ -91,7 +91,7 @@ func StartHost(parent context.Context, binary, workdir string) (*HostProcess, er
 	cmd := exec.CommandContext(ctx, binary, "stdio")
 	cmd.Dir = workdir
 	cmd.Env = append([]string{}, hostModelEnv...)
-	for _, name := range []string{"HOME", "PATH", "LANG", "LC_ALL", "USER", "LOGNAME", "SHELL", "TMPDIR", "SystemRoot", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"} {
+	for _, name := range []string{"BORE_HOST_MCP_CONFIG", "HOME", "PATH", "LANG", "LC_ALL", "USER", "LOGNAME", "SHELL", "TMPDIR", "SystemRoot", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"} {
 		if value, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}

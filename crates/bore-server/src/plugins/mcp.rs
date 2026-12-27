@@ -5,11 +5,11 @@ use axum::{
     extract::State,
     http::{HeaderMap, HeaderValue, StatusCode},
 };
+use bore_agent::mcp::{Discovery, Tool, call_result};
 use reqwest::{Client, Response};
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
@@ -79,15 +79,6 @@ async fn result(mut response: Response, id: u64) -> Result<Value, Error> {
         return Err(failed());
     }
     Ok(event["result"].take())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Tool {
-    name: String,
-    description: String,
-    read_only: bool,
-    parameters: Value,
 }
 
 struct Session {
@@ -179,54 +170,19 @@ impl Session {
             return Ok(Vec::new());
         }
         let mut params = json!({});
-        let mut cursors = HashSet::new();
-        let mut names = HashSet::new();
-        let mut tools = Vec::new();
-        let mut bytes = 0;
-        for id in 2..=101 {
+        let mut discovery = Discovery::default();
+        let mut id = 2_u64;
+        loop {
             let response = self
                 .post(json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":params}))
                 .await?;
             let page = result(response, id).await?;
-            for tool in page["tools"].as_array().ok_or_else(failed)? {
-                let name = tool["name"].as_str().ok_or_else(failed)?;
-                if name.trim().is_empty()
-                    || name.chars().any(char::is_control)
-                    || tools.len() >= 100
-                    || !names.insert(name.to_lowercase())
-                {
-                    return Err(failed());
-                }
-                let mut schema = if tool["inputSchema"].is_object() {
-                    tool["inputSchema"].clone()
-                } else {
-                    json!({})
-                };
-                schema["type"] = json!("object");
-                if !schema["properties"].is_object() {
-                    schema["properties"] = json!({});
-                }
-                let definition = Tool {
-                    name: name.to_owned(),
-                    description: text(tool, "description").to_owned(),
-                    read_only: tool["annotations"]["readOnlyHint"] == true,
-                    parameters: schema,
-                };
-                bytes += serde_json::to_vec(&definition)?.len();
-                if bytes > 2 * 1024 * 1024 {
-                    return Err(failed());
-                }
-                tools.push(definition);
-            }
-            let Some(cursor) = page["nextCursor"].as_str().filter(|c| !c.is_empty()) else {
-                return Ok(tools);
+            let Some(cursor) = discovery.push(&page).map_err(|_| failed())? else {
+                return Ok(discovery.finish());
             };
-            if cursor.len() > 4096 || !cursors.insert(cursor.to_owned()) {
-                return Err(failed());
-            }
+            id += 1;
             params["cursor"] = json!(cursor);
         }
-        Err(failed())
     }
 }
 pub async fn probe(plugin: &Value) -> Result<usize, Error> {
@@ -273,29 +229,7 @@ impl Connection {
             "params":{"name":name,"arguments":body["arguments"]}}))
             .await?;
         let value = result(response, id).await?;
-        let content = match &value["content"] {
-            Value::Array(blocks) => blocks
-                .iter()
-                .map(|block| match block {
-                    Value::Null => String::new(),
-                    Value::String(s) => s.clone(),
-                    _ if block["type"] == "text" => block["text"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| block.to_string()),
-                    _ => block.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            Value::Null => String::new(),
-            other => other.to_string(),
-        };
-        let content = if content.is_empty() {
-            "(empty mcp result)"
-        } else {
-            &content
-        };
-        Ok(json!({"content":content, "isError":value["isError"]==true}))
+        Ok(call_result(&value))
     }
 }
 

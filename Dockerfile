@@ -45,6 +45,7 @@ ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
 COPY public ./public
 COPY src ./src
+COPY crates/bore-agent/src/disclosure.json ./crates/bore-agent/src/disclosure.json
 COPY scripts ./scripts
 COPY package.json tsconfig.json next.config.js postcss.config.js tailwind.config.js ./
 RUN --mount=type=cache,target=/app/.next/cache,sharing=locked bun run build

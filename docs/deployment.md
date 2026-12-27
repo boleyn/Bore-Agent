@@ -18,7 +18,7 @@
 flowchart LR
     UI["浏览器"] -->|"18367"| Web["web · bore-server · Rust"]
     Web --> Render["Next.js 页面"]
-    Tools["Node.js · 插件和事件"] -->|"主动连接"| Web
+    Tools["Node.js · 会话与平台扩展"] -->|"主动连接"| Web
     UI -->|"14568 · 签名链接"| Store["storage · S3rver"]
     Web -->|"账号与会话"| DB["mongo · MongoDB 8"]
     Web -->|"已认证用户 ID"| Box["sandbox · bore-manager"]
@@ -53,7 +53,7 @@ Web 与存储容器共享网络命名空间，让浏览器和签名客户端都�
 | --- | --- | --- |
 | `bore-server` | `:3000` | 对外 HTTP 与 WebSocket 入口。处理账号、项目、会话、模型、终端、设备、网盘、技能、插件管理、资料空间、站点、定时任务和 Hermes 路由 |
 | Next.js | `127.0.0.1:3001` | 渲染工作台和静态资源。服务端页面向 Rust 请求[页面数据](../crates/bore-server/src/views.rs) |
-| Node.js 扩展 | 主动连接 Rust 的 `/worker` | 运行 TypeScript 插件、协调工具和 SDK。每轮对话独占一条内部 WebSocket 连接 |
+| Node.js 扩展 | 主动连接 Rust 的 `/worker` | 接入模型 SDK、注册平台工具并转发会话事件。每轮对话独占一条内部 WebSocket 连接 |
 | `bore-server` 内部接口 | `127.0.0.1:8093` | 向渲染与扩展进程提供受保护的内部接口，按账号校验会话、文件、工具和设备访问 |
 
 扩展进程无需监听端口。启动器为渲染和扩展分别生成临时通信凭证，并按白名单传递子进程环境变量。MongoDB、对象存储、平台模型和调度器的服务凭据由 Rust 服务读取。只向用户开放统一入口，保留回环端口供服务内部通信。本地联调另在 `127.0.0.1:14568` 提供 S3rver，供浏览器访问签名链接。
@@ -82,6 +82,7 @@ curl -fsS http://127.0.0.1:18367/health/ready
 - 调度器 `bore-manager` 为每位用户建立独立的 Unix 套接字。执行容器只读挂载自己的控制目录，启动后由 `bore-host worker` 主动连接 `/run/worker/manager.sock` 并注册。调度器校验进程 UID 和工作区身份，健康检查通过后才返回 `ready`。执行容器无需开放端口，也没有 Docker 套接字或调度器令牌。
 - 同一条 HTTP/2 长连接并行承载对话、文件操作与取消请求。双方通过 PING 检测连接，断开后执行容器自动重新注册。心跳不会续租或阻止空闲回收。断线前已经发出的命令不会自动重放，重新提交前请先检查工作区，避免重复写入。
 - 每台云电脑使用独立的主机名空间。终端和设备页均显示 `bore@bore-cloud`，调度器仍按账号和容器 ID 区分实例。系统用户 `bore` 的 UID 和 GID 均为 1000，主目录仍是 `/home/user`，旧项目可直接使用。
+- **宿主插件**　云电脑在每轮开始时读取当前账号的 `~/.config/bore/mcp.json`。把程序和依赖装在用户卷上，使用独立环境以免改动 Hermes。桌面连接器按需设置 `BORE_HOST_MCP_CONFIG`。见[安装与权限](agent-architecture.md#在云电脑或连接器运行插件)。
 - **云电脑内的 root 权限**。用户可以运行 `sudo 命令` 或 `sudo -i`，输入 `exit` 返回普通用户。以 `bore` 执行的智能体命令、脚本也可免密提权，运行外部项目或插件前请确认来源。执行容器关闭 Docker 的特权模式，保留 sudo、进程和文件管理所需的[有限能力](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)。`/home` 以外的系统改动（包括通过 apt 安装的软件）在容器回收重建后丢失。请用普通用户编辑项目，以免生成仅 root 可读写的文件。
 - 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
 - [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。扩展进程退出或连接中断后，网关自动释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
@@ -168,7 +169,7 @@ docker compose -f docker-compose.yml ps
 ```
 
 - Web 映射 `18367:3000`，调度服务仅在 Compose 内部提供 8091 端口。为浏览器入口和模型请求启用 HTTPS。
-- 备份 MongoDB、对象存储和挂载目录。插件与技能配置位于 `data/customization`，用户工作区及 Hermes 记忆位于每个账号独立的 Docker 工作卷。桌面会话的项目记忆保存在 Web 容器的 `/app/.aistudio/projects`。独立存储部署将此目录挂载到 `project-memory` 卷，升级时需保留原目录中的记忆文件。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
+- 备份 MongoDB、对象存储和挂载目录。平台插件与技能配置位于 `data/customization`，用户工作区、本地 MCP 配置及 Hermes 记忆位于每个账号独立的 Docker 工作卷。桌面会话的项目记忆保存在 Web 容器的 `/app/.aistudio/projects`。独立存储部署将此目录挂载到 `project-memory` 卷，升级时需保留原目录中的记忆文件。若需要持久化本地生成的站点产物，另行挂载 `/app/data/published-sites`。
 - 只有外部客户端需要独立的原生会话、Runs 或 Python 插件时，才需按[对外 HTTP 接口](hermes-migration.md#对外-http-接口)配置额外的网关。其凭据和工作目录与网页项目分开。
 
 设置 `STORAGE_S3_CONNECT_IP` 时，Rust 通过指定 IP 访问 HTTPS 存储端点，使用原域名校验证书和生成签名。此设置仅影响服务端连接。浏览器直接访问签名链接时，仍需能解析并访问原域名。`STORAGE_S3_MAX_RETRIES` 延续原有配置含义，默认每个可重试请求总共尝试 3 次。

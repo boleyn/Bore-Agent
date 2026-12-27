@@ -2,9 +2,11 @@
 //! authenticated gateway is this JSON-lines bridge. Neither credentials nor
 //! the manager socket are forwarded to the model.
 use super::{Bridge, Host, ask};
+mod state;
 use crate::workspace::Group;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
+use state::TurnState;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -63,11 +65,13 @@ async fn launch(mut cmd: Command, input: Value, host: &Bridge) -> Result<Value, 
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .map_err(|_| "hermes_tmpdir_failed")?;
+    let input = super::knowledge::prepare(input, &dir, scratch.path())
+        .map_err(|_| "hermes_profile_failed")?;
     let mut child = cmd
         .current_dir(&host.ws.root)
         .env_clear()
         .env("HOME", home)
-        .env("HERMES_HOME", dir)
+        .env("HERMES_HOME", &dir)
         .env("TMPDIR", scratch.path())
         .env("LANG", "C.UTF-8")
         .env("PATH", "/opt/hermes/venv/bin:/usr/local/bin:/usr/bin:/bin")
@@ -118,28 +122,24 @@ async fn read_frame(pipe: &mut (impl AsyncBufRead + Unpin)) -> Result<Value, Str
 async fn serve(
     reader: &mut (impl AsyncBufRead + Unpin),
     writer: &mut (impl AsyncWrite + Unpin),
-    input: Value,
+    mut input: Value,
     host: &Bridge,
 ) -> Result<Value, String> {
-    let mut mode = input["permissionMode"]
-        .as_str()
-        .unwrap_or("default")
-        .to_owned();
-    let subagent = input["isSubagent"] == true;
+    let mut state = TurnState::new(&mut input);
     write_frame(writer, &input).await?;
     drop(input);
     loop {
         let mut frame = read_frame(reader).await?;
         let response = match frame["type"].as_str() {
-            Some("model") if frame["body"].is_object() => ask(&host.tx, frame).await?,
-            Some("more") => ask(&host.tx, frame).await?,
-            Some("tool") => tool(host, &frame, &mut mode, subagent).await?,
-            Some("event") if frame["data"].is_object() => {
-                let event = frame["event"].as_str().ok_or(INVALID)?.to_owned();
-                host.emit(&event, frame["data"].take()).await?;
+            Some("model" | "more") => state.model(host, frame).await?,
+            Some("tool") => state.dispatch(host, &frame).await?,
+            Some("text" | "reasoning" | "tool_start" | "tool_end") => {
+                state.callback(host, frame).await?;
                 continue;
             }
-            Some("done") if frame["result"].is_object() => return Ok(frame["result"].take()),
+            Some("done") if frame["result"].is_object() => {
+                return state.finish(host, frame["result"].take()).await;
+            }
             // Never forward arbitrary stderr, Python exceptions or model bodies.
             Some("error") => return Err("hermes_agent_failed".into()),
             _ => return Err(INVALID.into()),
@@ -193,221 +193,4 @@ async fn tool(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{turn::Reply, workspace::Workspace};
-    use std::os::unix::fs::symlink;
-    use tempfile::{TempDir, tempdir};
-    use tokio::sync::mpsc;
-
-    fn fixture() -> (TempDir, Bridge, mpsc::Receiver<(Value, Option<Reply>)>) {
-        let dir = tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
-        let project = home.join("projects/测试");
-        fs::create_dir_all(&project).unwrap();
-        let (tx, rx) = mpsc::channel(8);
-        let host = Bridge {
-            ws: Workspace::new(project, Some(home), true).unwrap(),
-            tx,
-            allowed: ["Write".to_owned()].into(),
-            direct: None,
-        };
-        (dir, host, rx)
-    }
-
-    fn script(src: &str) -> Command {
-        let mut cmd = Command::new("/bin/sh");
-        cmd.env("BORE_MODEL_KEY", "do-not-inherit")
-            .args(["-ec", src]);
-        cmd
-    }
-
-    #[tokio::test]
-    async fn child_uses_scoped_home_and_bidirectional_frames() {
-        let (_dir, host, mut rx) = fixture();
-        let cmd = script(
-            r#"
-            test -z "$BORE_MODEL_KEY"
-            test "$HOME/.hermes" = "$HERMES_HOME"
-            test "$HOME/projects/测试" = "$PWD"
-            echo private > "$HERMES_HOME/MEMORY.md"
-            echo "$TMPDIR" > "$HERMES_HOME/tmpdir"
-            touch "$TMPDIR/skill"
-            read -r input
-            test "$input" = '{"model":"fixture"}'
-            echo '{"type":"event","event":"status","data":{"phase":"test"}}'
-            echo '{"type":"model","body":{"messages":[]}}'
-            read -r result
-            test "$result" = '{"done":false}'
-            echo '{"type":"more"}'
-            read -r result
-            test "$result" = '{"done":true}'
-            echo '{"type":"tool","name":"Write","id":"t1","input":{"file_path":"/ok","content":"你好"}}'
-            read -r result
-            test -n "$result"
-            echo '{"type":"done","result":{"assistantText":"ok"}}'
-        "#,
-        );
-        let runner = launch(cmd, json!({"model":"fixture"}), &host);
-        let gateway = async {
-            let (event, reply) = rx.recv().await.unwrap();
-            assert!(reply.is_none());
-            assert_eq!(event["data"]["phase"], "test");
-            for (kind, done) in [("model", false), ("more", true)] {
-                let (frame, reply) = rx.recv().await.unwrap();
-                assert_eq!(frame["type"], kind);
-                reply.unwrap().send(json!({"done":done})).unwrap();
-            }
-            let (event, reply) = rx.recv().await.unwrap();
-            assert!(reply.is_none());
-            assert_eq!(event["data"]["phase"], "host_files");
-        };
-        let (result, ()) = timeout(Duration::from_secs(5), async {
-            tokio::join!(runner, gateway)
-        })
-        .await
-        .unwrap();
-        assert_eq!(result.unwrap()["assistantText"], "ok");
-        assert_eq!(fs::read_to_string(host.ws.root.join("ok")).unwrap(), "你好");
-        let home = host.ws.home.clone().unwrap();
-        let root = Workspace::new(home.clone(), Some(home.clone()), true).unwrap();
-        assert!(home.join(".hermes/MEMORY.md").is_file());
-        let scratch = fs::read_to_string(home.join(".hermes/tmpdir")).unwrap();
-        assert!(!Path::new(scratch.trim()).exists());
-        // Neither path used for automatic hydration may overwrite the profile.
-        let stale = json!([{"path":"/.hermes/MEMORY.md","contentBase64":"b2xk"}]);
-        assert!(root.seed(&stale, true).is_err());
-        assert!(
-            host.ws
-                .fs_rpc(&json!({"op":"seed","files":[],"runtime":stale}))
-                .is_err()
-        );
-        assert_eq!(
-            fs::read_to_string(home.join(".hermes/MEMORY.md")).unwrap(),
-            "private\n"
-        );
-        let snapshot = root.snapshot(false).unwrap();
-        assert_eq!(snapshot["files"].as_array().unwrap().len(), 1);
-        assert_eq!(snapshot["files"][0]["path"], "projects/测试/ok");
-    }
-
-    #[tokio::test]
-    async fn general_children_cannot_relay_parent_connections() {
-        let (_dir, host, mut rx) = fixture();
-        let mut mode = "default".to_owned();
-        for name in [
-            "DeviceBash",
-            "LocalBrowser",
-            "mcp__books__list",
-            "MCP__BOOKS__LIST",
-        ] {
-            for frame in [
-                json!({"name":name,"id":"direct","input":{}}),
-                json!({"name":"call_dynamic_tool","id":"dynamic","input":{"tool_name":name,"arguments":{}}}),
-            ] {
-                let blocked = tokio::time::timeout(
-                    Duration::from_secs(1),
-                    tool(&host, &frame, &mut mode, true),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-                assert_eq!(blocked["isError"], true);
-                assert!(rx.try_recv().is_err());
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn only_gateway_approval_unlocks_writes() {
-        let (_dir, host, mut rx) = fixture();
-        let mut mode = "plan".to_owned();
-        let exit = json!({"name":"call_dynamic_tool","id":"t1","input":{"tool_name":"ExitPlanMode","arguments":{}}});
-        let mut write = json!({"name":"call_dynamic_tool","id":"t2","input":{"tool_name":"Write","arguments":{"file_path":"/ok","content":"saved"}}});
-        assert_eq!(
-            tool(&host, &write, &mut mode, false).await.unwrap()["isError"],
-            true
-        );
-        write["mode"] = json!("default");
-        assert_eq!(
-            tool(&host, &write, &mut mode, false).await.unwrap()["isError"],
-            true
-        );
-        assert_eq!(
-            tool(&host, &exit, &mut mode, true).await.unwrap()["isError"],
-            true
-        );
-        assert!(!host.ws.root.join("ok").exists());
-        for approved in [false, true] {
-            let (r, ()) = tokio::join!(tool(&host, &exit, &mut mode, false), async {
-                let (frame, reply) = rx.recv().await.unwrap();
-                assert_eq!(frame["mode"], "plan");
-                reply.unwrap().send(json!({"approved":approved})).unwrap();
-            });
-            assert_eq!(r.unwrap()["approved"], approved);
-            assert_eq!(mode, if approved { "default" } else { "plan" });
-            tool(&host, &write, &mut mode, false).await.unwrap();
-            assert_eq!(host.ws.root.join("ok").exists(), approved);
-        }
-    }
-
-    #[tokio::test]
-    async fn cancellation_stops_child_and_descendants() {
-        let (_dir, host, _rx) = fixture();
-        let root = host.ws.root.clone();
-        let cmd = script(
-            r#"
-            read -r input
-            mkdir "$TMPDIR/skills"
-            echo private > "$TMPDIR/skills/SKILL.md"
-            echo "$TMPDIR" > tmpdir
-            (sleep 0.4; touch late) & touch started; wait
-            "#,
-        );
-        let task = tokio::spawn(async move { launch(cmd, json!({}), &host).await });
-        timeout(Duration::from_secs(5), async {
-            while !root.join("started").exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let scratch = PathBuf::from(fs::read_to_string(root.join("tmpdir")).unwrap().trim());
-        assert_eq!(
-            scratch.metadata().unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-        assert!(scratch.join("skills/SKILL.md").is_file());
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-        assert!(!scratch.exists());
-        tokio::time::sleep(Duration::from_millis(550)).await;
-        assert!(!root.join("late").exists());
-    }
-
-    #[tokio::test]
-    async fn invalid_process_output_does_not_reveal_details_or_switch_engines() {
-        let (_dir, host, mut rx) = fixture();
-        for (payload, expected) in [
-            ("traceback with private data", INVALID),
-            (
-                r#"{"type":"error","error":"private data"}"#,
-                "hermes_agent_failed",
-            ),
-        ] {
-            let cmd = script(&format!("read -r input; echo '{payload}'"));
-            assert_eq!(launch(cmd, json!({}), &host).await.unwrap_err(), expected);
-        }
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn profile_is_per_user_and_refuses_symlinks() {
-        let a = tempdir().unwrap();
-        let b = tempdir().unwrap();
-        let dir = profile(a.path()).unwrap();
-        assert_eq!(profile(a.path()).unwrap(), dir);
-        symlink(dir, b.path().join(".hermes")).unwrap();
-        assert!(profile(b.path()).is_err());
-    }
-}
+mod tests;

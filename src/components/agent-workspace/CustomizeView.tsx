@@ -1,3 +1,4 @@
+import CloudPluginGuide from "./CloudPluginGuide";
 import WorkspaceSidebar from "./WorkspaceSidebar";
 import { useDrawer } from "./useWorkspaceDrawers";
 import NextImage from "next/image";
@@ -798,13 +799,14 @@ export default function CustomizeView({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                   <CustomizeSearch
                     inputRef={searchInputRef}
                     label="搜索插件"
                     value={pluginSearch}
                     onChange={setPluginSearch}
                   />
+                  <CloudPluginGuide />
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}

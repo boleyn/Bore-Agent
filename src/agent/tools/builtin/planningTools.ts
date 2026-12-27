@@ -1,34 +1,30 @@
-import { defineTool } from "../types";
+import { bridge } from "@server/bridge";
+import type { ToolDefinition, ToolResult } from "../types";
 
-/**
- * 规划/交互类工具（Hermes todo_tool + clarify_tool）。
- * 名称与前端渲染保持兼容：TodoWrite / update_plan / AskUserQuestion / ExitPlanMode。
- */
+type Prepared =
+  | { result: ToolResult; control?: { interaction: { type: "plan_progress" } } }
+  | { input: unknown; control: { interaction: { type: "plan_question" | "plan_approval" } } };
 
-type PlanStatus = "pending" | "in_progress" | "completed";
-const toStatus = (value: unknown): PlanStatus =>
-  value === "completed" ? "completed" : value === "in_progress" ? "in_progress" : "pending";
-
-const emitPlanProgress = (
-  emit: import("../types").ToolEventEmitter,
-  requestId: string,
-  plan: Array<{ step: string; status: PlanStatus }>,
-  explanation?: string,
-) => {
-  if (plan.length === 0) return;
-  emit("control", {
-    interaction: {
-      type: "plan_progress",
-      requestId,
-      payload: { ...(explanation ? { explanation } : {}), plan },
+/** New hosts publish progress directly. Older connectors use the same Rust
+ * implementation via /planning. Only the authenticated web run can approve. */
+function planningTool(spec: Pick<ToolDefinition, "name" | "description" | "parameters">): ToolDefinition {
+  return {
+    ...spec, toolset: "planning", readOnly: true,
+    async handler(input, { userId, toolUseId, signal, emit, requestInteraction }) {
+      if (!userId) return { content: "Planning requires an authenticated session.", isError: true };
+      const prepared = await bridge<Prepared>("/planning", userId, { name: spec.name, id: toolUseId, input }, signal);
+      if (prepared.control) emit("control", prepared.control);
+      if ("result" in prepared) return prepared.result;
+      const decision = await requestInteraction(prepared.control.interaction.type, prepared.input);
+      return decision?.toolResult ?? {
+        content: "User interaction was cancelled before a response was received.", isError: true,
+      };
     },
-  });
-};
+  };
+}
 
-export const TodoWriteTool = defineTool<{ todos: Array<{ content?: string; status?: string; activeForm?: string }> }>({
+export const TodoWriteTool = planningTool({
   name: "TodoWrite",
-  toolset: "planning",
-  readOnly: true,
   description:
     "Create/update the task list for the current session. Send the full list each time. Keep exactly one item in_progress while working.",
   parameters: {
@@ -49,20 +45,10 @@ export const TodoWriteTool = defineTool<{ todos: Array<{ content?: string; statu
     },
     required: ["todos"],
   },
-  async handler(input, { emit, toolUseId }) {
-    const todos = (Array.isArray(input.todos) ? input.todos : [])
-      .map((t) => ({ step: String(t?.content || "").trim(), status: toStatus(t?.status) }))
-      .filter((t) => t.step);
-    emitPlanProgress(emit, toolUseId, todos);
-    const done = todos.filter((t) => t.status === "completed").length;
-    return { content: `Todo list updated (${done}/${todos.length} completed). Continue with the next task.` };
-  },
 });
 
-export const updatePlanTool = defineTool<{ plan: Array<{ step?: string; status?: string }>; explanation?: string }>({
+export const updatePlanTool = planningTool({
   name: "update_plan",
-  toolset: "planning",
-  readOnly: true,
   description: "Update the visible execution plan. Each step has a status: pending, in_progress or completed.",
   parameters: {
     type: "object",
@@ -79,40 +65,10 @@ export const updatePlanTool = defineTool<{ plan: Array<{ step?: string; status?:
     },
     required: ["plan"],
   },
-  async handler(input, { emit, toolUseId }) {
-    const plan = (Array.isArray(input.plan) ? input.plan : [])
-      .map((item) => ({ step: String(item?.step || "").trim(), status: toStatus(item?.status) }))
-      .filter((item) => item.step);
-    emitPlanProgress(emit, toolUseId, plan, typeof input.explanation === "string" ? input.explanation.trim() : undefined);
-    return { content: "Plan updated." };
-  },
 });
 
-type Question = { id?: string; question?: string; header?: string; options?: Array<{ label?: string; description?: string }> };
-
-const normalizeQuestions = (raw: unknown) =>
-  (Array.isArray(raw) ? (raw as Question[]) : [])
-    .filter((q) => q && typeof q === "object")
-    .map((q, index) => {
-      const options = (Array.isArray(q.options) ? q.options : [])
-        .map((o) => ({
-          label: typeof o?.label === "string" ? o.label : "",
-          ...(typeof o?.description === "string" ? { description: o.description } : {}),
-        }))
-        .filter((o) => o.label.trim());
-      return {
-        id: typeof q.id === "string" && q.id.trim() ? q.id.trim() : `q_${index + 1}`,
-        question: typeof q.question === "string" ? q.question : "",
-        ...(typeof q.header === "string" && q.header.trim() ? { header: q.header.trim() } : {}),
-        ...(options.length ? { options } : {}),
-      };
-    })
-    .filter((q) => q.question.trim());
-
-export const AskUserQuestionTool = defineTool<{ questions: Question[] }>({
+export const AskUserQuestionTool = planningTool({
   name: "AskUserQuestion",
-  toolset: "planning",
-  readOnly: true,
   description:
     "Ask the user one or more clarifying questions (optionally with single-select options and a free-text answer) and wait for the answers. Use only when truly blocked by ambiguity.",
   parameters: {
@@ -137,47 +93,15 @@ export const AskUserQuestionTool = defineTool<{ questions: Question[] }>({
     },
     required: ["questions"],
   },
-  async handler(input, { emit, toolUseId, requestInteraction }) {
-    const questions = normalizeQuestions(input.questions);
-    if (questions.length === 0) return { content: "questions must contain at least one question", isError: true };
-    emit("control", { interaction: { type: "plan_question", requestId: toolUseId, payload: { questions } } });
-    const decision = await requestInteraction("plan_question", { questions });
-    if (!decision) return { content: "User interaction was cancelled before a response was received.", isError: true };
-    if (decision.decision === "reject") return { content: decision.note || "User declined to answer the questions.", isError: true };
-    const updated = decision.updatedInput as { answers?: Record<string, string> } | undefined;
-    const answers = decision.answers || updated?.answers || {};
-    const answerText = Object.entries(answers)
-      .filter(([, v]) => typeof v === "string" && v.trim())
-      .map(([k, v]) => `"${k}"="${String(v).trim()}"`)
-      .join(", ");
-    return {
-      content: answerText
-        ? `User has answered your questions: ${answerText}. You can now continue with the user's answers in mind.`
-        : "User acknowledged the questions without a specific answer.",
-    };
-  },
 });
 
-export const ExitPlanModeTool = defineTool<{ plan?: string }>({
+export const ExitPlanModeTool = planningTool({
   name: "ExitPlanMode",
-  toolset: "planning",
-  readOnly: true,
   description:
     "In plan mode: present the finished plan to the user and ask for approval to start implementing. Only call when the plan is complete.",
   parameters: {
     type: "object",
     properties: { plan: { type: "string", description: "The plan in markdown" } },
     required: ["plan"],
-  },
-  async handler(input, { emit, toolUseId, requestInteraction }) {
-    const plan = typeof input.plan === "string" ? input.plan.trim() : "";
-    const payload = { action: "exit", title: "计划已完成，是否进入执行？", ...(plan ? { description: plan } : {}) };
-    emit("control", { interaction: { type: "plan_approval", requestId: toolUseId, payload } });
-    const decision = await requestInteraction("plan_approval", { ...payload, plan });
-    if (!decision) return { content: "User interaction was cancelled before a response was received.", isError: true };
-    if (decision.decision === "reject") {
-      return { content: decision.note || "The user declined execution. Stay read-only and wait for further direction.", isError: true };
-    }
-    return { content: "User has approved your plan. You can now start coding." };
   },
 });

@@ -38,7 +38,7 @@ pie showData
 3. **技能**　连接本机目录时，显式选择的技能正文共享 12,000 字符预算。云电脑按需用 `skill_view` 读取。当前项目中的同名技能优先于内置技能。
 4. **外部服务**　按来源检索或调用已知 MCP 工具时才建立对应连接。本轮结束后释放连接。
 
-可选的[语义检索](../src/agent/tools/semanticSearch.ts)通过 [Rust 内部接口](../crates/bore-server/src/models/tool_services.rs)调用向量服务。在 Web 服务端配置 `BORE_TOOL_EMBEDDINGS_URL`、`BORE_TOOL_EMBEDDINGS_MODEL` 与可选的 `BORE_TOOL_EMBEDDINGS_API_KEY`。启用前应确认服务可以接收查询和候选工具元数据。超时或服务不可用时回退到关键词检索。
+[宿主工具目录](../crates/bore-agent/src/catalog.rs)在本地完成词法检索。宿主直接处理 stdio 插件的定向发现，不向向量服务发送它们的工具定义。可选的[语义检索](../crates/bore-server/src/catalog.rs)通过 [Rust 模型服务](../crates/bore-server/src/models/tool_services.rs)调用向量服务。在 Web 服务端配置 `BORE_TOOL_EMBEDDINGS_URL`、`BORE_TOOL_EMBEDDINGS_MODEL` 与可选的 `BORE_TOOL_EMBEDDINGS_API_KEY`。启用前应确认服务可以接收查询和候选工具元数据。超时或服务不可用时回退到关键词检索。
 
 ## 读取资料空间的长文档
 

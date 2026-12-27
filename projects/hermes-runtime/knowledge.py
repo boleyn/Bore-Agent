@@ -1,11 +1,9 @@
 """Scope Hermes' native memory and skills to one authenticated cloud turn."""
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
-import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -19,30 +17,20 @@ def _error(message: str) -> str:
     return json.dumps({"success": False, "error": message}, ensure_ascii=False)
 
 
-def _folder(parent: Path, name: str) -> Path:
-    directory = parent / name
-    directory.mkdir(mode=0o700, exist_ok=True)
-    if directory.is_symlink() or not directory.is_dir():
-        raise ValueError("Unsafe Hermes directory")
-    return directory
-
-
 class ProjectMemory(memory_tool.MemoryStore):
     """Only change path selection. Hermes retains locking, scanning and budgets."""
 
-    def __init__(self, token: str):
+    def __init__(self, project: str):
         super().__init__()
-        home = Path(os.environ["HERMES_HOME"])
-        if not home.is_absolute() or home.is_symlink():
-            raise ValueError("Expected an absolute, private Hermes home")
-        home.mkdir(mode=0o700, exist_ok=True)
-        self.profile = _folder(home, "memories")
-        project = hashlib.sha256(token.encode()).hexdigest()
-        self.project = _folder(_folder(self.profile, "projects"), project)
+        self.project = Path(project)
+        self.profile = Path(os.environ["HERMES_HOME"]) / "memories"
+        if not self.profile.is_absolute() or self.project.parent != self.profile / "projects":
+            raise ValueError("Unexpected memory directory")
 
     def _path_for(self, target: str) -> Path:
         path = self.profile / "USER.md" if target == "user" else self.project / "MEMORY.md"
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        # Re-check at each SDK operation, including writes after tool calls.
+        if path.parent.resolve(strict=True) != path.parent or path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError("Unsafe Hermes memory file")
         return path
 
@@ -65,22 +53,6 @@ class ProjectMemory(memory_tool.MemoryStore):
             if skipped:
                 logging.warning("Hermes rejected %d legacy entries. Original files retained.", skipped)
             marker.touch(mode=0o600, exist_ok=False)
-
-
-def _safe_component(name: str) -> bool:
-    return (
-        isinstance(name, str) and 0 < len(name.encode()) <= 255
-        and name.isprintable() and not name.startswith(".")
-        and not any(c in name for c in ("/", "\\", ":"))
-    )
-
-
-def _safe_resource(name: str) -> bool:
-    return (
-        isinstance(name, str) and len(name.encode()) < 768
-        and all(_safe_component(part) and part.lower() != "skill.md"
-                for part in name.split("/"))
-    )
 
 
 def _manifest(skill: dict) -> str:
@@ -109,16 +81,15 @@ class Knowledge:
 
     def __enter__(self):
         try:
-            # Hermes rebuilds its own skill index while the agent runs. Keep it
-            # scoped to this snapshot even when no skills have been authorized.
-            temp = self.stack.enter_context(tempfile.TemporaryDirectory(prefix="bore-skills-"))
-            self.profile = Path(temp).resolve()
+            # Rust owns this directory and removes it on exit or cancellation.
+            self.profile = Path(self.start["knowledgeProfile"])
+            if self.profile.resolve(strict=True) != self.profile:
+                raise ValueError("Unsafe knowledge profile")
             self.stack.enter_context(bind_profile_scope(self.profile, hydrate_secrets=False))
             if self.skills_enabled:
                 self._mount_skills()
-            token = self.start.get("projectToken")
-            if self.start.get("memoryEnabled", True) and isinstance(token, str) and token:
-                self.store = ProjectMemory(token)
+            if project := self.start.get("memoryProject"):
+                self.store = ProjectMemory(project)
                 legacy = self.start.get("legacyMemory")
                 if self._can_write(self.start.get("permissionMode", "default")) and isinstance(legacy, dict) and legacy:
                     self.store.migrate(legacy)
@@ -135,37 +106,20 @@ class Knowledge:
         return self.store is not None and not self.start.get("isSubagent") and mode in ("default", "goal")
 
     def _mount_skills(self):
-        root = _folder(self.profile, "skills")
-        for item in self.start.get("skills") or []:
-            if not isinstance(item, dict):
-                continue
-            name = item.get("name")
-            if (not _safe_component(name) or len(name) > skills_tool.MAX_NAME_LENGTH
-                    or not isinstance(item.get("content"), str) or (root / name).exists()):
-                continue
-            folder = _folder(root, name)
+        root = self.profile / "skills"
+        for index, item in enumerate(self.start["skills"]):
+            name = item["name"]
+            folder = root / name
+            if folder.resolve(strict=True) != folder or folder.parent != root:
+                raise ValueError("Unsafe staged skill")
             manifest = folder / "SKILL.md"
-            manifest.write_text(_manifest(item), encoding="utf-8")
-            files = set()
-            resources = item.get("resources")
-            for rel, data in (resources if isinstance(resources, dict) else {}).items():
-                if not _safe_resource(rel) or not isinstance(data, str):
-                    continue
-                dest = folder / rel
-                try:
-                    parent = folder
-                    for component in Path(rel).parts[:-1]:
-                        parent = _folder(parent, component)
-                    with dest.open("x", encoding="utf-8") as out:
-                        out.write(data)
-                except (FileExistsError, NotADirectoryError):
-                    continue  # Conflicting entries like "data" and "data/example".
-                files.add(rel)
+            with manifest.open("x", encoding="utf-8") as file:
+                file.write(_manifest(item))
             if item.get("source") != "builtin" and is_quarantined_project_skill(manifest):
-                # Quarantined skills are not even part of the native search tree.
-                folder.rename(self.profile / ("blocked-" + hashlib.sha256(name.encode()).hexdigest()))
+                # Quarantined skills are not part of the native search tree.
+                folder.rename(self.profile / f"blocked-{index}")
                 continue
-            self.resources[name] = files
+            self.resources[name] = set(item["resources"])
 
         if self.resources:
             listing = self._list()
@@ -221,9 +175,9 @@ class Knowledge:
             # treats that as a request for the manifest itself.
             if resource in ("", "SKILL.md"):
                 resource = None
-            if not _safe_component(skill) or skill not in self.resources:
+            if not isinstance(skill, str) or skill not in self.resources:
                 return _error("Skill is not available in this project.")
-            if resource is not None and (not _safe_resource(resource) or resource not in self.resources[skill]):
+            if resource is not None and (not isinstance(resource, str) or resource not in self.resources[skill]):
                 return _error("Skill file is not available.")
             folder = self.profile / "skills" / skill
             paths = [folder / "SKILL.md"]

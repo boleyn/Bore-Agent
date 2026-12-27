@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -150,5 +152,134 @@ func TestRustModelSettings(t *testing.T) {
 	}
 	if exchange("rpc", map[string]any{"op": "exec", "command": command})["code"] != float64(0) {
 		t.Fatal("command inherited host settings")
+	}
+}
+
+// Exercise the connector protocol without an HTTP model or an external MCP service.
+func TestRustHostMCP(t *testing.T) {
+	binary := os.Getenv("BORE_HOST_TEST_BINARY")
+	if _, err := os.Stat(binary); err != nil || !filepath.IsAbs(binary) {
+		t.Skip("Rust executable not configured")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node executable not available")
+	}
+	const script = `
+const fs = require("node:fs");
+fs.writeFileSync(__dirname + "/started", "yes");
+require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+  const {method, id, params} = JSON.parse(line);
+  if (id === undefined) return;
+  let result;
+  if (method === "initialize") {
+    result = {protocolVersion: params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: "example", version: "1"}};
+  } else if (method === "tools/list") {
+    result = {tools: [{name: "echo", description: "Echo input", inputSchema: {type: "object", properties: {text: {type: "string"}}}}]};
+  } else if (method === "tools/call" && params.name === "echo") {
+    result = {content: [{type: "text", text: "node-reply:" + params.arguments.text}]};
+  } else {
+    process.exit(1);
+  }
+  console.log(JSON.stringify({jsonrpc: "2.0", id, result}));
+});`
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		name             string
+		optIn, inProject bool
+	}{
+		{"enabled", true, false},
+		{"no opt-in", false, false},
+		{"project config", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, project := t.TempDir(), t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			service := filepath.Join(home, "service.cjs")
+			if err := os.WriteFile(service, []byte(script), 0600); err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(home, "mcp.json")
+			if tc.inProject {
+				config = filepath.Join(project, "mcp.json")
+			}
+			type frame map[string]any
+			data, err := json.Marshal(frame{"mcpServers": frame{"example": frame{"command": "node", "args": []string{service}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(config, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("BORE_HOST_MCP_CONFIG", config)
+			host, err := StartHost(ctx, binary, project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer host.Close()
+			exchange := func(op string, input any, want string) string {
+				t.Helper()
+				for {
+					line, err := json.Marshal(frame{"op": op, "protocolVersion": 2, "runId": "d8085131-f109-4392-af5e-77bdd3f63861", "frame": input})
+					if err != nil {
+						t.Fatal(err)
+					}
+					out, err := host.Exchange(line)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var reply struct {
+						Type string
+						Body struct{ Messages []struct{ Content string } }
+					}
+					if err := json.Unmarshal(out, &reply); err != nil {
+						t.Fatal(err)
+					}
+					if reply.Type == "poll" {
+						op, input = "next", nil
+						continue
+					}
+					if reply.Type != want {
+						t.Fatalf("expected %s, received %s", want, out)
+					}
+					if want == "done" {
+						return ""
+					}
+					messages := reply.Body.Messages
+					if len(messages) == 0 {
+						t.Fatal("model request has no messages")
+					}
+					return messages[len(messages)-1].Content
+				}
+			}
+			call := func(id, name, args string) string {
+				t.Helper()
+				request := frame{"id": id, "index": 0, "type": "function", "function": frame{"name": name, "arguments": args}}
+				choice := frame{"delta": frame{"tool_calls": []frame{request}}, "finish_reason": "tool_calls"}
+				return exchange("next", frame{"chunks": []frame{{"choices": []frame{choice}}}, "done": true}, "model")
+			}
+			start := frame{"model": "fixture", "systemPrompt": "Test local plugins", "catalog": frame{"tools": []frame{}, "sources": []frame{}},
+				"messages": []frame{{"role": "user", "content": "echo"}}}
+			if tc.optIn {
+				start["hostMcp"] = true
+			}
+			exchange("start", start, "model")
+			started := filepath.Join(home, "started")
+			if _, err := os.Stat(started); !os.IsNotExist(err) {
+				t.Fatal("plugin started before discovery")
+			}
+			discovery := call("search", "search_tools", `{"query":"","toolset":"host-example"}`)
+			result := call("invoke", "call_dynamic_tool", `{"tool_name":"mcp__host-example__echo","arguments":{"text":"hello"}}`)
+			stop := frame{"delta": frame{"content": "done"}, "finish_reason": "stop"}
+			exchange("next", frame{"chunks": []frame{{"choices": []frame{stop}}}, "done": true}, "done")
+			enabled := tc.optIn && !tc.inProject
+			if strings.Contains(discovery, "mcp__host-example__echo") != enabled || (result == "node-reply:hello") != enabled {
+				t.Fatalf("unexpected discovery or result: %q, %q", discovery, result)
+			}
+			if _, err := os.Stat(started); (enabled && err != nil) || (!enabled && !os.IsNotExist(err)) {
+				t.Fatalf("unexpected plugin start state for enabled=%v, stat error %v", enabled, err)
+			}
+		})
 	}
 }

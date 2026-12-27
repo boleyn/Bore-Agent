@@ -1,6 +1,7 @@
 //! The public HTTP listener owns session verification and device connections.
-//! The page renderer and JS integration runtime listen only on loopback.
+//! The renderer listens on loopback. The plugin adapter connects back to Rust.
 mod auth;
+mod catalog;
 mod cloud;
 mod connectors;
 mod devices;
@@ -13,6 +14,7 @@ mod library;
 mod memory;
 mod models;
 mod operations;
+mod planning;
 mod plugins;
 mod projects;
 mod recall;
@@ -254,7 +256,10 @@ async fn run() -> anyhow::Result<()> {
             "/recall",
             post(recall::search).layer(DefaultBodyLimit::max(4096)),
         )
-        .route("/model/embeddings", post(models::embeddings))
+        .route(
+            "/catalog",
+            post(catalog::search).layer(DefaultBodyLimit::max(8 << 20)),
+        )
         .route("/model/web-search", post(models::web_search))
         .route("/model/web-fetch", post(models::web_fetch))
         .route(
@@ -262,6 +267,7 @@ async fn run() -> anyhow::Result<()> {
             post(plugins::mcp_tool).layer(DefaultBodyLimit::max(2 << 20)),
         )
         .route("/model/chat/completions", post(gateway::model))
+        .route("/planning", post(planning::prepare))
         .route("/interaction", post(gateway::interaction))
         .route("/runtime", post(skills::runtime_config))
         .route("/sandbox/{action}", post(cloud::bridge))
