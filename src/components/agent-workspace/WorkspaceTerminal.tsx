@@ -15,7 +15,7 @@ export default function WorkspaceTerminal({ token, tabId, deviceId, active, onTi
   const host = deviceId ? "本机" : "云电脑";
   const surface = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState({ manual: false });
   const [status, setStatus] = useState<string | null>("连接中");
   const toast = useToast();
   const changed = useEffectEvent(({ files = {}, removed = [], warning }: TerminalUpdates) => {
@@ -72,9 +72,10 @@ export default function WorkspaceTerminal({ token, tabId, deviceId, active, onTi
       }
       detach ??= connectTerminal(terminal, target, {
         ready: () => setStatus(null),
+        recovering: () => setStatus("恢复中"),
         disconnected: setStatus,
         updated: changes => changed(changes),
-      });
+      }, attempt.manual);
     };
     const observer = new ResizeObserver(start);
     observer.observe(element);
@@ -82,7 +83,7 @@ export default function WorkspaceTerminal({ token, tabId, deviceId, active, onTi
     const show = (event: PageTransitionEvent) => {
       if (event.persisted) {
         setStatus("连接中");
-        setAttempt(n => n + 1);
+        setAttempt({ manual: false });
       }
     };
     window.addEventListener("pagehide", hide);
@@ -98,19 +99,30 @@ export default function WorkspaceTerminal({ token, tabId, deviceId, active, onTi
   }, [token, tabId, deviceId, host, attempt]);
 
   useEffect(() => {
-    if (active && !status) instance.current?.focus();
+    // A reconnect in the background must not steal a message being typed.
+    if (!active || status || document.activeElement?.matches("textarea, input, [contenteditable=true]")) return;
+    instance.current?.focus();
   }, [active, status]);
 
   return (
     <div className={styles.terminal} aria-label={host + "终端"} role="region"
       onKeyDown={event => event.stopPropagation()}
-      onMouseDown={event => { if (event.target === event.currentTarget) instance.current?.focus(); }}>
+      onMouseDown={event => {
+        if (!status && event.button === 0 && (event.target === event.currentTarget || event.target === surface.current)) {
+          event.preventDefault();
+          instance.current?.focus();
+        }
+      }}>
       <div ref={surface} className={styles.terminalSurface} />
       {status && <div role="status" className={styles.terminalStatus}>
-        {status === "连接中" ? "正在连接" + host + "…" : <>
-          {status}
-          <button type="button" onClick={() => { setStatus("连接中"); setAttempt(n => n + 1); }}>重新连接</button>
-        </>}
+        {status === "连接中" ? "正在连接" + host + "…"
+          : status === "恢复中" ? "正在恢复" + host + "终端…"
+          : <>
+            {status}
+            <button type="button" onClick={() => { setStatus("连接中"); setAttempt({ manual: true }); }}>
+              {status === "终端会话已结束" ? "启动新会话" : "重新连接"}
+            </button>
+          </>}
       </div>}
     </div>
   );

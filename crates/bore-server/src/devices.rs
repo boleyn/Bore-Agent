@@ -28,8 +28,10 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 mod desktop;
+pub(crate) mod files;
 mod grants;
 mod identity;
+mod project;
 mod pty;
 pub(crate) use pty::Pty;
 mod runtime;

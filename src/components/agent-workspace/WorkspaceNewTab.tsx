@@ -9,6 +9,7 @@ import {
 import { parseWorkspaceUrl, searchWorkspaceFiles } from "./workspaceSearch";
 import { isLoginPreview } from "./WorkspaceWeb";
 import { tabKey, type WorkspaceTab } from "./workspaceTabs";
+import type { ProjectFiles } from "./useProjectFiles";
 import styles from "./WorkspacePanel.module.css";
 
 const shortcuts = [
@@ -31,18 +32,20 @@ type Props = {
   query: string;
   onQuery: (query: string) => void;
   paths: string[];
+  projectFiles?: ProjectFiles;
   cwd?: string;
   recent: WorkspaceTab[];
   open: (tab: WorkspaceTab) => void;
   onAttachFiles: (files: File[]) => void;
 };
 
-function recommendations(paths: string[], recent: WorkspaceTab[], token: string) {
+function recommendations(paths: string[], recent: WorkspaceTab[], token: string, live: boolean) {
   const suggestions = new Map<string, WorkspaceTab>();
   function add(tab: WorkspaceTab) {
     if (tab.kind === "file" && !paths.includes(tab.path)) return;
     if (!suggestions.has(tabKey(tab))) suggestions.set(tabKey(tab), tab);
   }
+  if (live) paths.slice(0, 3).forEach(path => add({ kind: "file", path }));
   recent.forEach(add);
   // Carry the verified project through a fresh browser load, never arbitrary query strings.
   if (typeof window === "undefined") return [];
@@ -54,7 +57,7 @@ function recommendations(paths: string[], recent: WorkspaceTab[], token: string)
   return [...suggestions.values()].slice(0, 3);
 }
 
-export default function WorkspaceNewTab({ token, query, onQuery, paths, cwd, recent, open, onAttachFiles }: Props) {
+export default function WorkspaceNewTab({ token, query, onQuery, paths, projectFiles, cwd, recent, open, onAttachFiles }: Props) {
   const search = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -64,7 +67,7 @@ export default function WorkspaceNewTab({ token, query, onQuery, paths, cwd, rec
   const url = parseWorkspaceUrl(term);
   const results: WorkspaceTab[] = term
     ? searchWorkspaceFiles(paths, term, cwd).slice(0, 30).map(path => ({ kind: "file", path }))
-    : recommendations(paths, recent, token);
+    : recommendations(paths, recent, token, Boolean(projectFiles));
   if (url) {
     const exactFile = results.some(tab => tab.kind === "file" && tab.path.split("/").pop() === term);
     results.splice(exactFile ? 1 : 0, 0, { kind: "web", url });
@@ -163,7 +166,10 @@ export default function WorkspaceNewTab({ token, query, onQuery, paths, cwd, rec
             );
           })}
         </div>
-        {!results.length && <p className={styles.empty} role="status">未找到匹配的文件，请检查文件名或输入完整网址。</p>}
+        {(!results.length || (!term && projectFiles?.error)) && <p className={styles.empty} role="status">
+          {projectFiles?.error || (projectFiles?.loading ? `正在加载${projectFiles.host}文件…` : projectFiles
+            ? `最近的${projectFiles.host}文件中没有匹配项。` : "未找到匹配的文件，请检查文件名或输入完整网址。")}
+        </p>}
       </div>
       <input hidden multiple ref={picker} type="file" onChange={event => {
         attach(event.target.files);

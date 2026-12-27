@@ -64,22 +64,39 @@ impl Server {
             terminals: pty::Sessions::default(),
         })
     }
-    fn workspace(&self, input: &Value) -> Result<Workspace> {
+    fn workspace(&self, input: &Value) -> Result<Option<Workspace>> {
         let mut ws = self.root.clone();
         if let Some(owner) = &self.owner {
             ensure!(input["workspaceKey"] == *owner, "wrong_workspace");
             if let Some(p) = input.get("projectDirectory") {
+                let name = p.as_str().context("invalid_project")?;
+                if input["op"] == "rpc" && input["frame"]["op"] == "workspace_files" {
+                    return project::existing(ws, name, &input["frame"]);
+                }
                 let seed = (input["op"] == "rpc" && input["frame"]["op"] == "seed")
                     .then_some(&input["frame"]);
-                ws = project::open(ws, p.as_str().context("invalid_project")?, seed)?;
+                ws = project::open(ws, name, seed)?;
             }
         } else {
             ensure!(input.get("projectDirectory").is_none(), "invalid_project");
         }
-        Ok(ws)
+        Ok(Some(ws))
     }
     async fn rpc(&self, ws: Workspace, v: &Value) -> Result<Value> {
         let mut response = match string(v, "op")? {
+            "workspace_files" => {
+                ensure!(
+                    self.owner.is_some() && self.root.root != ws.root,
+                    "cloud_project_required"
+                );
+                let request = v["filesRequest"].clone();
+                match tokio::task::spawn_blocking(move || device::browse(&ws.root, &request))
+                    .await?
+                {
+                    Ok(data) => json!({"filesResult":data}),
+                    Err(code) => json!({"filesError":code}),
+                }
+            }
             #[cfg(unix)]
             op @ ("pty_open" | "pty_read" | "pty_write" | "pty_resize" | "pty_close") => {
                 ensure!(
@@ -133,14 +150,15 @@ impl Server {
         Ok(response)
     }
     async fn process(&self, path: &str, input: Value) -> Result<Value> {
-        let ws = self.workspace(&input)?;
         if path == "/rpc" {
             ensure!(input["protocolVersion"] == 1, "protocol_version_mismatch");
+            let ws = self.workspace(&input)?.context("invalid_project")?;
             return self.rpc(ws, &input).await;
         }
         ensure!(input["protocolVersion"] == 2, "protocol_version_mismatch");
         if path == "/exec" {
             ensure!(self.owner.is_some(), "cloud_only");
+            let ws = self.workspace(&input)?.context("invalid_project")?;
             ws.seed(&input["snapshot"]["files"], true)?;
             let mut req = input;
             req["cwd"] = req["cwdRelative"].take();
@@ -151,6 +169,9 @@ impl Server {
         }
         let id = Uuid::parse_str(string(&input, "runId")?)?;
         let op = string(&input, "op")?;
+        let Some(ws) = self.workspace(&input)? else {
+            return Ok(json!({"ok":true,"protocolVersion":1,"uninitialized":true}));
+        };
         if op == "rpc" {
             return self.rpc(ws, &input["frame"]).await;
         }

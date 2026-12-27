@@ -24,6 +24,8 @@ pub(super) struct Peer {
     user: String,
     pub agent: bool,
     pub pty: bool,
+    pub files: bool,
+    pub file_slots: tokio::sync::Semaphore,
     pub browser: bool,
     pub scoped: bool,
     clock: bool,
@@ -98,6 +100,8 @@ impl Peer {
             browser: header(h, "x-fastgpt-browser") == Some("v1"),
             scoped: header(h, "x-bore-directory") == Some("scoped-v1"),
             agent: header(h, "x-bore-agent") == Some("stdio-v1"),
+            files: header(h, "x-bore-files") == Some("read-v1"),
+            file_slots: tokio::sync::Semaphore::new(3),
             pty: header(h, "x-bore-pty") == Some("pty-v1"),
             expires: AtomicI64::new(expires),
         });
@@ -231,6 +235,7 @@ impl Peer {
                     if frame["operationId"]!=r.frame["operationId"] || frame["grantId"]!=r.frame["grantId"] {return Err(invalid())}
                     let (success,failure,field_name)=match r.frame["type"].as_str(){
                         Some("agent")=>("agent_result","agent_error","agentResult"),
+                        Some("files")=>("files_result","files_error","filesResult"),
                         Some("pty")=>("pty_result","pty_error","ptyResult"),
                         Some("browser_start")=>("browser_result","browser_error","browserResult"),
                         Some("exec_output_query")=>("exec_output","exec_error","output"),

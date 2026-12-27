@@ -81,7 +81,7 @@ mod cli {
             return Err(invalid());
         }
         let (peer, rx) = Peer::new(&h, "owner".into(), p.ticket_expires);
-        assert!(peer.agent && peer.clock && peer.scoped && peer.pty && !peer.browser);
+        assert!(peer.agent && peer.clock && peer.scoped && peer.pty && peer.files && !peer.browser);
         Ok(ws.on_upgrade(move |mut socket| async move {
             PEERS.lock().unwrap().insert("desktop".into(), peer.clone());
             tokio::select! {
@@ -367,6 +367,23 @@ mod cli {
         );
         assert_eq!(read["contentBase64"], big);
         assert_eq!(manifest["files"][0]["path"], name);
+        // File browsing must be independent of the existing agent session.
+        let browse = async |version: u64, mut request: Value| {
+            request["grantVersion"] = json!(version);
+            connection.call(json!({"type":"files","operationId":id(),"grantId":"lease","filesRequest":request})).await
+        };
+        let listing = browse(1, json!({"op":"list"})).await.unwrap();
+        assert_eq!(listing["files"][0]["path"], name);
+        assert_eq!(listing["files"][0]["size"], 220000);
+        assert_eq!(listing["files"].as_array().unwrap().len(), 1);
+        let read = json!({"op":"read","path":name,"offset":0});
+        assert_eq!(browse(1, read.clone()).await.unwrap()["data"], big);
+        assert!(browse(2, read).await.is_err());
+        assert!(
+            browse(1, json!({"op":"read","path":"/escape/file","offset":0}))
+                .await
+                .is_err()
+        );
         let shell = interactive_shell(&connection, &root, &session).await;
 
         {

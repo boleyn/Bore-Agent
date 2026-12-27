@@ -5,7 +5,7 @@ export type WorkspaceTab =
   | { kind: "chat" | "files" }
   | { kind: "pages"; id: string; title?: string }
   | { kind: "terminal"; id: string; title?: string }
-  | { kind: "file"; path: string; version?: string }
+  | { kind: "file"; path: string; version?: string; archived?: true }
   | { kind: "web"; url: string; id?: string; back?: string[]; forward?: string[] };
 
 type WebTab = Extract<WorkspaceTab, { kind: "web" }>;
@@ -111,6 +111,7 @@ function checkedTab(input: unknown): WorkspaceTab | undefined {
       if (typeof path !== "string" || !path || path.length > 4096 || path.includes("\0") ||
           path.includes("\\") || path.split("/").includes("..")) return;
       if (version !== undefined && (typeof version !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(version))) return;
+      if (!version && tab.archived === true) return { kind: "file", path, archived: true };
       return { kind: "file", path, version };
     }
     case "web":

@@ -81,6 +81,7 @@ import WorkspaceSidebar, {
   SidebarSectionHeader,
 } from "./agent-workspace/WorkspaceSidebar";
 import FloatingResourcesCard from "./agent-workspace/FloatingResourcesCard";
+import { projectFileView, useProjectFiles } from "./agent-workspace/useProjectFiles";
 import { withAuthHeaders } from "@features/auth/client/authClient";
 import {
   buildWorkspaceLocation,
@@ -191,9 +192,12 @@ export default function AgentWorkspace({
     initialProjectToken ? { [initialProjectToken]: initialFiles } : {},
   );
   const workspaceFiles = filesByProject[activeToken] || {};
+  const projectFiles = useProjectFiles(activeToken, activeProject?.workspace,
+    activeNav === "chat" ? projectFileView(tabs, panelOpen, floatingResourcesOpen) : undefined);
+  const projectEntries = projectFiles?.entries;
 
   useEffect(() => {
-    if (!activeToken) return;
+    if (!activeToken || activeProject?.workspace?.kind === "connector") return;
     let cancelled = false;
     void apiJson<{ files: Record<string, { code: string }> }>(`/code?${new URLSearchParams({ token: activeToken, action: "outputs" })}`)
       .then(({ files }) => {
@@ -205,7 +209,7 @@ export default function AgentWorkspace({
         if (!cancelled) toast({ title: "加载工作区文件失败", description: String(error), status: "error" });
       });
     return () => { cancelled = true; };
-  }, [activeToken, toast]);
+  }, [activeToken, activeProject?.workspace?.kind, toast]);
   const [artifactRevision, setArtifactRevision] = useState<{ text: string; onApplied: () => void }>();
 
   // The project list is fetched after hydration. Restore the matching tabs
@@ -640,7 +644,9 @@ export default function AgentWorkspace({
       return true;
     }
     const candidates = workspaceFileCandidates(filePath, activeProject?.workspace);
-    const match = candidates.find((path) => Object.hasOwn(workspaceFiles, path));
+    const match = projectEntries
+      ? candidates.find(path => projectEntries.has(path)) ?? candidates[0]
+      : candidates.find((path) => Object.hasOwn(workspaceFiles, path));
     if (!match) {
       if (filePath.startsWith("/mnt/data/")) {
         toast({ title: "此文件不在当前工作成果中", status: "info" });
@@ -649,14 +655,14 @@ export default function AgentWorkspace({
     }
     dispatchTab({ type: "open", tab: { kind: "file", path: match } });
     return true;
-  }, [toast, workspaceFiles, activeProject?.workspace]);
+  }, [toast, workspaceFiles, activeProject?.workspace, projectEntries]);
 
   const fileKeys = useMemo(() => Object.keys(workspaceFiles).sort(), [workspaceFiles]);
   const artifactFiles = useMemo(
     () => Object.fromEntries(Object.entries(workspaceFiles).filter(([path]) => !/^\/*(?:\.files|\.aistudio)(?:\/|$)/.test(path))),
     [workspaceFiles],
   );
-  const artifactCount = Object.keys(artifactFiles).length;
+  const resourcesTitle = projectFiles ? `会话资源与${projectFiles.host}最近文件` : `会话资源 (${Object.keys(artifactFiles).length} 项输出)`;
   const currentResources = conversationResources?.token === activeToken &&
     conversationResources.conversationId === visibleChatId ? conversationResources : undefined;
 
@@ -749,7 +755,7 @@ export default function AgentWorkspace({
               onClose={() => setFloatingResourcesOpen(false)}
             >
               <PopoverTrigger>
-                <IconButton color="ink.secondary" aria-label="会话资源" title={`会话资源 (${artifactCount} 项输出)`}
+                <IconButton color="ink.secondary" aria-label="会话资源" title={resourcesTitle}
                   icon={<SlidersHorizontal size={21} />} size="sm" variant="ghost" borderRadius="lg"
                   bg={floatingResourcesOpen ? "surface.active" : "transparent"}
                 />
@@ -763,10 +769,11 @@ export default function AgentWorkspace({
                       token={activeProject.token}
                       conversationId={visibleChatId}
                       files={artifactFiles}
+                      projectFiles={projectFiles}
                       resources={currentResources}
                       onSelectFile={(path) => {
                         setFloatingResourcesOpen(false);
-                        openWorkspaceFile(path);
+                        dispatchTab({ type: "open", tab: { kind: "file", path } });
                       }}
                     />
                   </PopoverBody>
@@ -808,7 +815,7 @@ export default function AgentWorkspace({
                   });
                 }}
                 workspacePanel={{
-                  storageKey: tabStore, tabs, dispatchTab, visible: panelOpen, files: artifactFiles,
+                  storageKey: tabStore, tabs, dispatchTab, visible: panelOpen, files: artifactFiles, projectFiles,
                   sources: currentResources?.files ?? [],
                   onRequestRevision: (text, keepOpen) => {
                     setArtifactRevision({ text, onApplied: () => setArtifactRevision(undefined) });

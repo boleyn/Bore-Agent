@@ -539,12 +539,39 @@ try {
     assert.deepEqual(await call("sync"), {});
     await write("export CHECK=continued; cat before.txt > after.txt; rm before.txt; printf '\\000\\377' > data.bin; printf 'cwd=%s size=%s\\n' \"$PWD\" \"$(stty size)\"");
     await until(/cwd=\/home\/user\/projects\/交互终端 size=35 120/);
+    // The live panel must see the PTY's files before sync, without seeding the
+    // deleted file from the saved project or consuming the terminal's changes.
+    const code = "code?token=" + target.token;
+    const listing = code + "&action=workspace-files";
+    const view = path => code + "&action=workspace-view&path=" + encodeURIComponent(path);
+    async function preview(path, statuses = [200]) {
+      const response = await fetch(origin + "/api/" + view(path), {
+        headers: session, signal: AbortSignal.timeout(15000),
+      });
+      assert(statuses.includes(response.status), path + " returned " + response.status);
+      if (response.ok) assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+      return Buffer.from(await response.arrayBuffer());
+    }
+    const { files, truncated } = await api(listing, a.token);
+    assert.equal(truncated, false);
+    assert(files.every((f, i) => Number.isSafeInteger(f.modifiedAt) && f.modifiedAt > 1e12
+      && (!i || files[i - 1].modifiedAt >= f.modifiedAt) && !("code" in f)));
+    assert.equal(files.find(f => f.path === "/after.txt")?.size, 4);
+    assert.equal(files.find(f => f.path === "/data.bin")?.size, 2);
+    assert(!files.some(f => f.path === "/before.txt"));
+    assert.equal((await preview("/after.txt")).toString(), "seed");
+    assert.deepEqual(await preview("/data.bin"), Buffer.of(0, 255));
+    await preview("/before.txt", [404]);
+    await preview("/../outside.txt", [400, 403]);
+    await api(listing, b.token, null, {}, 403);
+    await api(view("/after.txt"), b.token, null, {}, 403);
+    assert.equal((await api(code, a.token)).files["/before.txt"].code, "seed");
     const changes = await call("sync");
     assert.equal(changes.files?.["/after.txt"]?.code, "seed");
     assert.equal(changes.files?.["/data.bin"]?.code, "data:application/octet-stream;base64,AP8=");
     assert.deepEqual(changes.removed, ["/before.txt"]);
     assert.deepEqual(await call("sync"), {});
-    const saved = await api("code?token=" + target.token, a.token);
+    const saved = await api(code, a.token);
     assert.equal(saved.files["/after.txt"].code, "seed");
     assert(!saved.files["/before.txt"]);
     const resume = await call("resume", size);
@@ -557,6 +584,22 @@ try {
     const [oldReply, newReply] = await Promise.all([oldPoll, newPoll]);
     assert.deepEqual(oldReply, newReply);
     await until(/state=continued/);
+    await write("printf changed > after.txt && printf private > .env && ln -s .env link.txt && printf 'live=%s\\n' updated");
+    await until(/live=updated/);
+    const updated = (await api(listing, a.token)).files;
+    assert.equal(updated.find(f => f.path === "/after.txt")?.size, 7);
+    assert(!updated.some(f => ["/.env", "/link.txt"].includes(f.path)));
+    assert.equal((await preview("/after.txt")).toString(), "changed");
+    await preview("/.env", [400, 403, 404]);
+    await preview("/link.txt", [400, 403, 404]);
+    await write("rm after.txt link.txt .env && printf 'live=%s\\n' deleted");
+    await until(/live=deleted/);
+    assert(!(await api(listing, a.token)).files.some(f => f.path === "/after.txt"));
+    await preview("/after.txt", [404]);
+    assert.equal((await api(code, a.token)).files["/after.txt"].code, "seed");
+    await write("test ! -e after.txt && test ! -e before.txt && printf 'live=%s\\n' absent");
+    await until(/live=absent/);
+    console.log("PASS cloud PTY live list and previews, isolation, path safety and independent snapshots");
     // Install as the authenticated owner in the temporary home, outside both projects.
     const writeConfig = (name, value) =>
       `printf %s ${Buffer.from(value).toString("base64")} | base64 -d > ~/.config/bore/${name}`;
@@ -585,6 +628,12 @@ try {
   const artifact = "code?token=" + project.token + "&path=result.txt";
   const versions = (await api(artifact + "&action=versions", a.token)).versions;
   assert.equal(versions.length, 1);
+  const workspace = "code?token=" + project.token;
+  const current = (await api(workspace + "&action=workspace-files", a.token)).files;
+  assert(current.some(f => f.path === "/result.txt"));
+  assert(!current.some(f => f.path === "/data.bin"), "another project's terminal files leaked");
+  const live = await fetch(origin + "/api/" + workspace + "&action=workspace-view&path=/result.txt", { headers: session });
+  assert.equal(await live.text(), marker);
   const saved = await fetch(origin + "/api/" + artifact + "&action=view&version=" + versions[0].id, { headers: session });
   assert.equal(await saved.text(), marker);
   await api(artifact + "&action=versions", b.token, null, {}, 403);

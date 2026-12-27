@@ -2,6 +2,8 @@
 //! of the cloud chat login. No HTTP listener, tray or browser capability.
 mod agent;
 mod auth;
+mod files;
+pub(crate) use files::browse;
 mod scope;
 #[cfg(unix)]
 mod terminals;
@@ -121,6 +123,7 @@ async fn open(http: &reqwest::Client, binding: &Binding) -> Result<(Socket, Tick
     let mut credential = format!("Bearer {}", ticket.token).parse::<axum::http::HeaderValue>()?;
     credential.set_sensitive(true);
     h.insert("Authorization", credential);
+    h.insert("X-Bore-Files", "read-v1".parse()?);
     h.insert("X-Bore-Agent", "stdio-v1".parse()?);
     h.insert("X-Bore-Directory", "scoped-v1".parse()?);
     #[cfg(unix)]
@@ -173,6 +176,7 @@ async fn run(
                 let mut session = Session {
                     scope,
                     host: None,
+                    files: Default::default(),
                     #[cfg(unix)]
                     terminals: Default::default(),
                 };
@@ -214,6 +218,7 @@ async fn run(
 struct Session<'a> {
     scope: Scope<'a>,
     host: Option<Agent>,
+    files: files::Requests,
     #[cfg(unix)]
     terminals: terminals::Terminals,
 }
@@ -235,6 +240,7 @@ fn response(frame: &Value, kind: &str, result: Result<Value, &str>) -> Value {
             out[match kind {
                 "agent" => "agentResult",
                 "pty" => "ptyResult",
+                "files" => "filesResult",
                 "grant" => "grant",
                 _ => "record",
             }] = value;
@@ -310,6 +316,7 @@ impl Session<'_> {
             }
             #[cfg(unix)]
             "pty" => return Ok(self.terminals.dispatch(&self.scope, v)),
+            "files" => return Ok(self.files.dispatch(&self.scope, v)),
             "agent" => match self.agent(v).await {
                 Ok(Some(value)) => response(v, "agent", Ok(value)),
                 Ok(None) => return Ok(None),
@@ -359,6 +366,7 @@ impl Session<'_> {
                     #[cfg(not(unix))]
                     { std::future::pending::<Value>().await }
                 }=>send(ws,reply).await?,
+                reply=self.files.next(&self.scope)=>send(ws,reply?).await?,
                 reply=Agent::result(&mut self.host)=>{
                     let (request,output)=reply?;
                     send(ws,response(&request,"agent",Ok(output))).await?;

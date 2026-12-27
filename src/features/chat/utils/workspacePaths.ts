@@ -7,7 +7,7 @@ export function workspaceDisplayPath(path: string, cwd?: string) {
 }
 
 /** The editor and archived artifacts use project-relative keys. Only strip
- * an absolute cloud path when it belongs to this exact project. */
+ * an absolute path when it belongs to this exact project. */
 export function workspaceFileCandidates(path: string, workspace?: ProjectWorkspace): string[] {
   let decoded = path;
   try {
@@ -16,22 +16,28 @@ export function workspaceFileCandidates(path: string, workspace?: ProjectWorkspa
     // A literal percent sign is legal in a filename.
   }
   const candidates = new Set<string>();
-  for (const value of new Set([path, decoded])) {
+  for (const value of new Set(workspace ? [decoded, path] : [path, decoded])) {
     let relative = value.replace(/^\/+/, "").replace(/^\.\//, "");
     if (!relative || relative.split("/").includes("..")) continue;
+    if (workspace && (/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(value) || /[\\\p{Cc}]/u.test(value))) continue;
+    if (workspace?.kind === "connector") {
+      const root = workspace.workdir.replace(/\/+$/, "") + "/";
+      if (value.startsWith(root)) relative = value.slice(root.length);
+    }
     if (workspace?.kind === "remote-vm" && relative.startsWith("home/user/projects/")) {
       const [dir, ...parts] = relative.slice("home/user/projects/".length).split("/");
       if (!dir || (dir !== workspace.directoryName && dir !== workspace.legacyDirectoryName)) continue;
       relative = parts.join("/");
       if (!relative) continue;
     }
-    candidates.add("/" + relative);
-    candidates.add(relative);
+    if (workspace && (relative.includes(":") || relative.split("/").some(part => !part || part.startsWith(".")))) continue;
     if (relative.startsWith("mnt/data/")) {
       const file = relative.slice("mnt/data/".length);
       candidates.add("/" + file);
       candidates.add(file);
     }
+    candidates.add("/" + relative);
+    candidates.add(relative);
   }
   return [...candidates];
 }

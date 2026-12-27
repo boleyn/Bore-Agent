@@ -9,6 +9,7 @@ export type TerminalUpdates = {
 
 type Callbacks = {
   ready: () => void;
+  recovering?: () => void;
   disconnected: (message: string) => void;
   updated: (changes: TerminalUpdates) => void;
 };
@@ -48,21 +49,53 @@ function remember(target: TerminalTarget, link?: Link) {
 }
 
 class SessionExpired extends Error {}
+class Interrupted extends Error {}
+
+// A sleeping Mac or a backgrounded browser can lose the HTTP poll even if
+// the shell is alive. Wake the retry early on a network or visibility change.
+function waitToRetry(ms: number, signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", finish);
+        document.removeEventListener("visibilitychange", visible);
+      }
+      resolve();
+    }
+    function visible() { if (!document.hidden) finish(); }
+    signal.addEventListener("abort", finish, { once: true });
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", finish);
+      document.addEventListener("visibilitychange", visible);
+    }
+  });
+}
 
 async function post<T>(token: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  // The device RPC deadline is 20s. A stalled connection must not leave
+  // stdin accepting more keys indefinitely.
+  const timeout = AbortSignal.timeout(30_000);
   const response = await fetch("/api/core/sandbox/terminal", {
     method: "POST",
     headers: withAuthHeaders({ "Content-Type": "application/json", "x-project-token": token }),
     body: JSON.stringify(payload),
     keepalive: payload.op === "close",
-    signal,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }).catch(error => {
+    if (signal?.aborted) throw error;
+    throw new Interrupted("终端连接中断");
   });
   if (response.status === 404) throw new SessionExpired("终端会话已结束");
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || "终端连接中断");
+    const message = body?.error || "终端连接中断";
+    if (response.status >= 500) throw new Interrupted(message);
+    throw new Error(message);
   }
-  return response.json();
+  return response.json().catch(() => { throw new Interrupted("终端连接中断"); });
 }
 
 // Only an explicit tab close or an exited shell should end the PTY.
@@ -78,7 +111,7 @@ export async function closeTerminal(target: TerminalTarget): Promise<TerminalUpd
   }
 }
 
-export function connectTerminal(terminal: Terminal, target: TerminalTarget, events: Callbacks) {
+export function connectTerminal(terminal: Terminal, target: TerminalTarget, events: Callbacks, replaceExpired = false) {
   const { token, deviceId } = target;
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
@@ -122,19 +155,54 @@ export function connectTerminal(terminal: Terminal, target: TerminalTarget, even
     await new Promise<void>(resolve => terminal.write(bytes, resolve));
   }
 
+  // Retries are restricted to the original handle and idempotent operations.
+  // Never resend a write whose delivery is uncertain, even after reconnect.
+  async function restore<T>(reason: unknown, probe: () => Promise<T>): Promise<T> {
+    if (!(reason instanceof Interrupted) || signal.aborted || writing) throw reason;
+    terminal.options.disableStdin = true;
+    clearTimeout(resizeTimer);
+    events.recovering?.();
+    for (const delay of [300, 900, 2000, 4000, 8000]) {
+      await waitToRetry(delay, signal);
+      signal.throwIfAborted();
+      try {
+        return await probe();
+      } catch (err) {
+        if (!(err instanceof Interrupted) || signal.aborted) throw err;
+        reason = err;
+      }
+    }
+    throw reason;
+  }
+
   async function read() {
     const size = { cols: terminal.cols, rows: terminal.rows };
     let cursor = 0;
     if (previous) {
-      const replay = await request<Output>("resume", size);
+      const resume = () => request<Output>("resume", size);
+      let replay: Output | undefined;
+      try {
+        replay = await resume().catch(error => restore(error, resume));
+      } catch (error) {
+        if (!replaceExpired || !(error instanceof SessionExpired)) throw error;
+      }
       if (signal.aborted) return;
-      // No input, automatic terminal replies or prompt hooks during replay.
-      await render(replay.data);
-      if (signal.aborted) return;
-      if (replay.exited) return disconnect(null);
-      cursor = replay.cursor;
-      firstPrompt = !cursor;
-    } else {
+      if (!replay || (replay.exited && replaceExpired)) {
+        // A single explicit reconnect may replace an expired shell. A
+        // background retry must never open another one on its own.
+        if (replay) void closeTerminal(target).then(events.updated).catch(() => {});
+        else remember(target);
+        sessionId = undefined;
+      } else {
+        // No input, automatic terminal replies or prompt hooks during replay.
+        await render(replay.data);
+        if (signal.aborted) return;
+        if (replay.exited) return disconnect(null);
+        cursor = replay.cursor;
+        firstPrompt = !cursor;
+      }
+    }
+    if (!sessionId) {
       const opened = await post<{ sessionId: string }>(token, { op: "open", ...size });
       if (signal.aborted) {
         await post(token, { op: "close", sessionId: opened.sessionId });
@@ -150,9 +218,20 @@ export function connectTerminal(terminal: Terminal, target: TerminalTarget, even
     if (signal.aborted) return;
     terminal.options.disableStdin = false;
     events.ready();
-    if (previous) void sync();
+    if (previous?.sessionId === sessionId) void sync();
     while (!signal.aborted) {
-      const chunk: Output = await request<Output>("read", { cursor });
+      let chunk: Output;
+      try {
+        chunk = await request<Output>("read", { cursor });
+      } catch (error) {
+        // A resize checks the same live shell immediately. The next read
+        // continues at the last rendered byte without clearing scrollback.
+        await restore(error, () => resize(terminal.cols, terminal.rows));
+        if (signal.aborted) return;
+        terminal.options.disableStdin = false;
+        events.ready();
+        continue;
+      }
       if (signal.aborted) return;
       await render(chunk.data);
       if (chunk.exited) return disconnect(null);

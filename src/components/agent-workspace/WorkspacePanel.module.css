@@ -277,8 +277,13 @@
 .terminalSurface :global(.xterm .xterm-viewport) { background-color: #fff; }
 .terminalStatus {
   position: absolute;
-  left: 16px;
-  bottom: 12px;
+  z-index: 2;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  width: max-content;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 8%);
+  cursor: default;
   display: flex;
   align-items: center;
   gap: 12px;

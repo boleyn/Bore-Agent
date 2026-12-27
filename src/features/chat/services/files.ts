@@ -270,6 +270,20 @@ export function redirectedToLogin(response: Response) {
   return response.redirected && new URL(response.url).pathname === "/login";
 }
 
+export class ProjectFileError extends Error {}
+
+// Live files have their own permissions, size limit and host availability.
+export async function checkProjectFileResponse(endpoint: string, response: Response) {
+  const prefix = "/api/code?";
+  if (!endpoint.startsWith(prefix)) return;
+  const action = new URLSearchParams(endpoint.slice(prefix.length)).get("action");
+  if (action !== "workspace-view" && action !== "workspace-files") return;
+  if (redirectedToLogin(response)) throw new ProjectFileError("登录已过期，请重新登录。");
+  if (response.ok) return;
+  const message = (await response.json().catch(() => null))?.error;
+  throw new ProjectFileError(typeof message === "string" && message || "无法读取项目文件，请检查主机连接。");
+}
+
 export function responseFilename(response: Response, fallback: string) {
   const encoded = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
   if (!encoded) return fallback;
@@ -282,6 +296,7 @@ export function responseFilename(response: Response, fallback: string) {
 
 export async function downloadAuthenticatedFile(endpoint: string, filename: string, preferResponseName = false) {
   const response = await fetch(endpoint, { headers: withAuthHeaders() });
+  await checkProjectFileResponse(endpoint, response);
   if (redirectedToLogin(response)) throw new Error("请重新登录后下载。");
   if (!response.ok) {
     const message = response.status === 401 ? "请重新登录后下载。" :

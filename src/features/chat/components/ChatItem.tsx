@@ -227,6 +227,12 @@ const ChatItem = ({
     return workspaceFileCandidates(path, projectWorkspace).find((candidate) => workspaceArtifacts.includes(candidate));
   }, [projectWorkspace, workspaceArtifacts]);
 
+  // A sandbox link can point at a live terminal file with no saved reply version.
+  const resolveWorkspaceLink = React.useCallback((path: string) => {
+    if (!projectWorkspace) return findReplyArtifact(path);
+    if (workspaceFileCandidates(path, projectWorkspace).length) return path;
+  }, [findReplyArtifact, projectWorkspace]);
+
   const openReplyArtifact = React.useCallback((path: string) => {
     if (!onOpenWorkspaceFile) return false;
     if (workspaceArtifacts.length) {
@@ -453,7 +459,7 @@ const ChatItem = ({
               isWorkspaceChat ? (
                 <StreamdownMarkdown
                   onOpenWorkspaceFile={openReplyArtifact}
-                  resolveWorkspaceFile={workspaceArtifacts.length ? findReplyArtifact : undefined}
+                  resolveWorkspaceFile={resolveWorkspaceLink}
                   resolveWorkspaceImage={workspaceArtifacts.length ? resolveWorkspaceImage : undefined}
                   showAnimation={showAssistantAnimation && latestAnswerIndex === 0}
                   source={openingAnswer.text || ""}
@@ -677,7 +683,7 @@ const ChatItem = ({
                         {isWorkspaceChat ? (
                           <StreamdownMarkdown
                             onOpenWorkspaceFile={onOpenWorkspaceFile ? openReplyArtifact : undefined}
-                            resolveWorkspaceFile={workspaceArtifacts.length ? findReplyArtifact : undefined}
+                            resolveWorkspaceFile={resolveWorkspaceLink}
                             resolveWorkspaceImage={workspaceArtifacts.length ? resolveWorkspaceImage : undefined}
                             showAnimation={showAssistantAnimation && index === latestAnswerIndex}
                             source={item.text || ""}
@@ -700,7 +706,7 @@ const ChatItem = ({
               isWorkspaceChat ? (
                 <StreamdownMarkdown
                   onOpenWorkspaceFile={onOpenWorkspaceFile ? openReplyArtifact : undefined}
-                  resolveWorkspaceFile={workspaceArtifacts.length ? findReplyArtifact : undefined}
+                  resolveWorkspaceFile={resolveWorkspaceLink}
                   resolveWorkspaceImage={workspaceArtifacts.length ? resolveWorkspaceImage : undefined}
                   showAnimation={showAssistantAnimation}
                   source={content}

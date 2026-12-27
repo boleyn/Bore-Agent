@@ -23,9 +23,12 @@ case "$name" in *.exe) src=$src.exe ;; esac
 out=.aistudio/device-downloads
 cargo build --release --locked -p bore-host "$@"
 mkdir -p "$out"
-tmp=$(mktemp "$out/.build.XXXXXXXX")
+tmp=$(mktemp ".aistudio/.build.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 cp "${CARGO_TARGET_DIR:-target}/$dir/$src" "$tmp"
 chmod 755 "$tmp"
+case "$name" in
+  darwin-*) sh scripts/sign-macos-cli.sh "$tmp" "$out/bore-$name" ;;
+esac
 mv "$tmp" "$out/bore-$name"
 printf '%s\n' "$out/bore-$name"

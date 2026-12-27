@@ -20,6 +20,7 @@ pub(crate) struct Workspace {
     uid: String,
     token: String,
     directory: String,
+    legacy: Option<String>,
     mirror: Mirror,
     lock: Arc<Lock>,
     _lease: oneshot::Sender<()>,
@@ -150,23 +151,57 @@ pub(super) fn directories<'a>(
 }
 
 impl Workspace {
-    pub(crate) async fn open(s: &AppState, uid: &str, project: &Document) -> Result<Self, Error> {
+    pub(crate) async fn attach(s: &AppState, uid: &str, project: &Document) -> Result<Self, Error> {
         if project.get_str("userId") != Ok(uid) {
             return Err(Error::forbidden());
         }
         let token = project.get_str("token").map_err(Error::internal)?;
         let (directory, legacy) = directories(project, token)?;
         let lock = mirror_lock(s, uid, legacy.unwrap_or(directory));
-        let host = Self {
+        Ok(Self {
             uid: uid.to_owned(),
             token: token.to_owned(),
             directory: directory.to_owned(),
+            legacy: legacy.map(str::to_owned),
             lock,
             mirror: Mirror::new(s, uid, legacy.unwrap_or(directory))?,
             _lease: lease(s, uid).await?,
             state: AsyncMutex::default(),
-        };
-        let guard = host.lock.lock().await;
+        })
+    }
+
+    // A file listing or preview must not replay a stale snapshot over a
+    // running shell's edits or recreate a file the user just removed.
+    pub(crate) async fn browse(
+        &self,
+        s: &AppState,
+        project: &Document,
+        request: Value,
+    ) -> Result<Value, Error> {
+        let frame = json!({"op":"workspace_files","filesRequest":request});
+        let reply = self.rpc(s, frame.clone()).await?;
+        if reply["uninitialized"] != true {
+            return Ok(reply);
+        }
+        if request["offset"].as_u64().is_some_and(|n| n > 0) {
+            return Ok(json!({"filesError":"files_changed"}));
+        }
+        // Only a missing project directory needs its initial snapshot. A
+        // concurrent agent or terminal may have restored it in the meantime.
+        let _guard = self.lock.lock().await;
+        let reply = self.rpc(s, frame.clone()).await?;
+        if reply["uninitialized"] != true {
+            return Ok(reply);
+        }
+        self.seed(s, project).await?;
+        self.rpc(s, frame).await
+    }
+
+    async fn seed(
+        &self,
+        s: &AppState,
+        project: &Document,
+    ) -> Result<(Manifest, HashSet<String>), Error> {
         let files = projects::files(s, project).await?;
         let stored = files
             .as_object()
@@ -174,22 +209,25 @@ impl Workspace {
             .keys()
             .cloned()
             .collect();
-        let (seed, hashes) = host.mirror.seed(files).await?;
+        let (seed, hashes) = self.mirror.seed(files).await?;
         let mut frame = json!({"op":"seed","runtime":[]});
         frame["files"] = seed;
-        if let Some(old) = legacy {
-            frame["legacyProjectDirectory"] = json!(old);
-            frame["projectToken"] = json!(token);
-        }
-        let seeded = host.rpc(s, frame).await?;
+        let seeded = self.rpc(s, frame).await?;
         if seeded["runtime"] != "hermes"
-            || seeded["projectRoot"] != format!("/home/user/projects/{directory}")
+            || seeded["projectRoot"] != format!("/home/user/projects/{}", self.directory)
         {
             return Err(Error::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "云电脑未就绪，请更新沙盒镜像。",
             ));
         }
+        Ok((hashes, stored))
+    }
+
+    pub(crate) async fn open(s: &AppState, uid: &str, project: &Document) -> Result<Self, Error> {
+        let host = Self::attach(s, uid, project).await?;
+        let guard = host.lock.lock().await;
+        let (hashes, stored) = host.seed(s, project).await?;
         // A live user volume can be ahead of object storage after a worker
         // restart. Force the next checkpoint to export such changes.
         let manifest = host.manifest(s).await?.filter(|live| live == &hashes);
@@ -205,7 +243,13 @@ impl Workspace {
     pub(crate) fn owns(&self, uid: &str, token: &str) -> bool {
         self.uid == uid && self.token == token
     }
-    pub(crate) async fn rpc(&self, s: &AppState, frame: Value) -> Result<Value, Error> {
+    pub(crate) async fn rpc(&self, s: &AppState, mut frame: Value) -> Result<Value, Error> {
+        if let Some(old) = &self.legacy
+            && matches!(frame["op"].as_str(), Some("seed" | "workspace_files"))
+        {
+            frame["legacyProjectDirectory"] = json!(old);
+            frame["projectToken"] = json!(self.token);
+        }
         let mut message = json!({
             "op":"rpc","runId":Uuid::new_v4().to_string(),"workspaceKey":format!("user-{}",self.uid),
             "projectDirectory":self.directory,"protocolVersion":2

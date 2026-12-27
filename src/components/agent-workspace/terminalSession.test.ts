@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Terminal } from "@xterm/xterm";
 import { closeTerminal, connectTerminal, savedTerminal, type TerminalTarget } from "./terminalSession";
 
-function shell(target: TerminalTarget) {
+function shell(target: TerminalTarget, manual = false) {
   let data: (s: string) => void;
   const output: string[] = [];
   const terminal = {
@@ -17,11 +17,21 @@ function shell(target: TerminalTarget) {
   } as unknown as Terminal;
   const ready = Promise.withResolvers<void>();
   const disconnected = Promise.withResolvers<string>();
+  const recovering = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  let connected = false;
   const detach = connectTerminal(terminal, target, {
-    ready: ready.resolve, disconnected: disconnected.resolve, updated() {},
-  });
+    ready: () => {
+      if (connected) resumed.resolve();
+      else ready.resolve();
+      connected = true;
+    },
+    recovering: recovering.resolve,
+    disconnected: disconnected.resolve, updated() {},
+  }, manual);
   return {
     detach, output, ready: ready.promise, disconnected: disconnected.promise,
+    recovering: recovering.promise, resumed: resumed.promise,
     write: (s: string) => data(s), options: terminal.options,
   };
 }
@@ -112,5 +122,96 @@ test("losing a local PTY drops queued input and requires explicit reconnect, wit
   } finally {
     pending.resolve(Response.json({}));
     globalThis.fetch = priorFetch;
+  }
+});
+
+test("an interrupted long poll probes the same PTY and resumes at the last rendered byte", async () => {
+  const before = globalThis.fetch;
+  const target = { token: "drift", tabId: "a", deviceId: "mac" };
+  const id = crypto.randomUUID();
+  const requests: { op: string; sessionId?: string; cursor?: number; data?: string }[] = [];
+  let count = 0;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    const req = JSON.parse(String(init.body));
+    requests.push(req);
+    if (req.op === "open") return Response.json({ sessionId: id });
+    if (req.op === "read") {
+      if (++count === 1) return Response.json({ data: btoa("abc"), cursor: 3, exited: false });
+      if (count === 2) throw new TypeError("connection lost");
+      return new Promise<Response>(() => {});
+    }
+    return Response.json({});
+  }) as typeof fetch;
+  const live = shell(target);
+  try {
+    await live.recovering;
+    expect(live.options.disableStdin).toBe(true);
+    live.write("never send");
+    await live.resumed;
+    expect(live.options.disableStdin).toBe(false);
+    expect(live.output).toEqual(["abc"]);
+    expect(requests.at(-2)).toMatchObject({ op: "resize", sessionId: id });
+    expect(requests.at(-1)).toMatchObject({ op: "read", cursor: 3, sessionId: id });
+    live.write("pwd");
+    expect(requests.at(-1)).toMatchObject({ op: "write", sessionId: id, data: btoa("pwd") });
+    expect(requests.filter(r => r.op === "open")).toHaveLength(1);
+    expect(requests.some(r => r.data === btoa("never send"))).toBe(false);
+  } finally {
+    live.detach();
+    await closeTerminal(target);
+    globalThis.fetch = before;
+  }
+});
+
+test("a lost write is never retried and a single manual reconnect replaces an expired handle", async () => {
+  const before = globalThis.fetch;
+  const target = { token: "expired", tabId: "a", deviceId: "mac" };
+  const ops: string[] = [];
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    const { op } = JSON.parse(String(init.body));
+    ops.push(op);
+    if (op === "open") return Response.json({ sessionId: crypto.randomUUID() });
+    if (op === "read") return new Promise<Response>(() => {});
+    if (op === "write") throw new TypeError("lost response");
+    if (op === "resume") return Response.json({}, { status: 404 });
+    return Response.json({});
+  }) as typeof fetch;
+  try {
+    const first = shell(target);
+    await first.ready;
+    const old = savedTerminal(target)?.sessionId;
+    first.write("pwd\r");
+    first.write("queued\r");
+    expect(await first.disconnected).toBe("终端连接中断");
+    expect(first.options.disableStdin).toBe(true);
+    const replacement = shell(target, true);
+    await replacement.ready;
+    expect(ops).toEqual(["open", "read", "write", "resume", "open", "read"]);
+    expect(savedTerminal(target)?.sessionId).not.toBe(old);
+    expect(replacement.options.disableStdin).toBe(false);
+    replacement.detach();
+  } finally {
+    await closeTerminal(target);
+    globalThis.fetch = before;
+  }
+});
+
+test("an expired session detected on automatic recovery never opens another shell", async () => {
+  const before = globalThis.fetch;
+  const target = { token: "sleep", tabId: "a", deviceId: "mac" };
+  const ops: string[] = [];
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    const { op } = JSON.parse(String(init.body));
+    ops.push(op);
+    if (op === "open") return Response.json({ sessionId: crypto.randomUUID() });
+    return Response.json({}, { status: op === "read" ? 503 : 404 });
+  }) as typeof fetch;
+  try {
+    const first = shell(target);
+    expect(await first.disconnected).toBe("终端会话已结束");
+    expect(savedTerminal(target)).toBeUndefined();
+    expect(ops).toEqual(["open", "read", "resize", "close"]);
+  } finally {
+    globalThis.fetch = before;
   }
 });

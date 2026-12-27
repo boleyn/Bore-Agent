@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadSpreadsheet } from "./loadSpreadsheet";
 import SpreadsheetGrid, { type PreviewSheet } from "./SpreadsheetGrid";
 import { withAuthHeaders } from "@features/auth/client/authClient";
+import { checkProjectFileResponse, ProjectFileError } from "@features/chat/services/files";
 
 type PreviewKind = "image" | "pdf" | "docx" | "spreadsheet" | "presentation" | "unknown";
 
@@ -114,6 +115,7 @@ type PreviewCacheEntry =
 
 const FilePreviewPanel = ({ token, activeFile, sourceCode, localOnly = false, version, binaryUrl, onRetry, spreadsheetZoom = 100, onSelectSpreadsheetCell }: FilePreviewPanelProps) => {
   const previewKind = getPreviewKind(activeFile);
+  const hasRetry = Boolean(onRetry);
   const sourceHash = sourceCode.length;
   const previewCacheKey = binaryUrl ?? `${token}::${version ?? ""}::${activeFile}`;
   const viewBinaryUrl = useMemo(
@@ -239,6 +241,7 @@ const FilePreviewPanel = ({ token, activeFile, sourceCode, localOnly = false, ve
 
         setDocLoading(true);
         const response = await fetch(viewBinaryUrl, { headers: withAuthHeaders(), credentials: "include", signal: controller.signal });
+        await checkProjectFileResponse(viewBinaryUrl, response);
         if (!response.ok) throw new Error(`加载失败: ${response.status}`);
 
         if (previewKind === "pdf") {
@@ -353,7 +356,8 @@ const FilePreviewPanel = ({ token, activeFile, sourceCode, localOnly = false, ve
           }
         }
       } catch (error) {
-        if (!cancelled) setDocError(error instanceof Error ? error.message : "预览失败");
+        if (!cancelled) setDocError(error instanceof ProjectFileError ? error.message :
+          hasRetry ? "无法加载此文件" : error instanceof Error ? error.message : "预览失败");
       } finally {
         if (!cancelled) setDocLoading(false);
       }
@@ -366,12 +370,12 @@ const FilePreviewPanel = ({ token, activeFile, sourceCode, localOnly = false, ve
       controller.abort();
       if (shouldRevokeObjectUrl && objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [activeFile, inlineImageSrc, inlineImageUrl, previewKind, previewCacheKey, sourceCode, viewBinaryUrl, viewSignedUrlApi, localOnly]);
+  }, [activeFile, inlineImageSrc, inlineImageUrl, previewKind, previewCacheKey, sourceCode, viewBinaryUrl, viewSignedUrlApi, localOnly, hasRetry]);
 
   if (docError && onRetry) {
     return (
       <Flex direction="column" align="center" justify="center" h="full" gap={3} role="status">
-        <Text fontSize="sm" color="gray.600">无法加载此文件</Text>
+        <Text fontSize="sm" color="gray.600">{docError}</Text>
         <Button size="sm" variant="outline" onClick={onRetry}>重试</Button>
       </Flex>
     );

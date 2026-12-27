@@ -85,18 +85,43 @@ async fn file(token: &str, q: &HashMap<String, String>, action: &str) -> Reply {
         .get(&Attribute::ContentType)
         .map(|v| v.as_ref())
         .unwrap_or("application/octet-stream");
-    let response = Response::builder()
+    preview(mime, result.meta.size)
+        .body(Body::from_stream(result.into_stream()))
+        .map_err(Error::internal)
+}
+
+fn preview(mime: &str, length: u64) -> axum::http::response::Builder {
+    Response::builder()
         .header(header::CONTENT_TYPE, mime)
-        .header(header::CONTENT_LENGTH, result.meta.size)
+        .header(header::CONTENT_LENGTH, length)
         .header(header::CACHE_CONTROL, "private, no-store, must-revalidate")
         .header("x-content-type-options", "nosniff")
         .header(
             "content-security-policy",
             "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
-        );
-    response
-        .body(Body::from_stream(result.into_stream()))
-        .map_err(Error::internal)
+        )
+}
+
+fn workspace_mime(path: &str, bytes: &[u8]) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        _ if !bytes.iter().take(8000).any(|b| *b == 0) && std::str::from_utf8(bytes).is_ok() => {
+            "text/plain; charset=utf-8"
+        }
+        _ => "application/octet-stream",
+    }
 }
 
 fn archive(files: Value) -> Result<Vec<u8>, Error> {
@@ -167,6 +192,38 @@ pub(super) async fn read(State(s): State<AppState>, h: HeaderMap, Query(q): Para
         .get("token")
         .ok_or_else(|| Error::bad("缺少 token 参数"))?;
     let action = q.get("action").map_or("", String::as_str);
+    if matches!(
+        action,
+        "local-files" | "local-view" | "workspace-files" | "workspace-view"
+    ) {
+        if h.get_all("sec-fetch-site")
+            .iter()
+            .any(|v| v == "cross-site" || v == "same-site")
+        {
+            return Err(Error::forbidden());
+        }
+        let project = load(&s, &uid, token, false).await?;
+        // Old clients must not turn a local-only request into a cloud operation.
+        if action.starts_with("local-")
+            && project
+                .get_document("workspace")
+                .and_then(|w| w.get_str("kind"))
+                != Ok("connector")
+        {
+            return Err(Error::forbidden());
+        }
+        if matches!(action, "local-files" | "workspace-files") {
+            let files = devices::files::list(&s, &uid, &project).await?;
+            return Ok(
+                ([(header::CACHE_CONTROL, "private, no-store")], Json(files)).into_response(),
+            );
+        }
+        let path = q.get("path").ok_or_else(|| Error::bad("缺少 path 参数"))?;
+        let bytes = devices::files::read(&s, &uid, &project, path).await?;
+        return preview(workspace_mime(path, &bytes), bytes.len() as u64)
+            .body(Body::from(bytes))
+            .map_err(Error::internal);
+    }
     let ownerless = action != "versions"
         && !(action == "view" && q.get("version").is_some_and(|v| !v.is_empty()));
     let project = load(&s, &uid, token, ownerless).await?;

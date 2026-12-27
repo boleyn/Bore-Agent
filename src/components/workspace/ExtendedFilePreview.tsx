@@ -1,6 +1,6 @@
 import { useInputsChanged } from "@/hooks/useInputsChanged";
 import { LibraryReadError, libraryReadMessage } from "@features/chat/services/libraryAttachment";
-import { redirectedToLogin } from "@features/chat/services/files";
+import { checkProjectFileResponse, ProjectFileError, redirectedToLogin } from "@features/chat/services/files";
 import InteractiveHtmlPreview from "./InteractiveHtmlPreview";
 import LibraryMarkdown from "../agent-workspace/LibraryMarkdown";
 import { Box, Button, Flex, Spinner, Text } from "@chakra-ui/react";
@@ -67,7 +67,8 @@ export default function ExtendedFilePreview({ url, name, onRetry, viewerRef, onS
   useEffect(() => {
     const controller = new AbortController();
     fetch(url, { headers: withAuthHeaders(), signal: controller.signal })
-      .then((response) => {
+      .then(async (response) => {
+        await checkProjectFileResponse(url, response);
         if (redirectedToLogin(response)) throw new LibraryReadError(401,name);
         if (!response.ok) throw new LibraryReadError(response.status,name);
         return response.blob();
@@ -87,7 +88,8 @@ export default function ExtendedFilePreview({ url, name, onRetry, viewerRef, onS
         if (!controller.signal.aborted) setResult({ file: new File([blob], name, { type: blob.type }) });
       })
       .catch(reason => {
-        if (!controller.signal.aborted) setResult({ error: reason instanceof LibraryReadError ? libraryReadMessage(reason) :
+        if (!controller.signal.aborted) setResult({ error: reason instanceof ProjectFileError ? reason.message :
+          reason instanceof LibraryReadError ? libraryReadMessage(reason) :
           reason instanceof TypeError ? "连接失败，请检查网络后重试。" : "无法预览此文件的内容。" });
       });
 

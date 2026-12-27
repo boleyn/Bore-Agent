@@ -18,6 +18,22 @@
 
 两套 Compose 都将下载目录只读挂载到 `/app/public/downloads`。只放公开的发行文件，**禁止在此目录存储密钥或用户数据**。先准备文件，再启动或重启 Web 服务，Next.js 会在启动时索引静态资源。网页会先检查所选文件是否可用。
 
+## macOS 升级签名
+
+Mac 下载包需要在有签名身份的 Mac 上生成。用 `security find-identity -v -p codesigning` 查看可用证书。选择自己的构建证书，将其 40 位十六进制指纹保存在构建机上。团队分发请使用相应的 Developer ID Application 证书，并按分发渠道的要求进行公证。个人开发证书只适合本地测试，签名包会带上开发者的公开身份信息。
+
+```sh
+umask 077
+mkdir -p "$HOME/.bore"
+printf '%s\n' '换成证书指纹' > "$HOME/.bore/macos-signing-identity"
+sh scripts/check-cli-signing.sh
+sh scripts/build-cli.sh
+```
+
+自动构建可设置 `BORE_MACOS_SIGN_IDENTITY` 覆盖指纹文件。不要导出私钥或将凭据写入仓库。脚本在临时文件上固定标识符 `com.bore.agent.cli`、核对叶证书，并验证新版本满足已有签名包的指定要求。证书缺失、签名失败或身份不匹配均会中止发布。只在本机调试可直接 `cargo build --release --locked -p bore-host`，不要用调试产物替换已签名的下载包。
+
+`check-cli-signing.sh` 构建两个内容不同的程序，使用独立、随机命名的测试项验证第二版能在禁用交互时读取第一版写入的钥匙串数据，结束时清理测试项。旧版临时签名依赖可执行文件哈希，首次迁移可能仍需授权。参见 Apple 的[代码签名与程序身份说明](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html)。
+
 ## 两类授权
 
 ```mermaid
@@ -40,7 +56,7 @@ sequenceDiagram
 
 登录交互参考 [RFC 8628 设备授权流程](https://www.rfc-editor.org/rfc/rfc8628.html)，使用 Bore 自己的 API。短期登录码必须手动输入。服务端保存凭证摘要，在批准、兑换和调用时检查有效期、归属与项目类型。网站账号和 CLI 使用不同凭证。CLI 不接受从服务器返回的跨站跳转。
 
-[设备客户端](../../crates/bore-host/src/device.rs)单独兑换邀请，使用 Ed25519 挑战和短期票据向同源网关建立 WebSocket。网关需要支持升级 `/local-device/connect`，转发 Authorization、Host、X-Forwarded-Proto、X-Bore-Agent、X-Bore-Directory、X-FastGPT-Clock。目录授权按设备、账户、项目、版本和租约校验。工作进程由同一可执行文件的 `stdio` 模式启动。断线和撤销会回收工作进程。
+[设备客户端](../../crates/bore-host/src/device.rs)单独兑换邀请，使用 Ed25519 挑战和短期票据向同源网关建立 WebSocket。网关需要支持升级 `/local-device/connect`，转发 Authorization、Host、X-Forwarded-Proto、X-Bore-Agent、X-Bore-Directory、X-Bore-Pty、X-Bore-Files、X-FastGPT-Clock。目录授权按设备、账户、项目、版本和租约校验。工作进程由同一可执行文件的 `stdio` 模式启动。断线和撤销会回收工作进程。
 
 默认配置目录为用户主目录下的 `.bore`。macOS 默认使用钥匙串保管会话与设备凭证，Windows 使用用户级 DPAPI。Linux 使用属主私有目录和文件。指定绝对路径 `BORE_HOME` 可隔离多个配置，macOS 下自定义目录和 Linux 一样使用 0700 目录与 0600 文件。不要把配置放进所共享的工作区。
 

@@ -86,7 +86,12 @@ impl AgentHost {
         message["workspaceKey"] = json!(format!("user-{}", self.owner));
         message["projectDirectory"] = json!(self.directory);
         message["protocolVersion"] = json!(2);
-        if message["op"] == "rpc" && message["frame"]["op"] == "seed" {
+        if message["op"] == "rpc"
+            && matches!(
+                message["frame"]["op"].as_str(),
+                Some("seed" | "workspace_files")
+            )
+        {
             let frame = message["frame"]
                 .as_object_mut()
                 .ok_or_else(Error::forbidden)?;

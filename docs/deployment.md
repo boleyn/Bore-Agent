@@ -84,13 +84,13 @@ curl -fsS http://127.0.0.1:18367/health/ready
 - **宿主插件**　云电脑在每轮开始时读取当前账号的 `~/.config/bore/mcp.json`。把程序和依赖装在用户卷上，使用独立环境以免改动 Hermes。CLI 连接器按需设置 `BORE_HOST_MCP_CONFIG`。见[安装与权限](agent-architecture.md#在云电脑或连接器运行插件)。
 - **云电脑内的 root 权限**。用户可以运行 `sudo 命令` 或 `sudo -i`，输入 `exit` 返回普通用户。以 `bore` 执行的智能体命令、脚本也可免密提权，运行外部项目或插件前请确认来源。执行容器关闭 Docker 的特权模式，保留 sudo、进程和文件管理所需的[有限能力](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)。`/home` 以外的系统改动（包括通过 apt 安装的软件）在容器回收重建后丢失。请用普通用户编辑项目，以免生成仅 root 可读写的文件。
 - 每个执行容器默认使用 1 核 CPU、2 GiB 内存、256 个进程上限。工作容器之间关闭桥接网络直接互通。外网访问仍开启，可用 `BORE_MAX_WORKERS` 设置同时运行的容器上限，默认 64。公网部署还需按实际容量配置资源并限制出站流量。
-- [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。任务完成、取消或客户端断开时，网关释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。
+- [Rust 网关](../crates/bore-server/src/cloud/workspace.rs)为每个任务和终端分别持有租约，每 30 秒续期一次，120 秒未续期就失效。任务完成、取消或客户端断开时，网关释放对应的任务租约。未执行任务时退出登录会移除容器。空闲默认 30 分钟后回收，巡检间隔最长一分钟。通过 `USER_CLOUD_HOST_IDLE_MS` 修改空闲时长。设备状态查询不会唤醒实例。查看云电脑最近文件和预览会访问真实工作卷，可能唤醒休眠的实例。
 - 回收后用户工作卷保留。智能体直接操作工作卷。启动任务时只补齐缺失的项目文件，正常结束后将当前项目同步到 Web 镜像并尝试归档到 S3。缓存、工具配置等未进入快照的文件需单独备份工作卷。用户卷以 `-home` 结尾，使用 `docker volume ls --filter label=bore.worker.scope` 查看。不要清理休眠用户的卷或随意更换 Compose 项目名。
 - 调度与执行协议同步升级到 v2，Web 和调度服务需一起重建。配置单个 Web 实例和单个调度服务，工作区镜像锁在 Web 进程内。同一用户可并行运行多个会话，宿主处理每个会话的工具顺序，Rust 网关按用户和项目目录串行写入归档。请避免两个会话同时编辑同一文件。
 
 ### 从旧版执行器升级
 
-先等运行中的会话结束，再一起构建 Web 和沙盒镜像。请保持 Compose 项目名和卷名不变。原本已按用户分卷的部署可以继续使用原卷。本机项目请使用新版 Rust CLI 重新配对。按[构建说明](../projects/local-device/DEVELOPMENT.md)将对应平台的单文件程序放入 `.aistudio/device-downloads/`，两套 Compose 均以只读方式挂载到 `/downloads`，启动 Web 前请先准备好下载文件。
+先等运行中的会话结束，再一起构建 Web 和沙盒镜像。请保持 Compose 项目名和卷名不变。原本已按用户分卷的部署可以继续使用原卷。使用旧桌面版的本机项目需先改用 Rust CLI 并重新配对。已经通过 Rust CLI 配对的机器可以原位升级。Mac 下载包要沿用[同一签名身份](../projects/local-device/DEVELOPMENT.md#macos-升级签名)。按[构建说明](../projects/local-device/DEVELOPMENT.md)将对应平台的单文件程序放入 `.aistudio/device-downloads/`，两套 Compose 均以只读方式挂载到 `/downloads`，启动 Web 前请先准备好下载文件。
 
 ```sh
 ./local-docker.sh build web sandbox

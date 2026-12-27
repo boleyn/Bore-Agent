@@ -28,6 +28,7 @@ test("reload restores order, selected file version and collapsed state for this 
   const hidden: WorkspaceTabs = {
     tabs: [
       ...second.tabs, { kind: "files" }, { kind: "file", path: "/报告.md", version: "abc" },
+      { kind: "file", path: "/archive.md", archived: true }, { kind: "file", path: "/live.md" },
       { kind: "pages", id: "one", title: "周报" }, { kind: "pages", id: "two" },
       { kind: "web", url: "https://example.org/?k=1#text" },
       { kind: "chat" }, { kind: "home", query: "报告" },

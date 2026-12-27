@@ -3,6 +3,7 @@ import { Bot } from "lucide-react";
 import { buildDownloadUrl } from "@features/chat/services/files";
 import type { ConversationResources } from "@features/chat/components/ChatPanel";
 import { ArtifactFileIcon } from "../workspace/ArtifactFileIcon";
+import type { ProjectFiles } from "./useProjectFiles";
 
 const agentStatus = {
   pending: "等待中",
@@ -16,6 +17,7 @@ type FloatingResourcesCardProps = {
   token: string;
   conversationId?: string;
   files: Record<string, { code: string }>;
+  projectFiles?: ProjectFiles;
   resources?: ConversationResources;
   onSelectFile: (path: string) => void;
 };
@@ -24,10 +26,11 @@ export default function FloatingResourcesCard({
   token,
   conversationId,
   files,
+  projectFiles,
   resources,
   onSelectFile,
 }: FloatingResourcesCardProps) {
-  const paths = Object.keys(files).sort();
+  const paths = projectFiles ? [...projectFiles.entries.keys()] : Object.keys(files).sort();
   const sources = resources?.files ?? [];
   const agents = resources?.agents ?? [];
 
@@ -37,16 +40,17 @@ export default function FloatingResourcesCard({
         {/* 输出 */}
         <Box>
           <Text fontSize="sm" color="ink.secondary" mb={2}>
-            输出
+            {projectFiles ? `${projectFiles.host}最近文件` : "输出"}
           </Text>
 
           {paths.length > 0 ? (
-            <VStack align="stretch" spacing={1}>
+            <VStack align="stretch" spacing={1} maxH={projectFiles ? "min(36vh, 320px)" : undefined} overflowY={projectFiles ? "auto" : undefined}>
               {paths.map((filePath) => {
                 const name = filePath.split("/").pop() || filePath;
                 return (
                   <Flex
                     key={filePath}
+                    title={filePath}
                     as="button"
                     type="button"
                     align="center"
@@ -71,7 +75,7 @@ export default function FloatingResourcesCard({
             </VStack>
           ) : (
             <Text fontSize="14px" color="ink.muted" px={0.5}>
-              暂无输出
+              {projectFiles?.error || (projectFiles?.loading ? `正在加载${projectFiles.host}文件…` : "暂无输出")}
             </Text>
           )}
         </Box>

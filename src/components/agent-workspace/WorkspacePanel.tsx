@@ -11,6 +11,7 @@ import WorkspaceWeb, { isLoginPreview } from "./WorkspaceWeb";
 import WorkspaceNewTab, { tabInfo } from "./WorkspaceNewTab";
 import { closeTerminal } from "./terminalSession";
 import { parseWorkspaceUrl } from "./workspaceSearch";
+import type { ProjectFiles } from "./useProjectFiles";
 import { tabKey, workspaceWebUrl, type TabAction, type WorkspaceTab, type WorkspaceTabs } from "./workspaceTabs";
 import styles from "./WorkspacePanel.module.css";
 
@@ -25,6 +26,7 @@ export type WorkspacePanelProps = {
   dispatchTab: Dispatch<TabAction>;
   visible: boolean;
   files: Record<string, { code: string }>;
+  projectFiles?: ProjectFiles;
   sources: UploadedFileArtifact[];
   onRequestRevision: (text: string, keepOpen?: boolean) => void;
 };
@@ -42,7 +44,7 @@ function readLayout(key?: string) {
 }
 
 export default function WorkspacePanel({
-  storageKey, tabs: { tabs, active }, dispatchTab, visible, files, sources, onRequestRevision, onAttachFiles,
+  storageKey, tabs: { tabs, active }, dispatchTab, visible, files, projectFiles, sources, onRequestRevision, onAttachFiles,
 }: WorkspacePanelProps & { onAttachFiles: (files: File[]) => void }) {
   const chat = useChatPanelViewContext();
   const toast = useToast();
@@ -61,6 +63,12 @@ export default function WorkspacePanel({
   const terminalTitle = terminalDevice ? cwd?.split(/[\\/]/).filter(Boolean).at(-1) || "本机终端" : undefined;
   const current = tabs.find(tab => tabKey(tab) === active)!;
   const has = (kind: WorkspaceTab["kind"]) => tabs.some(tab => tab.kind === kind);
+  const refreshFiles = projectFiles?.refresh;
+  const wasSending = useRef(chat.isSending);
+  useEffect(() => {
+    if (wasSending.current && !chat.isSending) refreshFiles?.();
+    wasSending.current = chat.isSending;
+  }, [chat.isSending, refreshFiles]);
 
   useEffect(() => {
     if (!storageKey) return;
@@ -176,7 +184,8 @@ export default function WorkspacePanel({
       </header>
       <div className={styles.content} role="tabpanel" aria-label={tabInfo(current, terminalTitle)?.label ?? "新标签页"}>
         {visible && current.kind === "home" && (
-          <WorkspaceNewTab paths={Object.keys(files)} cwd={cwd} recent={recent} open={open} onAttachFiles={onAttachFiles}
+          <WorkspaceNewTab paths={projectFiles ? [...projectFiles.entries.keys()] : Object.keys(files)} projectFiles={projectFiles}
+            cwd={cwd} recent={recent} open={open} onAttachFiles={onAttachFiles}
             token={chat.token} query={current.query ?? ""} onQuery={query => dispatchTab({ type: "open", tab: { kind: "home", query } })} />
         )}
         {tabs.map(tab => tab.kind === "web" &&
@@ -190,12 +199,12 @@ export default function WorkspacePanel({
               dispatchTab({ type: "open", tab: { kind: "chat" } });
               chat.onOpenSideChatForSelection({ text });
             }} />)}
-        {(current.kind === "files" || current.kind === "file") && (
-          <WorkspaceFilesPanel token={chat.token} conversationId={chat.activeConversationId} files={files} cwd={cwd}
+        {visible && (current.kind === "files" || current.kind === "file") && (
+          <WorkspaceFilesPanel token={chat.token} conversationId={chat.activeConversationId} files={files} cwd={cwd} projectFiles={projectFiles}
             sources={sources} selectedPath={current.kind === "file" ? current.path : ""}
             version={current.kind === "file" ? current.version : undefined}
-            onSelectVersion={version => { if (current.kind === "file") open({ ...current, version }); }}
-            onSelect={path => open({ kind: "file", path })}
+            archived={current.kind === "file" && current.archived}
+            onSelect={(path, version, archived) => open({ kind: "file", path, version, archived })}
             onShowList={() => open({ kind: "files" })} onRequestRevision={onRequestRevision} />
         )}
         {tabs.map(tab => tab.kind === "pages" && (
